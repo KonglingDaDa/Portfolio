@@ -1,0 +1,104 @@
+/* Entry page */
+.ix-tabs { display: flex; gap: .25rem; border-block-end: 1px solid var(--border); overflow-x: auto; }
+.ix-tabs [role="tab"] {
+  position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: .6rem 1rem; flex: none;
+  color: var(--muted); font-size: .86rem; font-weight: 680;
+}
+.ix-tabs [role="tab"]:hover { color: var(--text); }
+.ix-tabs [role="tab"][aria-selected="true"] { color: var(--accent); }
+.ix-tabs [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; inset: auto .5rem -1px; border-block-end: 3px solid var(--accent); border-radius: 2px; }
+
+.ix-entry { display: grid; gap: .8rem; }
+.ix-edit-banner { justify-content: space-between; }
+.ix-entry-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(19rem, 1fr); gap: .8rem; align-items: start; }
+.ix-entry-col { display: grid; gap: .8rem; min-inline-size: 0; }
+.ix-entry-col > .ix-card > .ix-field + .ix-field, .ix-entry-col > .ix-card > * + .ix-field, .ix-entry-col > .ix-card > * + fieldset { margin-block-start: .85rem; }
+.ix-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .75rem .85rem; }
+.ix-form-grid-4 { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
+.ix-form-grid-3 { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.ix-num-input { text-align: end; }
+.ix-input[aria-invalid="true"] { border-color: var(--negative); }
+
+.ix-instbar {
+  display: flex; flex-wrap: wrap; gap: .35rem 1.6rem; padding: .65rem .9rem; border-radius: var(--radius);
+  border: 1px solid var(--accent-line); background: color-mix(in oklab, var(--accent-bg) 70%, var(--surface));
+}
+.ix-instbar div { display: grid; gap: .05rem; }
+.ix-instbar dt { font-size: .66rem; color: var(--quiet); font-weight: 680; letter-spacing: .04em; }
+.ix-instbar dd { font-size: .86rem; font-weight: 620; display: flex; align-items: baseline; gap: .35rem; }
+.ix-instbar dd small { font-size: .7rem; color: var(--muted); font-weight: 500; }
+.ix-instbar.is-unknown { border-color: color-mix(in oklab, var(--warning) 55%, var(--border)); background: var(--ix-warn-bg); color: var(--warning); font-size: .82rem; }
+
+.ix-switch { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; font-weight: 650; color: var(--text); cursor: pointer; }
+.ix-switch input {
+  appearance: none; inline-size: 2.3rem; block-size: 1.3rem; border-radius: 999px; background: var(--raised); border: 1px solid var(--border);
+  position: relative; flex: none; transition: background-color 140ms ease;
+}
+.ix-switch input::after { content: ""; position: absolute; inset-block-start: .12rem; inset-inline-start: .14rem; inline-size: .92rem; block-size: .92rem; border-radius: 50%; background: var(--muted); transition: translate 140ms ease; }
+.ix-switch input:checked { background: var(--accent-bg); border-color: var(--accent-line); }
+.ix-switch input:checked::after { translate: 1rem 0; background: var(--accent); }
+
+.ix-preview { margin-block-start: .9rem; display: grid; gap: .45rem; }
+.ix-preview dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.6rem, 1fr)); gap: .5rem; padding: .65rem .75rem; border-radius: .6rem; background: var(--raised); }
+.ix-preview dt { font-size: .66rem; color: var(--quiet); font-weight: 680; }
+.ix-preview dd { font-size: .95rem; font-weight: 740; white-space: nowrap; }
+
+.ix-legs-table td { padding: .35rem .4rem; }
+.ix-legs-table .ix-input { min-inline-size: 5.5rem; }
+.ix-legs-table td:nth-child(2) .ix-input { min-inline-size: 13rem; }
+
+.ix-chips-danger .ix-chip[aria-pressed="true"] { color: var(--negative); background: var(--ix-neg-bg); border-color: color-mix(in oklab, var(--negative) 50%, transparent); }
+.ix-chip small { color: var(--quiet); font-size: .66rem; }
+.ix-inline-add { display: flex; gap: .35rem; margin-block-start: .35rem; }
+.ix-checklist { border: 1px solid var(--border); border-radius: .6rem; padding: .55rem .75rem .65rem; display: grid; gap: .35rem; }
+.ix-checklist legend { font-size: .72rem; font-weight: 680; color: var(--muted); padding-inline: .3rem; }
+.ix-checklist legend em { font-style: normal; color: var(--accent); }
+
+.ix-drop { border: 1.5px dashed var(--border); border-radius: .7rem; background: var(--canvas); transition: border-color 120ms ease, background-color 120ms ease; }
+.ix-drop.is-over { border-color: var(--accent); background: var(--accent-bg); }
+.ix-drop-empty { inline-size: 100%; display: grid; justify-items: center; gap: .25rem; padding: 1.2rem .8rem; color: var(--muted); font-size: .8rem; }
+.ix-drop-empty svg { color: var(--accent); }
+.ix-drop-empty b { color: var(--text); font-weight: 680; }
+.ix-drop-empty small { color: var(--quiet); }
+.ix-shot { margin: 0; padding: .45rem; display: grid; gap: .35rem; }
+.ix-shot img { inline-size: 100%; max-block-size: 16rem; object-fit: contain; border-radius: .45rem; background: var(--raised); }
+.ix-shot figcaption { display: flex; align-items: center; gap: .35rem; font-size: .72rem; color: var(--muted); }
+.ix-shot figcaption button { margin-inline-start: auto; }
+
+.ix-submitbar {
+  position: sticky; inset-block-end: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem;
+  padding: .7rem 1rem; border: 1px solid var(--border); border-radius: var(--radius);
+  background: color-mix(in oklab, var(--surface) 92%, transparent); backdrop-filter: blur(8px); box-shadow: 0 -12px 30px -24px rgb(0 0 0 / .8);
+}
+.ix-submit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; font-size: .82rem; color: var(--muted); }
+.ix-submit-summary b { font-size: 1rem; font-weight: 760; }
+.ix-submitbar .ix-error { flex: 1 1 18rem; }
+.ix-saved-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; color: var(--text); }
+
+/* CSV */
+.ix-csv { display: grid; gap: .8rem; }
+.ix-steps { display: flex; flex-wrap: wrap; gap: .35rem; list-style: none; padding: 0; margin: 0; }
+.ix-steps li { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .8rem .3rem .35rem; border-radius: 999px; font-size: .76rem; color: var(--quiet); border: 1px solid var(--border); }
+.ix-steps li span { display: inline-grid; place-items: center; inline-size: 1.3rem; block-size: 1.3rem; border-radius: 50%; background: var(--raised); font-size: .68rem; font-weight: 760; }
+.ix-steps li.is-done { color: var(--muted); }
+.ix-steps li.is-done span { background: var(--accent-bg); color: var(--accent); }
+.ix-steps li.is-current { color: var(--accent); border-color: var(--accent-line); font-weight: 700; }
+.ix-steps li.is-current span { background: var(--accent); color: var(--canvas); }
+.ix-csv-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(17rem, 1fr); gap: .8rem; align-items: start; }
+.ix-csv-grid .ix-card > * + * { margin-block-start: .85rem; }
+.ix-mapping { border: 1px solid var(--border); border-radius: .6rem; padding: .55rem .75rem; }
+.ix-mapping summary { cursor: pointer; font-size: .8rem; font-weight: 680; }
+.ix-mapping summary em { font-style: normal; color: var(--quiet); font-weight: 500; margin-inline-start: .4rem; }
+.ix-mapping .ix-form-grid { margin-block-start: .65rem; }
+.ix-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ix-batches { list-style: none; padding: 0; margin: 0; display: grid; }
+.ix-batches li { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-block-end: 1px solid var(--border); }
+.ix-batches li:last-child { border-block-end: none; }
+.ix-batches li > div { display: grid; flex: 1; min-inline-size: 0; }
+.ix-batches b { font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ix-batches small { font-size: .7rem; color: var(--quiet); }
+.ix-scroll-y { max-block-size: 26rem; }
+.ix-csv .ix-card > .ix-table-wrap + .ix-table-wrap, .ix-csv .ix-notice + .ix-table-wrap { margin-block-start: .6rem; }
+
+@media (max-width: 72rem) { .ix-entry-grid, .ix-csv-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .ix-switch input, .ix-switch input::after { transition: none; } }

@@ -1,0 +1,162 @@
+import { useMemo, useRef, useState } from 'react';
+import { BarChart3 } from 'lucide-react';
+import type { Last100RBar, Theme } from '../../contracts/types';
+import { cmp, div, fromInt, parseDec, sign, sumDecimals, toFixed } from './shared/decimal';
+import type { Dec } from './shared/decimal';
+import { useEChart } from './shared/echarts';
+import type { ChartOption } from './shared/echarts';
+import { fmtMoney, fmtPct, fmtR, num, tone, toneClass } from './shared/format';
+import { alpha, escapeHTML, useThemeColors } from './shared/hooks';
+import { Empty, ErrorBanner, Loading, Segmented } from './shared/ui';
+
+export type RWindow = 50 | 100 | 0;
+interface Props {
+  bars: Last100RBar[] | null; loading: boolean; error: string | null; onRetry: () => void;
+  window: RWindow; onWindow: (w: RWindow) => void; zen: boolean; theme: Theme; asOf: string | null; onOpenDay: (day: string) => void;
+}
+
+export function LastRCard({ bars, loading, error, onRetry, window: size, onWindow, zen, theme, asOf, onOpenDay }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const colors = useThemeColors(host, theme);
+  const [focused, setFocused] = useState<number | null>(null);
+  const data = useMemo(() => bars ?? [], [bars]);
+
+  const stats = useMemo(() => {
+    let wins = 0, losses = 0;
+    let best: Dec | null = null, worst: Dec | null = null;
+    for (const b of data) {
+      const d = parseDec(b.realized_r);
+      if (!d) continue;
+      const s = sign(d);
+      if (s > 0) wins++; else if (s < 0) losses++;
+      if (!best || cmp(d, best) > 0) best = d;
+      if (!worst || cmp(d, worst) < 0) worst = d;
+    }
+    const total = sumDecimals(data.map((b) => b.realized_r));
+    const avg = data.length ? div(total, fromInt(data.length), 6) : null;
+    const rate = wins + losses ? div(fromInt(wins * 100), fromInt(wins + losses), 4) : null;
+    return {
+      total: toFixed(total, 6), wins, losses,
+      best: best ? toFixed(best, 6) : null, worst: worst ? toFixed(worst, 6) : null,
+      avg: avg ? toFixed(avg, 6) : null, winRate: rate ? toFixed(rate, 4) : null,
+      fCount: data.filter((b) => b.grade === 'F').length,
+    };
+  }, [data]);
+
+  const option = useMemo<ChartOption | null>(() => {
+    if (!colors || data.length === 0) return null;
+    const labels = data.map((_, i) => `#${i + 1}`);
+    const rs = data.map((b) => num(b.realized_r) ?? 0);
+    const span = Math.max(2, ...rs) - Math.min(-1, ...rs);
+    const reference = (y: number, text: string, strong = false) => {
+      const tint = alpha(y > 0 ? colors.positive : colors.negative, 0.55);
+      return {
+        yAxis: y, name: text, label: { show: false },
+        lineStyle: { color: strong ? colors.muted : tint, type: strong ? 'solid' as const : 'dashed' as const, width: strong ? 1.2 : 1 },
+      };
+    };
+    return {
+      animationDuration: 380,
+      textStyle: { fontFamily: 'inherit' },
+      grid: { left: 46, right: 50, top: 48, bottom: data.length > 60 ? 58 : 30 },
+      legend: { top: 0, left: 0, itemWidth: 14, itemHeight: 8, textStyle: { color: colors.muted, fontSize: 11 },
+        data: ['Realized R', '滚动 20 单 E[R]', '滚动 20 单胜率'] },
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'cross', crossStyle: { color: colors.quiet }, label: { backgroundColor: colors.raised, color: colors.text } },
+        backgroundColor: colors.surface, borderColor: colors.border, textStyle: { color: colors.text, fontSize: 12 },
+        formatter: (params: unknown) => {
+          const first = Array.isArray(params) ? params[0] : params;
+          const i = typeof first === 'object' && first !== null && 'dataIndex' in first && typeof first.dataIndex === 'number' ? first.dataIndex : -1;
+          const b = data[i];
+          if (!b) return '';
+          const color = (v: string | null) => (tone(v) === 'negative' ? colors.negative : colors.positive);
+          return `<div style="min-width:190px;line-height:1.6;font-size:12px">
+            <div style="font-weight:700">第 ${i + 1} 单 · ${escapeHTML(b.trading_day)} · ${escapeHTML(b.symbol)}
+              <span style="margin-left:4px;padding:0 6px;border-radius:9px;border:1px solid ${b.grade === 'F' ? colors.negative : colors.border};color:${b.grade === 'F' ? colors.negative : colors.muted}">${b.grade === 'NONE' ? '未评' : escapeHTML(b.grade)}</span></div>
+            <div>Realized R <b style="float:right;color:${color(b.realized_r)}">${escapeHTML(fmtR(b.realized_r))}</b></div>
+            <div>净盈亏 <b style="float:right;color:${color(b.net_pnl)}">${escapeHTML(fmtMoney(b.net_pnl, zen))}</b></div>
+            <div>滚动胜率 <b style="float:right">${escapeHTML(fmtPct(b.rolling_win_rate))}</b></div>
+            <div>滚动期望 E[R] <b style="float:right;color:${color(b.rolling_expectancy)}">${escapeHTML(fmtR(b.rolling_expectancy))}</b></div></div>`;
+        },
+      },
+      xAxis: {
+        type: 'category', data: labels, axisLine: { lineStyle: { color: colors.border } }, axisTick: { show: false },
+        axisLabel: { color: colors.quiet, fontSize: 10, hideOverlap: true },
+      },
+      yAxis: [
+        { type: 'value', name: 'R', nameTextStyle: { color: colors.quiet }, axisLabel: { color: colors.quiet, formatter: '{value}R', fontSize: 10 },
+          ...(span <= 9 ? { interval: 1, min: Math.floor(Math.min(-1, ...rs)), max: Math.ceil(Math.max(2, ...rs)) } : {}),
+          splitLine: { lineStyle: { color: alpha(colors.border, 0.5) } } },
+        { type: 'value', name: '胜率', min: 0, max: 100, nameTextStyle: { color: colors.quiet },
+          axisLabel: { color: colors.quiet, formatter: '{value}%', fontSize: 10 }, splitLine: { show: false } },
+      ],
+      dataZoom: data.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8, borderColor: colors.border,
+        fillerColor: alpha(colors.accent, 0.12), textStyle: { color: colors.quiet }, brushSelect: false }] : [{ type: 'inside' }],
+      series: [
+        {
+          name: 'Realized R', type: 'bar', barMaxWidth: 14, barCategoryGap: '28%',
+          data: rs.map((r, i) => ({
+            value: r,
+            itemStyle: {
+              color: r >= 0 ? colors.positive : colors.negative,
+              opacity: focused === null || focused === i ? 0.92 : 0.45,
+              borderRadius: r >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3],
+            },
+          })),
+          markLine: { silent: true, symbol: 'none', data: [reference(2, '+2R'), reference(1, '+1R'), reference(0, '0R', true), reference(-1, '−1R')] },
+        },
+        {
+          name: 'F 违纪', type: 'scatter', symbol: 'triangle', symbolSize: 9, z: 5, tooltip: { show: false },
+          itemStyle: { color: colors.warning, borderColor: colors.surface, borderWidth: 1 },
+          data: data.map((b, i) => b.grade === 'F' ? { value: rs[i] ?? 0, symbolOffset: [0, (rs[i] ?? 0) >= 0 ? -9 : 9], symbolRotate: (rs[i] ?? 0) >= 0 ? 180 : 0 } : '-'),
+        },
+        {
+          name: '滚动 20 单 E[R]', type: 'line', smooth: 0.35, showSymbol: false, yAxisIndex: 0,
+          lineStyle: { width: 2, color: colors.warning }, itemStyle: { color: colors.warning },
+          data: data.map((b) => num(b.rolling_expectancy)),
+        },
+        {
+          name: '滚动 20 单胜率', type: 'line', smooth: 0.35, showSymbol: false, yAxisIndex: 1,
+          lineStyle: { width: 1.6, color: colors.violet, type: [6, 3] }, itemStyle: { color: colors.violet },
+          data: data.map((b) => num(b.rolling_win_rate)),
+        },
+      ],
+    };
+  }, [colors, data, zen, focused]);
+
+  const chartRef = useEChart(option, ({ dataIndex, seriesIndex }) => {
+    if (seriesIndex !== 0) return;
+    setFocused(dataIndex);
+    const b = data[dataIndex];
+    if (b) onOpenDay(b.trading_day);
+  });
+
+  return (
+    <section className="ix-card ix-lastr" aria-labelledby="ix-lastr-title" ref={host}>
+      <div className="ix-card-head">
+        <div>
+          <h2 id="ix-lastr-title"><BarChart3 size={17} aria-hidden="true" />近 {size === 0 ? '全部有效 R' : `${size}`} 单盈亏比统计</h2>
+          <p className="ix-card-sub">逐单 Realized R（以 0R 为基准）· 滚动 20 单期望值与胜率 · {asOf ? `截至 ${asOf}` : '全部区间'} · 点柱子进入当日复盘</p>
+        </div>
+        <Segmented<RWindow> label="样本窗口" value={size} onChange={onWindow} size="sm" options={[
+          { value: 50, label: '近 50 单' }, { value: 100, label: '近 100 单' }, { value: 0, label: '全部有效 R 单' }]} />
+      </div>
+      {data.length > 0 && <dl className="ix-rstats">
+        <div><dt>样本</dt><dd>{data.length} 单</dd></div>
+        <div><dt>合计</dt><dd className={toneClass(stats.total)}>{fmtR(stats.total)}</dd></div>
+        <div><dt>胜率</dt><dd>{fmtPct(stats.winRate)} <small>{stats.wins}胜/{stats.losses}负</small></dd></div>
+        <div><dt>平均</dt><dd className={toneClass(stats.avg)}>{fmtR(stats.avg)}</dd></div>
+        <div><dt>最大盈</dt><dd className="ix-positive">{fmtR(stats.best)}</dd></div>
+        <div><dt>最大亏</dt><dd className="ix-negative">{fmtR(stats.worst)}</dd></div>
+        <div><dt>F 违纪</dt><dd className={stats.fCount ? 'ix-negative' : ''}>{stats.fCount} 单 <span className="ix-f-mark" aria-hidden="true">▼</span></dd></div>
+      </dl>}
+      {error && <ErrorBanner message={`近 R 统计读取失败：${error}`} onRetry={onRetry} />}
+      {loading && !bars && <Loading />}
+      <div className="ix-echart-wrap">
+        <div className={`ix-echart ix-echart-lg${loading && bars ? ' ix-busy' : ''}`} ref={chartRef} role="img"
+          aria-label={`近 ${data.length} 单盈亏比柱状图，合计 ${fmtR(stats.total)}，胜率 ${fmtPct(stats.winRate)}`} />
+        {!loading && data.length === 0 && !error && <Empty title="暂无有效 R 样本">录单时填写初始止损价，或开启「手填 R」，即可在这里看到逐单盈亏比分布。</Empty>}
+      </div>
+    </section>
+  );
+}

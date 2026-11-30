@@ -1,0 +1,67 @@
+import { AlertTriangle, Inbox, Loader2, RotateCcw } from 'lucide-react';
+import type { ReactNode } from 'react';
+import type { Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
+import { adherenceLabel, directionLabel } from './labels';
+
+export function Segmented<T extends string | number>({ label, value, options, onChange, size = 'md' }: {
+  label: string; value: T; options: readonly { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; size?: 'sm' | 'md';
+}) {
+  return (
+    <div className={`ix-seg ix-seg-${size}`} role="group" aria-label={label}>
+      {options.map((option) => <button key={String(option.value)} type="button" aria-pressed={option.value === value}
+        title={option.title} onClick={() => onChange(option.value)}>{option.label}</button>)}
+    </div>
+  );
+}
+
+export function GradeBadge({ grade, size = 'md' }: { grade: Grade; size?: 'sm' | 'md' }) {
+  if (grade === 'NONE') return <span className={`ix-grade ix-grade-none ix-grade-${size}`} title="未评级">–</span>;
+  return <span className={`ix-grade ix-grade-${grade.toLowerCase()} ix-grade-${size}`} title={`评级 ${grade}`}>{grade}</span>;
+}
+
+export function DirectionBadge({ direction }: { direction: Direction }) {
+  return <span className={`ix-pill ix-dir-${direction.toLowerCase()}`}>{direction === 'LONG' ? '↗' : '↘'} {directionLabel[direction]}</span>;
+}
+export function StyleBadge({ style }: { style: TradeStyle }) {
+  return <span className={`ix-pill ix-style-${style.toLowerCase()}`}>{style}</span>;
+}
+export function AdherenceBadge({ value }: { value: PlanAdherence }) {
+  return <span className={`ix-pill ix-adh-${value.toLowerCase().replace('_', '-')}`}>{adherenceLabel[value]}</span>;
+}
+
+export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div className="ix-error" role="alert">
+      <AlertTriangle size={16} aria-hidden="true" /><span>{message}</span>
+      {onRetry && <button type="button" onClick={onRetry}><RotateCcw size={14} aria-hidden="true" />重试</button>}
+    </div>
+  );
+}
+
+export function Loading({ label = '正在读取…' }: { label?: string }) {
+  return <p className="ix-loading" role="status"><Loader2 size={16} aria-hidden="true" className="ix-spin" />{label}</p>;
+}
+
+export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="ix-empty">
+      <span className="ix-empty-icon"><Inbox size={20} aria-hidden="true" /></span>
+      <strong>{title}</strong>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function PageHead({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) {
+  return (
+    <header className="ix-head">
+      <div>
+        <p className="eyebrow">{eyebrow}</p>
+        <h1 id="page-title">{title}</h1>
+        <p className="ix-head-desc">{description}</p>
+      </div>
+      {actions && <div className="ix-head-actions">{actions}</div>}
+    </header>
+  );
+}
