@@ -77,4 +77,4 @@
 ## 7. 整版真联调与独立审查收口（集成人与 HardReview）
 
 - [x] 7.1 合入 P1～P6 全部工作包，编译生成本地单二进制程序并实跑真实 HTTP + SQLite 回环联调测试（覆盖：自定义品种新增 → 日内分批录单 → 多工作表复盘贴图 → 导出 Notion/Markdown 包校验 → 统计总览与近 100 单盈亏比聚合 → 股票买入拆股分红核算 → Windows/macOS 交叉编译验证）
-- [ ] 7.2 派 fresh `HardReview · GPT-6 Astra` 独立审查全量实现并清零全部 P0/P1 问题，最终跑通 `./scripts/verify.sh` 与 `openspec validate` 交付用户验收
+- [x] 7.2 派 fresh `HardReview · GPT-6 Astra` 独立审查全量实现并清零全部 P0/P1 问题，最终跑通 `./scripts/verify.sh`、`./scripts/verify-e2e.sh` 与 `openspec validate` 交付用户验收

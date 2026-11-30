@@ -7,7 +7,7 @@ WINDOWS_ARCHES := amd64 arm64
 ADDR ?= 127.0.0.1:8791
 WEB_PORT ?= 5174
 
-.PHONY: dev test verify build build-native build-web build-windows build-macos windows-binaries macos-bundles
+.PHONY: dev test test-e2e verify build build-native build-web build-windows build-macos windows-binaries macos-bundles
 
 dev:
 	./frontend/scripts/build.sh --deps-only
@@ -20,6 +20,9 @@ dev:
 
 test:
 	$(GO) test ./...
+
+test-e2e:
+	./scripts/verify-e2e.sh
 
 verify:
 	./scripts/verify.sh

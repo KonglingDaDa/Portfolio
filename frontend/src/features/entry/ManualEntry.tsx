@@ -17,8 +17,8 @@ import { imageFromClipboard, ScreenshotDrop, useScreenshot } from './Screenshot'
 
 type Mode = 'QUICK' | 'EXECUTIONS';
 interface Draft {
-  workbookId: string; symbol: string; mode: Mode; direction: Direction; style: TradeStyle; zone: string;
-  opened: string; closed: string; tradingDay: string;
+  workbookId: string; symbol: string; mode: Mode; direction: Direction; style: TradeStyle; zone: string; zoneEdited?: boolean;
+  opened: string; openedEdited?: boolean; closed: string; closedEdited?: boolean; tradingDay: string;
   qty: string; entry: string; exit: string; stop: string; target: string; fees: string; mae: string; mfe: string;
   manualNet: boolean; manualR: boolean; netPnl: string; realizedR: string; legs: LegDraft[];
   marketCycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; adherence: PlanAdherence; grade: Grade;
@@ -92,9 +92,10 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
   const inst = currentInstrument && editing?.symbol === currentInstrument.symbol
     ? { ...currentInstrument, multiplier: editing.multiplier_snapshot } : currentInstrument;
   const toISO = (local: string) => (local ? zonedToISO(local, draft.zone) : null);
-  const keepTimestamp = (local: string, original: string | null | undefined) =>
-    original && (local.length === 16 ? `${local}:00` : local) === isoToZoned(original, draft.zone) ? original : toISO(local);
-  const legTime = (leg: LegDraft) => keepTimestamp(leg.at, leg.originalAt);
+  const keepTimestamp = (local: string, original: string | null | undefined, edited?: boolean) =>
+    original && !edited && !draft.zoneEdited ? original
+      : original && (local.length === 16 ? `${local}:00` : local) === isoToZoned(original, draft.zone) ? original : toISO(local);
+  const legTime = (leg: LegDraft) => keepTimestamp(leg.at, leg.originalAt, leg.atEdited);
   const preview: Preview = draft.mode === 'QUICK'
     ? quickPreview({ inst, dir: draft.direction, qty: draft.qty, entry: draft.entry, exit: draft.exit, stop: draft.stop, target: draft.target,
       fees: draft.fees, netPnl: draft.manualNet ? draft.netPnl : null, manualR: draft.manualR ? draft.realizedR : '' })
@@ -142,9 +143,9 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
       else problems.push('手填 R 不是有效数字。');
     }
     if (draft.mode === 'QUICK') {
-      const opened = keepTimestamp(draft.opened, editing?.opened_at);
+      const opened = keepTimestamp(draft.opened, editing?.opened_at, draft.openedEdited);
       if (opened) input.opened_at = opened; else problems.push('请填写开仓时间。');
-      const closed = keepTimestamp(draft.closed, editing?.closed_at);
+      const closed = keepTimestamp(draft.closed, editing?.closed_at, draft.closedEdited);
       if (closed) { if (opened && Date.parse(closed) < Date.parse(opened)) problems.push('平仓时间早于开仓时间。'); input.closed_at = closed; }
       input.direction = draft.direction;
       for (const [key, raw, label] of [['total_qty', draft.qty, '手数'], ['avg_entry_price', draft.entry, '入场价'], ['avg_exit_price', draft.exit, '出场价']] as const) {
@@ -240,14 +241,14 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
                 <Segmented<TradeStyle> label="交易风格" value={draft.style} onChange={(v) => set('style', v)} options={[
                   { value: 'SWING', label: 'SWING 波段' }, { value: 'SCALP', label: 'SCALP 剥头皮' }]} /></div>
               <label className="ix-field"><span>时间时区</span>
-                <select className="ix-select" value={draft.zone} onChange={(e) => set('zone', e.target.value)}>
+                <select className="ix-select" value={draft.zone} onChange={(e) => setDraft((d) => ({ ...d, zone: e.target.value, zoneEdited: true }))}>
                   {timeZones.map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
                 </select></label>
               {draft.mode === 'QUICK' && <>
                 <label className="ix-field"><span>开仓时间</span>
-                  <input className="ix-input" type="datetime-local" step="1" value={draft.opened} onChange={(e) => set('opened', e.target.value)} required /></label>
+                  <input className="ix-input" type="datetime-local" step="1" value={draft.opened} onChange={(e) => setDraft((d) => ({ ...d, opened: e.target.value, openedEdited: true }))} required /></label>
                 <label className="ix-field"><span>平仓时间 <em>留空 = 同开仓</em></span>
-                  <input className="ix-input" type="datetime-local" step="1" value={draft.closed} min={draft.opened} onChange={(e) => set('closed', e.target.value)} /></label>
+                  <input className="ix-input" type="datetime-local" step="1" value={draft.closed} min={draft.opened} onChange={(e) => setDraft((d) => ({ ...d, closed: e.target.value, closedEdited: true }))} /></label>
               </>}
               <label className="ix-field"><span>交易日 <em>{autoDay ? `自动：${autoDay}` : '按开仓时间自动计算'}</em></span>
                 <input className="ix-input" type="date" name="trading_day" value={draft.tradingDay} onChange={(e) => set('tradingDay', e.target.value)} aria-describedby="ix-day-hint" />
@@ -411,7 +412,7 @@ function LegsEditor({ legs, inst, zen, onChange, onAdd, onRemove }: {
           <tbody>
             {legs.map((l, i) => <tr key={l.key}>
               <td className="ix-muted">{i + 1}</td>
-              <td><input className="ix-input" type="datetime-local" step="1" aria-label={`第 ${i + 1} 腿时间`} value={l.at} onChange={(e) => onChange(l.key, { at: e.target.value })} /></td>
+              <td><input className="ix-input" type="datetime-local" step="1" aria-label={`第 ${i + 1} 腿时间`} value={l.at} onChange={(e) => onChange(l.key, { at: e.target.value, atEdited: true })} /></td>
               <td><Segmented<'BUY' | 'SELL'> label={`第 ${i + 1} 腿方向`} size="sm" value={l.action} onChange={(action) => onChange(l.key, { action })}
                 options={[{ value: 'BUY', label: 'BUY' }, { value: 'SELL', label: 'SELL' }]} /></td>
               <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿手数`} value={l.qty} onChange={(e) => onChange(l.key, { qty: e.target.value })} /></td>

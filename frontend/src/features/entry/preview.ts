@@ -18,7 +18,7 @@ export function resolveInstrument(symbol: string, instruments: readonly Instrume
       ? active.find((i) => i.root_symbol === root && i.asset_class === 'FUTURES') ?? null : null);
 }
 
-export interface LegDraft { key: number; at: string; originalAt?: string; action: 'BUY' | 'SELL'; qty: string; price: string; fee: string; note: string }
+export interface LegDraft { key: number; at: string; originalAt?: string; atEdited?: boolean; action: 'BUY' | 'SELL'; qty: string; price: string; fee: string; note: string }
 
 export interface Preview {
   gross: string | null; fees: string | null; net: string | null; risk1R: string | null; riskPerUnit: string | null;

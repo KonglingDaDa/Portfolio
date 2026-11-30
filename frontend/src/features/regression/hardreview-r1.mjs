@@ -294,6 +294,42 @@ try {
     page.getByRole('dialog').getByLabel('收盘价（USD）', { exact: true }), stock.price, stockAmounts);
   await toggleWhileModalOpens(() => page.getByRole('button', { name: /^AAPL/ }).click(),
     page.getByRole('dialog').getByLabel(/计划止损价（USD）/), '292.123456', stockAmounts);
+  // Round 2 P1 regression: editing only notes on a stock activity MUST preserve exact seconds,
+  // subseconds, and DST repeated-hour fold without reordering FIFO lots or altering Realized PnL.
+  const fifoAcc = await api('POST', '/stocks/accounts', { name: 'FIFO Timestamp Precision', currency: 'USD' });
+  await api('POST', '/stocks/activities', {
+    account_id: fifoAcc.id, activity_type: 'BUY', symbol: 'MSFT', occurred_at: '2026-11-01T05:30:10.125Z', // 01:30:10 EDT (fold 1)
+    qty: '1', price: '100', fee: '0', net_amount: '-100', notes_md: 'lot1',
+  });
+  const lot2 = await api('POST', '/stocks/activities', {
+    account_id: fifoAcc.id, activity_type: 'BUY', symbol: 'MSFT', occurred_at: '2026-11-01T05:30:20.875Z', // 01:30:20.875 EDT (same minute!)
+    qty: '1', price: '200', fee: '0', net_amount: '-200', notes_md: 'lot2-before',
+  });
+  await api('POST', '/stocks/activities', {
+    account_id: fifoAcc.id, activity_type: 'SELL', symbol: 'MSFT', occurred_at: '2026-11-01T15:01:00Z',
+    qty: '1', price: '300', fee: '0', net_amount: '300', notes_md: 'sell1',
+  });
+  const beforeHold = (await api('GET', `/stocks/holdings?account_id=${fifoAcc.id}&status=OPEN`))[0];
+  assert.equal(beforeHold.realized_pnl, '200');
+  assert.equal(beforeHold.cost_basis, '200');
+
+  await open('stocks-activities');
+  await page.reload();
+  await page.getByLabel('股票账户').selectOption(fifoAcc.id);
+  const editLot2 = page.locator('tr', { hasText: 'lot2-before' }).getByRole('button', { name: /^编辑 / });
+  await editLot2.click();
+  const editDlg = page.getByRole('dialog');
+  await editDlg.getByLabel(/备注/).fill('lot2-note-updated');
+  const putDone = submit(editDlg.getByRole('button', { name: '保存修改' }), `/stocks/activities/${lot2.id}`, 'PUT');
+  const updatedLot2 = (await putDone).data;
+  assert.equal(updatedLot2.occurred_at, '2026-11-01T05:30:20.875Z');
+  assert.equal(updatedLot2.notes_md, 'lot2-note-updated');
+
+  const afterHold = (await api('GET', `/stocks/holdings?account_id=${fifoAcc.id}&status=OPEN`))[0];
+  assert.equal(afterHold.realized_pnl, '200');
+  assert.equal(afterHold.cost_basis, '200');
+  console.log('PASS R2-P1: stock activity note edit preserves exact subsecond/DST timestamp and FIFO realized PnL');
+
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
 } finally {

@@ -36,17 +36,17 @@ function nowETLocal() {
 }
 
 interface Draft {
-  account_id: string; type: StockActivityType; when: string; symbol: string;
+  account_id: string; type: StockActivityType; when: string; whenEdited: boolean; symbol: string;
   qty: string; price: string; fee: string; ratio: string; amount: string; net: string; netManual: boolean; notes: string;
 }
 
 function draftFrom(activity: StockActivity | null, accountId: string): Draft {
   if (!activity) {
-    return { account_id: accountId, type: 'BUY', when: nowETLocal(), symbol: '', qty: '', price: '', fee: '0', ratio: '', amount: '', net: '', netManual: false, notes: '' };
+    return { account_id: accountId, type: 'BUY', when: nowETLocal(), whenEdited: false, symbol: '', qty: '', price: '', fee: '0', ratio: '', amount: '', net: '', netManual: false, notes: '' };
   }
   const isTrade = tradeTypes.includes(activity.activity_type);
   return {
-    account_id: activity.account_id, type: activity.activity_type, when: utcToETLocal(activity.occurred_at), symbol: activity.symbol ?? '',
+    account_id: activity.account_id, type: activity.activity_type, when: utcToETLocal(activity.occurred_at), whenEdited: false, symbol: activity.symbol ?? '',
     qty: activity.qty ?? '', price: activity.price ?? '', fee: activity.fee, ratio: activity.split_ratio ?? '',
     amount: isTrade ? '' : abs(activity.net_amount), net: activity.net_amount, netManual: isTrade, notes: activity.notes_md,
   };
@@ -76,7 +76,7 @@ export function ActivityForm({ activity, accounts, defaultAccount, zen, onSaved,
   const writable = useMemo(() => accounts.filter((a) => !a.is_archived || a.id === activity?.account_id), [accounts, activity]);
 
   function build(): StockActivityInput {
-    const occurred = etLocalToUTC(d.when);
+    const occurred = !d.whenEdited && activity ? activity.occurred_at : etLocalToUTC(d.when);
     if (!occurred) throw new Error('请选择发生时间');
     const symbol = d.symbol.trim().toUpperCase();
     const base: StockActivityInput = {
@@ -142,7 +142,7 @@ export function ActivityForm({ activity, accounts, defaultAccount, zen, onSaved,
           </select>
         </label>
         <label className="pf-field">发生时间（美东）
-          <input type="datetime-local" required value={d.when} onChange={(e) => set({ when: e.target.value })} />
+          <input type="datetime-local" step="1" required value={d.when} onChange={(e) => set({ when: e.target.value, whenEdited: true })} />
         </label>
         {(symbolRequired.includes(d.type) || symbolOptional.includes(d.type)) && <label className="pf-field">股票代码{symbolOptional.includes(d.type) ? '（可选）' : ''}
           <input required={symbolRequired.includes(d.type)} value={d.symbol} autoCapitalize="characters" spellCheck={false} placeholder="AAPL"

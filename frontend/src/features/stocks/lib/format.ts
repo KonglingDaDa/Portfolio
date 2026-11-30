@@ -48,6 +48,9 @@ export function tone(value: Decimal | null | undefined): string {
 const timestampFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const timestampSecFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /** Timestamps are shown in exchange time (America/New_York). */
@@ -60,16 +63,25 @@ export function dayET(ts: string | Date = new Date()): string {
 
 /** Converts a `datetime-local` value interpreted in New York time to an RFC3339 UTC instant. */
 export function etLocalToUTC(local: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(local);
   if (!match) return null;
-  const [, y, mo, d, h, mi] = match.map(Number) as [number, number, number, number, number, number];
-  // Start from the naive UTC reading, then correct by New York's offset at that instant (twice for DST edges).
-  let guess = Date.UTC(y, mo - 1, d, h, mi);
-  for (let i = 0; i < 2; i++) guess = Date.UTC(y, mo - 1, d, h, mi) - offsetMinutes(guess) * 60_000;
+  const y = Number(match[1]);
+  const mo = Number(match[2]);
+  const d = Number(match[3]);
+  const h = Number(match[4]);
+  const mi = Number(match[5]);
+  const sec = match[6] ? Number(match[6]) : 0;
+  const ms = match[7] ? Number(match[7].padEnd(3, '0')) : 0;
+  let guess = Date.UTC(y, mo - 1, d, h, mi, sec, ms);
+  for (let i = 0; i < 2; i++) guess = Date.UTC(y, mo - 1, d, h, mi, sec, ms) - offsetMinutes(guess) * 60_000;
   return new Date(guess).toISOString();
 }
 export function utcToETLocal(ts: string): string {
-  return timestampFormat.format(new Date(ts)).replace(' ', 'T');
+  const parsed = new Date(ts);
+  if (parsed.getUTCSeconds() !== 0 || parsed.getUTCMilliseconds() !== 0) {
+    return timestampSecFormat.format(parsed).replace(' ', 'T');
+  }
+  return timestampFormat.format(parsed).replace(' ', 'T');
 }
 function offsetMinutes(instant: number): number {
   const parts = new Intl.DateTimeFormat('en-US', {
