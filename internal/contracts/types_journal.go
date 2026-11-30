@@ -92,6 +92,7 @@ type MistakeRecurrence struct {
 
 type DailyDiscipline struct {
 	SuggestedGrade     Grade                   `json:"suggested_grade"`
+	ComplianceRate     *Decimal                `json:"compliance_rate"`
 	RedLines           List[RedLineResult]     `json:"red_lines"`
 	MistakeRecurrences List[MistakeRecurrence] `json:"mistake_recurrences"`
 }
@@ -146,7 +147,7 @@ type DailyReview struct {
 	HasReview       bool              `json:"has_review"`
 	UpdatedAt       *Timestamp        `json:"updated_at"`
 	Performance     DayPerformance    `json:"performance"`
-	Trades          List[Trade]       `json:"trades"`
+	Trades          List[TradeDetail] `json:"trades"`
 	Discipline      DailyDiscipline   `json:"discipline"`
 	ExecutionGrades GradeDistribution `json:"execution_grades"`
 	PatternCards    List[PatternCard] `json:"pattern_cards"`

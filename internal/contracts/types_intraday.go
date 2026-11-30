@@ -180,14 +180,16 @@ type HistoryFilter struct {
 	SetupTag      *string        `json:"setup_tag,omitempty"`
 	MistakeTag    *string        `json:"mistake_tag,omitempty"`
 	Query         *string        `json:"q,omitempty"`
+	Sort          *string        `json:"sort,omitempty"`
 	ImportBatchID *string        `json:"import_batch_id,omitempty"`
 	Limit         *int           `json:"limit,omitempty"`
 	Offset        *int           `json:"offset,omitempty"`
 }
 
 type HistoryResult struct {
-	Trades List[Trade] `json:"trades"`
-	Total  int         `json:"total"`
+	Trades  List[Trade]     `json:"trades"`
+	Total   int             `json:"total"`
+	Summary *DayPerformance `json:"summary,omitempty"`
 }
 
 type ImportBatch struct {

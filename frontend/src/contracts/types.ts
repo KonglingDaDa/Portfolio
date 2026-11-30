@@ -183,6 +183,7 @@ export interface DailyConclusion {
 
 export interface DailyDiscipline {
   suggested_grade: Grade;
+  compliance_rate: Decimal | null;
   red_lines: List<RedLineResult>;
   mistake_recurrences: List<MistakeRecurrence>;
 }
@@ -214,7 +215,7 @@ export interface DailyReview extends DailyReviewInput {
   has_review: boolean;
   updated_at: Timestamp | null;
   performance: DayPerformance;
-  trades: List<Trade>;
+  trades: List<TradeDetail>;
   discipline: DailyDiscipline;
   execution_grades: GradeDistribution;
   pattern_cards: List<PatternCard>;
@@ -337,6 +338,7 @@ export interface HistoryFilter {
   setup_tag?: string;
   mistake_tag?: string;
   q?: string;
+  sort?: string;
   import_batch_id?: string;
   limit?: number;
   offset?: number;
@@ -345,6 +347,7 @@ export interface HistoryFilter {
 export interface HistoryResult {
   trades: List<Trade>;
   total: number;
+  summary?: DayPerformance;
 }
 
 export interface HoldingFilter {
