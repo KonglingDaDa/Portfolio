@@ -6,7 +6,7 @@ import { addDecimals, durationText, etClock, minutesBetween, money, numText, rTe
 import { describeError } from './labels';
 import { Markdown } from './Markdown';
 import { pastedImage, useAttachmentUpload } from './paste';
-import { ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
+import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { positionStory } from './tradeMath';
 import { AdherencePill, CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
 
@@ -221,6 +221,7 @@ export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade }: T
         {open && <div id={panelId} className="jr-tl-panel">
           <TradeMetricsGrid trade={trade} zen={zen} />
           <ScaleInWarning trade={trade} zen={zen} maxQtyThreshold={maxQty} />
+          <ExecutionsTable trade={trade} zen={zen} />
           {trade.notes_md.trim() && <div className="jr-tl-notes"><Markdown source={trade.notes_md} /></div>}
           <div className="jr-foot-actions">
             <span className="jr-spacer" />

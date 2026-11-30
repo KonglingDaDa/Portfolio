@@ -124,6 +124,10 @@ export function numText(value: Decimal | null | undefined, places = 2): string {
   return `${negative ? '−' : ''}${group(whole)}${fraction ? `.${fraction}` : ''}`;
 }
 
+export function qtyText(value: Decimal | null | undefined, places = 4): string {
+  return value == null ? '—' : `${numText(value, places)} 手`;
+}
+
 /** Only for visual proportions (bar heights). Never rendered as text. */
 export function magnitude(value: Decimal | null | undefined) {
   if (value == null) return 0;

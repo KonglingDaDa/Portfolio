@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ImageIcon, Loader2, NotebookPen, Plus, Search } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { HistoryResult, Trade, TradeDetail, Workbook } from '../../contracts/types';
-import { etClock, money, pctText, rText, toneClass, WEEKDAY_CN } from './format';
+import { etClock, money, pctText, qtyText, rText, toneClass, WEEKDAY_CN } from './format';
 import { describeError, isAbort } from './labels';
 import { firstLine, hasImage } from './Markdown';
 import { QuickTradeDialog } from './QuickTradeDialog';
@@ -78,7 +78,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
         onSelectedChange(next);
       }} />
     </th>
-    <th scope="col">日期</th><th scope="col">星期</th><th scope="col">时间</th><th scope="col">品种</th><th scope="col">方向</th>
+    <th scope="col">日期</th><th scope="col">星期</th><th scope="col">时间</th><th scope="col">品种</th><th scope="col">方向</th><th scope="col" className="num">手数</th>
     <th scope="col">风格</th><th scope="col">Setup</th><th scope="col" className="num">净盈亏</th><th scope="col" className="num">Realized R</th>
     <th scope="col">评级</th><th scope="col">贴图</th><th scope="col">笔记摘要</th>
   </tr>, [allChecked, rows, selected, onSelectedChange]);
@@ -140,6 +140,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
               <td className="num">{etClock(row.opened_at)}</td>
               <td className="jr-strong">{row.symbol}</td>
               <td><DirectionPill direction={row.direction} /></td>
+              <td className="num">{qtyText(row.total_qty)}</td>
               <td><StylePill style={row.trade_style} /></td>
               <td className="jr-col-setup">{row.setup_tags.length ? row.setup_tags.join(' · ') : <span className="jr-muted">未填</span>}</td>
               <td className={`num jr-strong ${toneClass(row.net_pnl)}`}>{money(row.net_pnl, zen, true)}</td>
