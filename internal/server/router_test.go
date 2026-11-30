@@ -137,8 +137,6 @@ func TestPrefsRoundTripAndExplicitFailures(t *testing.T) {
 		{http.MethodGet, c.APIPrefix + "/not-a-route", "", nil, 404, c.CodeNotFound},
 		{http.MethodPut, path, "", nil, 405, c.CodeMethodNotAllowed},
 		{http.MethodGet, c.APIPrefix + "/attachments/missing", "", nil, 404, c.CodeNotFound},
-		{http.MethodPost, c.APIPrefix + "/ai/translate", `{"english_text":"Example"}`, nil, 501, c.CodeNotImplemented},
-		{http.MethodPost, c.APIPrefix + "/export", `{"format":"NOTION","scope":"WORKBOOK","workbook_id":"wb_default_live"}`, nil, 501, c.CodeNotImplemented},
 	} {
 		data := exchange(t, srv, tc.method, tc.path, tc.body, tc.headers, tc.status)
 		if got := decode[c.ErrorResponse](t, data); got.Error.Code != tc.code {

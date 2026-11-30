@@ -11,14 +11,17 @@ const (
 	AnalyticsDimensionHoldDuration AnalyticsDimension = "HOLD_DURATION"
 	AnalyticsDimensionDirection    AnalyticsDimension = "DIRECTION"
 	AnalyticsDimensionAdherence    AnalyticsDimension = "ADHERENCE"
+	AnalyticsDimensionTradeStyle   AnalyticsDimension = "TRADE_STYLE"
 )
 
 // AnalyticsFilter: Omitted WorkbookID means merge unarchived LIVE workbooks included in stats. Dates are inclusive.
 type AnalyticsFilter struct {
-	WorkbookID *string `json:"workbook_id,omitempty"`
-	DateFrom   *string `json:"date_from,omitempty"`
-	DateTo     *string `json:"date_to,omitempty"`
-	Unit       *Unit   `json:"unit,omitempty"`
+	WorkbookID *string    `json:"workbook_id,omitempty"`
+	DateFrom   *string    `json:"date_from,omitempty"`
+	DateTo     *string    `json:"date_to,omitempty"`
+	Symbol     *string    `json:"symbol,omitempty"`
+	Direction  *Direction `json:"direction,omitempty"`
+	Unit       *Unit      `json:"unit,omitempty"`
 }
 
 // OverviewKPIs: Money and R values use the requested Unit. Rate fields are percentages (0–100); ratios are unitless. Undefined metrics are null.
@@ -46,6 +49,7 @@ type EquityPoint struct {
 	TradeID          string     `json:"trade_id"`
 	TradingDay       string     `json:"trading_day"`
 	ClosedAt         *Timestamp `json:"closed_at"`
+	TradeValue       Decimal    `json:"trade_value"`
 	Actual           Decimal    `json:"actual"`
 	Filtered         Decimal    `json:"filtered"`
 	Drawdown         Decimal    `json:"drawdown"`
@@ -55,8 +59,11 @@ type EquityPoint struct {
 
 type Last100RBar struct {
 	TradeID           string   `json:"trade_id"`
+	Symbol            string   `json:"symbol"`
 	TradingDay        string   `json:"trading_day"`
+	NetPnL            Decimal  `json:"net_pnl"`
 	RealizedR         Decimal  `json:"realized_r"`
+	Grade             Grade    `json:"grade"`
 	RollingWinRate    *Decimal `json:"rolling_win_rate"`
 	RollingExpectancy *Decimal `json:"rolling_expectancy"`
 }
@@ -77,10 +84,18 @@ type CalendarWeek struct {
 	TradeCount int               `json:"trade_count"`
 }
 
+type DailyPnLPoint struct {
+	TradingDay string  `json:"trading_day"`
+	Value      Decimal `json:"value"`
+	Filtered   Decimal `json:"filtered"`
+	TradeCount int     `json:"trade_count"`
+}
+
 type Overview struct {
-	Unit   Unit              `json:"unit"`
-	KPIs   OverviewKPIs      `json:"kp_is"`
-	Equity List[EquityPoint] `json:"equity"`
+	Unit     Unit                `json:"unit"`
+	KPIs     OverviewKPIs        `json:"kp_is"`
+	Equity   List[EquityPoint]   `json:"equity"`
+	DailyPnL List[DailyPnLPoint] `json:"daily_pnl"`
 }
 
 type LastRFilter struct {
@@ -94,8 +109,14 @@ type CalendarFilter struct {
 }
 
 type CalendarMonth struct {
-	Month string             `json:"month"`
-	Weeks List[CalendarWeek] `json:"weeks"`
+	Month             string             `json:"month"`
+	Weeks             List[CalendarWeek] `json:"weeks"`
+	DisciplinedDays   int                `json:"disciplined_days"`
+	DisciplinedNetPnL Decimal            `json:"disciplined_net_pnl"`
+	DisciplinedR      *Decimal           `json:"disciplined_r"`
+	ViolatedDays      int                `json:"violated_days"`
+	ViolatedNetPnL    Decimal            `json:"violated_net_pnl"`
+	ViolatedR         *Decimal           `json:"violated_r"`
 }
 
 type CrossMatrixFilter struct {

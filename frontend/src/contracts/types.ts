@@ -4,6 +4,7 @@ export interface AIConfig {
   base_url: string;
   model: string;
   has_api_key: boolean;
+  api_key_preview?: string;
   configured: boolean;
 }
 
@@ -24,13 +25,15 @@ export interface APIError {
   message: string;
 }
 
-export type AnalyticsDimension = "SYMBOL" | "SESSION" | "WEEKDAY" | "MARKET_CYCLE" | "SETUP" | "HOLD_DURATION" | "DIRECTION" | "ADHERENCE";
+export type AnalyticsDimension = "SYMBOL" | "SESSION" | "WEEKDAY" | "MARKET_CYCLE" | "SETUP" | "HOLD_DURATION" | "DIRECTION" | "ADHERENCE" | "TRADE_STYLE";
 
 // AnalyticsFilter: Omitted WorkbookID means merge unarchived LIVE workbooks included in stats. Dates are inclusive.
 export interface AnalyticsFilter {
   workbook_id?: string;
   date_from?: string;
   date_to?: string;
+  symbol?: string;
+  direction?: Direction;
   unit?: Unit;
 }
 
@@ -126,6 +129,12 @@ export interface CalendarFilter extends AnalyticsFilter {
 export interface CalendarMonth {
   month: string;
   weeks: List<CalendarWeek>;
+  disciplined_days: number;
+  disciplined_net_pnl: Decimal;
+  disciplined_r: Decimal | null;
+  violated_days: number;
+  violated_net_pnl: Decimal;
+  violated_r: Decimal | null;
 }
 
 export interface CalendarWeek {
@@ -191,6 +200,13 @@ export interface DailyOverview {
   market_phases: List<MarketPhase>;
 }
 
+export interface DailyPnLPoint {
+  trading_day: string;
+  value: Decimal;
+  filtered: Decimal;
+  trade_count: number;
+}
+
 // DailyReview: The six sections are Overview, Reference (with Trades), Execution, Discipline, Conclusion, and Scratchpad. Discipline and performance are computed, never written via DailyReviewInput.
 export interface DailyReview extends DailyReviewInput {
   workbook_id: string;
@@ -249,6 +265,7 @@ export interface EquityPoint {
   trade_id: string;
   trading_day: string;
   closed_at: Timestamp | null;
+  trade_value: Decimal;
   actual: Decimal;
   filtered: Decimal;
   drawdown: Decimal;
@@ -317,6 +334,7 @@ export interface HistoryFilter {
   plan_adherence?: PlanAdherence;
   setup_tag?: string;
   mistake_tag?: string;
+  q?: string;
   import_batch_id?: string;
   limit?: number;
   offset?: number;
@@ -395,8 +413,11 @@ export interface InstrumentInput {
 
 export interface Last100RBar {
   trade_id: string;
+  symbol: string;
   trading_day: string;
+  net_pnl: Decimal;
   realized_r: Decimal;
+  grade: Grade;
   rolling_win_rate: Decimal | null;
   rolling_expectancy: Decimal | null;
 }
@@ -451,6 +472,7 @@ export interface Overview {
   unit: Unit;
   kp_is: OverviewKPIs;
   equity: List<EquityPoint>;
+  daily_pnl: List<DailyPnLPoint>;
 }
 
 // OverviewKPIs: Money and R values use the requested Unit. Rate fields are percentages (0–100); ratios are unitless. Undefined metrics are null.
@@ -788,6 +810,7 @@ export interface TradeInput {
   workbook_id: string;
   symbol: string;
   raw_symbol?: string;
+  trading_day?: string;
   opened_at?: Timestamp;
   closed_at?: Timestamp;
   direction?: Direction;
@@ -797,8 +820,10 @@ export interface TradeInput {
   avg_exit_price?: Decimal;
   initial_stop_price?: Decimal;
   target_price?: Decimal;
+  total_fees?: Decimal;
   net_pnl?: Decimal;
   realized_r?: Decimal;
+  is_manual_r?: boolean;
   execution_legs?: Array<ExecutionLeg>;
   mae_price?: Decimal;
   mfe_price?: Decimal;

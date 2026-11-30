@@ -93,6 +93,7 @@ type TradeInput struct {
 	WorkbookID             string         `json:"workbook_id"`
 	Symbol                 string         `json:"symbol"`
 	RawSymbol              *string        `json:"raw_symbol,omitempty"`
+	TradingDay             *string        `json:"trading_day,omitempty"`
 	OpenedAt               *Timestamp     `json:"opened_at,omitempty"`
 	ClosedAt               *Timestamp     `json:"closed_at,omitempty"`
 	Direction              *Direction     `json:"direction,omitempty"`
@@ -102,8 +103,10 @@ type TradeInput struct {
 	AvgExitPrice           *Decimal       `json:"avg_exit_price,omitempty"`
 	InitialStopPrice       *Decimal       `json:"initial_stop_price,omitempty"`
 	TargetPrice            *Decimal       `json:"target_price,omitempty"`
+	TotalFees              *Decimal       `json:"total_fees,omitempty"`
 	NetPnL                 *Decimal       `json:"net_pnl,omitempty"`
 	RealizedR              *Decimal       `json:"realized_r,omitempty"`
+	IsManualR              *bool          `json:"is_manual_r,omitempty"`
 	ExecutionLegs          []ExecutionLeg `json:"execution_legs,omitempty"`
 	MAEPrice               *Decimal       `json:"mae_price,omitempty"`
 	MFEPrice               *Decimal       `json:"mfe_price,omitempty"`
@@ -176,6 +179,7 @@ type HistoryFilter struct {
 	PlanAdherence *PlanAdherence `json:"plan_adherence,omitempty"`
 	SetupTag      *string        `json:"setup_tag,omitempty"`
 	MistakeTag    *string        `json:"mistake_tag,omitempty"`
+	Query         *string        `json:"q,omitempty"`
 	ImportBatchID *string        `json:"import_batch_id,omitempty"`
 	Limit         *int           `json:"limit,omitempty"`
 	Offset        *int           `json:"offset,omitempty"`

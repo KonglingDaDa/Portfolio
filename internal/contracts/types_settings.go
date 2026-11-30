@@ -97,10 +97,11 @@ type PatternCard struct {
 }
 
 type AIConfig struct {
-	BaseURL    string `json:"base_url"`
-	Model      string `json:"model"`
-	HasAPIKey  bool   `json:"has_api_key"`
-	Configured bool   `json:"configured"`
+	BaseURL       string `json:"base_url"`
+	Model         string `json:"model"`
+	HasAPIKey     bool   `json:"has_api_key"`
+	APIKeyPreview string `json:"api_key_preview,omitempty"`
+	Configured    bool   `json:"configured"`
 }
 
 type AIConfigInput struct {
