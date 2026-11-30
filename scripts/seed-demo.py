@@ -10,9 +10,9 @@ import json
 import math
 import random
 import struct
-from typing import Any
 import urllib.parse
 import zlib
+from typing import Any
 
 FONT_5X7: dict[str, list[str]] = {
     "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
