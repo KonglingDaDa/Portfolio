@@ -159,6 +159,8 @@ type HoldingPosition struct {
 	UnrealizedPnL     *Decimal           `json:"unrealized_pnl"`
 	UnrealizedPct     *Decimal           `json:"unrealized_pct"`
 	RealizedPnL       Decimal            `json:"realized_pnl"`
+	RealizedPct       *Decimal           `json:"realized_pct"`
+	NetDividends      Decimal            `json:"net_dividends"`
 	WeightPct         *Decimal           `json:"weight_pct"`
 	StopDistancePct   *Decimal           `json:"stop_distance_pct"`
 	TargetDistancePct *Decimal           `json:"target_distance_pct"`
@@ -175,12 +177,14 @@ type StockFilter struct {
 type StockEquityPoint struct {
 	Date               string   `json:"date"`
 	NetWorth           *Decimal `json:"net_worth"`
+	DrawdownPct        *Decimal `json:"drawdown_pct"`
 	PortfolioReturnPct *Decimal `json:"portfolio_return_pct"`
 	SPYReturnPct       *Decimal `json:"spy_return_pct"`
 	QQQReturnPct       *Decimal `json:"qqq_return_pct"`
 }
 
 type StockAllocation struct {
+	Dimension   string  `json:"dimension"`
 	Key         string  `json:"key"`
 	Label       string  `json:"label"`
 	MarketValue Decimal `json:"market_value"`
@@ -215,12 +219,20 @@ type StockMonthlyReturn struct {
 }
 
 type StockAttribution struct {
+	StartValue   *Decimal `json:"start_value"`
+	EndValue     *Decimal `json:"end_value"`
 	NetDeposits  Decimal  `json:"net_deposits"`
 	CapitalGains *Decimal `json:"capital_gains"`
 	NetDividends Decimal  `json:"net_dividends"`
 	Fees         Decimal  `json:"fees"`
 	Taxes        Decimal  `json:"taxes"`
 	Interest     Decimal  `json:"interest"`
+}
+
+type StockMonthlyDividend struct {
+	Month        string  `json:"month"`
+	NetDividends Decimal `json:"net_dividends"`
+	Interest     Decimal `json:"interest"`
 }
 
 type StockContribution struct {
@@ -232,12 +244,15 @@ type StockContribution struct {
 
 // StockPerformance: TWR, IRR, and monthly returns are percentages, not 0–1 fractions.
 type StockPerformance struct {
-	Currency       string                   `json:"currency"`
-	TWR            *Decimal                 `json:"twr"`
-	IRR            *Decimal                 `json:"irr"`
-	MonthlyReturns List[StockMonthlyReturn] `json:"monthly_returns"`
-	Attribution    StockAttribution         `json:"attribution"`
-	Contributions  List[StockContribution]  `json:"contributions"`
+	Currency         string                     `json:"currency"`
+	TWR              *Decimal                   `json:"twr"`
+	IRR              *Decimal                   `json:"irr"`
+	MaxDrawdownPct   *Decimal                   `json:"max_drawdown_pct"`
+	Equity           List[StockEquityPoint]     `json:"equity"`
+	MonthlyReturns   List[StockMonthlyReturn]   `json:"monthly_returns"`
+	MonthlyDividends List[StockMonthlyDividend] `json:"monthly_dividends"`
+	Attribution      StockAttribution           `json:"attribution"`
+	Contributions    List[StockContribution]    `json:"contributions"`
 }
 
 type QuoteRefreshRequest struct {

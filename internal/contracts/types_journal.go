@@ -74,6 +74,7 @@ type RedLineResult struct {
 	Key       RedLineKey       `json:"key"`
 	Threshold Decimal          `json:"threshold"`
 	Actual    Decimal          `json:"actual"`
+	RatioPct  *Decimal         `json:"ratio_pct"`
 	Status    DisciplineStatus `json:"status"`
 	TradeIDs  List[string]     `json:"trade_i_ds"`
 }
@@ -121,11 +122,12 @@ type DailyReviewInput struct {
 }
 
 type DayPerformance struct {
-	NetPnL      Decimal  `json:"net_pnl"`
-	RealizedR   *Decimal `json:"realized_r"`
-	TradeCount  int      `json:"trade_count"`
-	WinRate     *Decimal `json:"win_rate"`
-	BestTradeID *string  `json:"best_trade_id"`
+	NetPnL      Decimal       `json:"net_pnl"`
+	RealizedR   *Decimal      `json:"realized_r"`
+	TradeCount  int           `json:"trade_count"`
+	WinRate     *Decimal      `json:"win_rate"`
+	BestTradeID *string       `json:"best_trade_id"`
+	PnLSequence List[Decimal] `json:"pnl_sequence"`
 }
 
 type GradeDistribution struct {
@@ -163,6 +165,7 @@ const (
 	ExportScopeWorkbook ExportScope = "WORKBOOK"
 	ExportScopeDay      ExportScope = "DAY"
 	ExportScopeTrade    ExportScope = "TRADE"
+	ExportScopeTrades   ExportScope = "TRADES"
 )
 
 type ExportRequest struct {
@@ -171,4 +174,5 @@ type ExportRequest struct {
 	WorkbookID string       `json:"workbook_id"`
 	TradingDay *string      `json:"trading_day,omitempty"`
 	TradeID    *string      `json:"trade_id,omitempty"`
+	TradeIDs   []string     `json:"trade_ids,omitempty"`
 }

@@ -238,6 +238,7 @@ export interface DayPerformance {
   trade_count: number;
   win_rate: Decimal | null;
   best_trade_id: string | null;
+  pnl_sequence: List<Decimal>;
 }
 
 // Decimal is exact on disk and on the wire. JSON input is plain decimal text,
@@ -304,9 +305,10 @@ export interface ExportRequest {
   workbook_id: string;
   trading_day?: string;
   trade_id?: string;
+  trade_ids?: Array<string>;
 }
 
-export type ExportScope = "WORKBOOK" | "DAY" | "TRADE";
+export type ExportScope = "WORKBOOK" | "DAY" | "TRADE" | "TRADES";
 
 export type Grade = "A" | "B" | "C" | "F" | "NONE";
 
@@ -373,6 +375,8 @@ export interface HoldingPosition {
   unrealized_pnl: Decimal | null;
   unrealized_pct: Decimal | null;
   realized_pnl: Decimal;
+  realized_pct: Decimal | null;
+  net_dividends: Decimal;
   weight_pct: Decimal | null;
   stop_distance_pct: Decimal | null;
   target_distance_pct: Decimal | null;
@@ -538,6 +542,7 @@ export interface RedLineResult {
   key: RedLineKey;
   threshold: Decimal;
   actual: Decimal;
+  ratio_pct: Decimal | null;
   status: DisciplineStatus;
   trade_i_ds: List<string>;
 }
@@ -614,6 +619,7 @@ export interface StockActivityPage {
 export type StockActivityType = "BUY" | "SELL" | "DIVIDEND" | "DRIP" | "SPLIT" | "DEPOSIT" | "WITHDRAWAL" | "FEE" | "TAX" | "INTEREST";
 
 export interface StockAllocation {
+  dimension: string;
   key: string;
   label: string;
   market_value: Decimal;
@@ -621,6 +627,8 @@ export interface StockAllocation {
 }
 
 export interface StockAttribution {
+  start_value: Decimal | null;
+  end_value: Decimal | null;
   net_deposits: Decimal;
   capital_gains: Decimal | null;
   net_dividends: Decimal;
@@ -666,6 +674,7 @@ export interface StockContribution {
 export interface StockEquityPoint {
   date: string;
   net_worth: Decimal | null;
+  drawdown_pct: Decimal | null;
   portfolio_return_pct: Decimal | null;
   spy_return_pct: Decimal | null;
   qqq_return_pct: Decimal | null;
@@ -675,6 +684,12 @@ export interface StockFilter {
   account_id?: string;
   date_from?: string;
   date_to?: string;
+}
+
+export interface StockMonthlyDividend {
+  month: string;
+  net_dividends: Decimal;
+  interest: Decimal;
 }
 
 export interface StockMonthlyReturn {
@@ -703,7 +718,10 @@ export interface StockPerformance {
   currency: string;
   twr: Decimal | null;
   irr: Decimal | null;
+  max_drawdown_pct: Decimal | null;
+  equity: List<StockEquityPoint>;
   monthly_returns: List<StockMonthlyReturn>;
+  monthly_dividends: List<StockMonthlyDividend>;
   attribution: StockAttribution;
   contributions: List<StockContribution>;
 }
