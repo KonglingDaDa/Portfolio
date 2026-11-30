@@ -39,9 +39,9 @@
 - **依赖**：P0
 - **完成标准**：`./scripts/verify.sh` 全绿，且多工作表隔离、红线自动判级、Notion/Markdown 导出包结构与股票 FIFO/拆股/净额对账单测全绿
 - **风险**：中（股票拆股与对账净额核算精度）
-- [ ] 3.1 实现 `internal/journal`：多工作表（`workbooks`）新建/重命名/排序/归档、工作表内交易汇总列表、单日 6 章节深度复盘读写、6 项纪律红线实时越线计算与近 10 个交易日错误标签复发统计
-- [ ] 3.2 实现 `internal/exporter`：支持导出单篇复盘或整张工作表为本地 Markdown 压缩包（YAML Frontmatter + 正文 + `images/` 本地截图重写路径）及 Notion 兼容导入包（CSV 属性表 + 对应图文 Markdown 目录）及单测
-- [ ] 3.3 实现 `internal/stocks`：股票账户与 10 类标准会计活动流水 CRUD + CSV 导入（以 `net_amount` 锁死现金零尾差，`SPLIT` 按比例缩放历史未平仓批次）、FIFO/均价持仓明细与税批（Tax Lots）计算、单票止损/目标位距离、TWR/IRR 收益率与月度热力/股息归因、免费公开收盘价按需刷新（Stooq/Yahoo 带离线回退）及完整单测
+- [x] 3.1 实现 `internal/journal`：多工作表（`workbooks`）新建/重命名/排序/归档、工作表内交易汇总列表、单日 6 章节深度复盘读写、6 项纪律红线实时越线计算与近 10 个交易日错误标签复发统计
+- [x] 3.2 实现 `internal/exporter`：支持导出单篇复盘或整张工作表为本地 Markdown 压缩包（YAML Frontmatter + 正文 + `images/` 本地截图重写路径）及 Notion 兼容导入包（CSV 属性表 + 对应图文 Markdown 目录）及单测
+- [x] 3.3 实现 `internal/stocks`：股票账户与 10 类标准会计活动流水 CRUD + CSV 导入（以 `net_amount` 锁死现金零尾差，`SPLIT` 按比例缩放历史未平仓批次）、FIFO/均价持仓明细与税批（Tax Lots）计算、单票止损/目标位距离、TWR/IRR 收益率与月度热力/股息归因、免费公开收盘价按需刷新（Stooq/Yahoo 带离线回退）及完整单测
 
 ## 4. 工作包 P4：日内统计总览（含近100单盈亏比图）、交易录入、深度分析与交易历史（前端）
 
