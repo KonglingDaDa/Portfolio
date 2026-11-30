@@ -112,7 +112,7 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		c.InternalError(w, r, err)
 		return
 	}
-	content, err := s.complete(r.Context(), p, diagnosisPrompt, string(input), true)
+	content, err := s.complete(r.Context(), p, diagnosisPrompt, string(input), true, 1500)
 	if err != nil {
 		aiError(w, r, err)
 		return

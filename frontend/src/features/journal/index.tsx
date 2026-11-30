@@ -98,7 +98,7 @@ export function JournalPage() {
     {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Notice>}
 
     {active && view === 'sheet' && <SheetView key={active.id} workbook={active} zen={prefs.zen_mode} defaultDay={date} selected={selected} onSelectedChange={setSelected} onOpenDay={openDay} onZoom={onZoom} />}
-    {active && view === 'day' && <DayView workbook={active} date={date} onPickDate={setDate} zen={prefs.zen_mode} unit={prefs.unit} onZoom={onZoom} />}
+    {active && view === 'day' && <DayView key={`${active.id}:${date}`} workbook={active} date={date} onPickDate={setDate} zen={prefs.zen_mode} unit={prefs.unit} onZoom={onZoom} />}
     {active === null && <div className="panel empty-panel">
       <span className="empty-icon"><NotebookTabs size={22} aria-hidden="true" /></span>
       <h2>还没有可用的表格页</h2>

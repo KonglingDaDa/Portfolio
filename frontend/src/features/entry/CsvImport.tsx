@@ -76,7 +76,9 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
   const batches = useApi((signal) => api.listTradeImportBatches(signal), []);
   const headers = useMemo(() => (file ? readHeader(file.text) : []), [file]);
 
-  const step = committed ? 4 : preview ? 2 : file ? 1 : 0;
+  let step = Number(Boolean(file));
+  if (preview) step = 2;
+  if (committed) step = 4;
   const resetResults = () => { setPreview(null); setCommitted(null); setError(null); };
 
   async function loadFile(f: File) {
@@ -130,7 +132,7 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
   return (
     <div className="ix-csv">
       <ol className="ix-steps" aria-label="导入步骤">
-        {steps.map((s, i) => <li key={s} className={i < step ? 'is-done' : i === step ? 'is-current' : ''} aria-current={i === step ? 'step' : undefined}>
+        {steps.map((s, i) => <li key={s} className={[i < step && 'is-done', i === step && 'is-current'].filter(Boolean).join(' ')} aria-current={i === step ? 'step' : undefined}>
           <span>{i + 1}</span>{s}</li>)}
       </ol>
 
@@ -140,8 +142,9 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
             <h2 id="ix-csv-src"><FileSpreadsheet size={17} aria-hidden="true" />交割单文件与格式</h2>
             <button type="button" className="ix-btn ix-btn-sm ix-btn-ghost" onClick={downloadSample}><Download size={14} aria-hidden="true" />示例 CSV</button>
           </div>
-          <div className={`ix-drop ix-drop-csv${over ? ' is-over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
-            <button type="button" className="ix-drop-empty" onClick={() => picker.current?.click()}>
+          <div className={`ix-drop ix-drop-csv${over ? ' is-over' : ''}`}>
+            <button type="button" className="ix-drop-empty" onClick={() => picker.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
               <Upload size={20} aria-hidden="true" />
               {file ? <><b>{file.name}</b><small>{headers.length} 列 · {file.text.split(/\r?\n/).filter((l) => l.trim()).length - 1} 行数据 · 点击更换</small></>
                 : <><b>拖入或点击选择 CSV 交割单</b><small>支持逗号 / Tab / 分号分隔，单文件 ≤ 8 MB</small></>}
@@ -229,9 +232,9 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
             <thead><tr><th scope="col">开仓 (ET)</th><th scope="col">品种</th><th scope="col">方向</th><th scope="col" className="ix-num">手数</th>
               <th scope="col" className="ix-num">入场 → 出场</th><th scope="col" className="ix-num">手续费</th><th scope="col" className="ix-num">净盈亏</th><th scope="col" className="ix-num">R</th><th scope="col" className="ix-num">成交腿</th></tr></thead>
             <tbody>{preview.trades.map((t, n) => <tr key={`${t.opened_at}-${n}`}>
-              <td>{fmtETDateTime(t.opened_at)}</td><td><b>{t.symbol}</b> <span className="ix-quiet">{t.raw_symbol !== t.symbol ? t.raw_symbol : ''}</span></td>
+              <td>{fmtETDateTime(t.opened_at)}</td><td><b>{t.symbol}</b> <span className="ix-quiet">{t.raw_symbol === t.symbol ? '' : t.raw_symbol}</span></td>
               <td><DirectionBadge direction={t.direction} /></td><td className="ix-num">{fmtQty(t.total_qty)}</td>
-              <td className="ix-num">{fmtPrice(t.avg_entry_price)} → {fmtPrice(t.avg_exit_price)}</td><td className="ix-num">{fmtMoney(t.total_fees, zen, false)}</td>
+              <td className="ix-num">{fmtPrice(t.avg_entry_price, zen)} → {fmtPrice(t.avg_exit_price, zen)}</td><td className="ix-num">{fmtMoney(t.total_fees, zen, false)}</td>
               <td className={`ix-num ${toneClass(t.net_pnl)}`}>{t.closed_at ? fmtMoney(t.net_pnl, zen) : '持仓中'}</td><td className="ix-num">{fmtR(t.realized_r)}</td>
               <td className="ix-num">{t.executions.length}</td></tr>)}</tbody>
           </table>

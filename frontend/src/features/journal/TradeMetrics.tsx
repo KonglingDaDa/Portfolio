@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
+import { fmtPrice } from '../statistics/shared/format';
 import type { TradeDetail } from '../../contracts/types';
 import { decimalSign, durationText, etClock, etClockSeconds, minutesBetween, money, numText, rText, toneClass } from './format';
 import { positionStory } from './tradeMath';
@@ -18,14 +19,14 @@ export function TradeMetricsGrid({ trade, zen }: Props) {
   // QUICK records without a close time store opened_at as the close; that is not a real 0-second hold.
   const minutes = trade.executions.length === 0 && trade.closed_at === trade.opened_at ? null : minutesBetween(trade.opened_at, trade.closed_at);
   return <dl className="jr-metric-grid">
-    <Cell label="入场 → 出场均价" value={`${numText(trade.avg_entry_price, 2)} → ${numText(trade.avg_exit_price, 2)}`} sub={`${etClock(trade.opened_at)} → ${etClock(trade.closed_at)} ET`} />
-    <Cell label="初始止损 / 目标位" value={`${numText(trade.initial_stop_price, 2)} / ${numText(trade.target_price, 2)}`}
+    <Cell label="入场 → 出场均价" value={`${fmtPrice(trade.avg_entry_price, zen)} → ${fmtPrice(trade.avg_exit_price, zen)}`} sub={`${etClock(trade.opened_at)} → ${etClock(trade.closed_at)} ET`} />
+    <Cell label="初始止损 / 目标位" value={`${fmtPrice(trade.initial_stop_price, zen)} / ${fmtPrice(trade.target_price, zen)}`}
       sub={trade.planned_r ? `计划 ${rText(trade.planned_r)}` : '计划 R 未记录'} />
     <Cell label="持仓时长" value={durationText(minutes)} sub={`${trade.symbol} · 乘数 ${numText(trade.multiplier_snapshot, 4)}`} />
     <Cell label="手数演变 / 加仓 / 分批出" value={story.firstQty && story.maxQty && story.adds > 0 ? `${numText(story.firstQty, 4)} → ${numText(story.maxQty, 4)} 手` : `${numText(trade.total_qty, 4)} 手`}
       sub={`加仓 ${story.adds} 次 · 出场 ${story.exits} 次`} />
-    <Cell label="最深浮亏 MAE" value={rText(trade.mae_r).replace(/^\+/, '')} sub={`价位 ${numText(trade.mae_price, 2)}`} tone="is-neg" />
-    <Cell label="最大浮盈 MFE" value={rText(trade.mfe_r).replace(/^\+/, '')} sub={`价位 ${numText(trade.mfe_price, 2)}`} tone="is-pos" />
+    <Cell label="最深浮亏 MAE" value={rText(trade.mae_r).replace(/^\+/, '')} sub={`价位 ${fmtPrice(trade.mae_price, zen)}`} tone="is-neg" />
+    <Cell label="最大浮盈 MFE" value={rText(trade.mfe_r).replace(/^\+/, '')} sub={`价位 ${fmtPrice(trade.mfe_price, zen)}`} tone="is-pos" />
     <Cell label="1R 风险 / 实现 R" value={`${money(trade.initial_risk_1r, zen)} / ${rText(trade.realized_r)}`} sub={trade.is_manual_r ? '手填 R' : '按止损自动计算'} tone={toneClass(trade.realized_r)} />
     <Cell label="Market Cycle / Always In" value={trade.market_cycle || '—'} sub={trade.always_in || '未记录 Always-In'} />
     <Cell label="毛利 / 手续费" value={money(trade.gross_pnl, zen, true)} sub={`手续费 ${money(trade.total_fees, zen)}`} tone={toneClass(trade.gross_pnl)} />
@@ -61,7 +62,7 @@ export function ExecutionsTable({ trade, zen }: { trade: TradeDetail; zen: boole
         <td className="num">{etClockSeconds(leg.executed_at)}</td>
         <td><span className={`jr-pill ${leg.action === 'BUY' ? 'jr-pill-long' : 'jr-pill-short'}`}>{leg.action === 'BUY' ? '买入' : '卖出'}</span></td>
         <td className="num">{numText(leg.qty, 4)}</td>
-        <td className="num">{numText(leg.price, 4)}</td>
+        <td className="num">{fmtPrice(leg.price, zen)}</td>
         <td className="num">{money(leg.fee, zen)}</td>
         <td>{leg.leg_note || '—'}</td>
       </tr>)}</tbody>

@@ -28,6 +28,7 @@ export function useLoader<T>(key: string, fetcher: (signal: AbortSignal) => Prom
     // The key captures every input of fetcher; fetcher identity changes each render by design.
   }, [key, revision]);
   const reload = useCallback(() => setRevision((v) => v + 1), []);
+  if (state.key !== key) return { data: null, error: null, loading: true, reload };
   return { data: state.data, error: state.error, loading: state.loading, reload };
 }
 

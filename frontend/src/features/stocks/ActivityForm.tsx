@@ -6,6 +6,8 @@ import type { StockAccount, StockActivity, StockActivityInput, StockActivityType
 import { abs, add, compare, mul, neg, normalizeDecimal, sign, sub } from './lib/decimal';
 import { errorText, etLocalToUTC, signedMoney, utcToETLocal } from './lib/format';
 import { Notice } from './ui';
+import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 
 export const activityLabels: Record<StockActivityType, string> = {
   BUY: '买入', SELL: '卖出', DIVIDEND: '现金分红', DRIP: '红利再投', SPLIT: '拆股/合股',
@@ -65,6 +67,7 @@ export function ActivityForm({ activity, accounts, defaultAccount, zen, onSaved,
   const [d, setD] = useState<Draft>(() => draftFrom(activity, defaultAccount));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lifetime = useEditorLifetime();
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const isTrade = tradeTypes.includes(d.type);
   const auto = isTrade ? autoNet(d) : null;
@@ -106,19 +109,23 @@ export function ActivityForm({ activity, accounts, defaultAccount, zen, onSaved,
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const signal = lifetime.current;
+    if (zen || saving || !signal || signal.aborted) return;
     setError(null);
     let input: StockActivityInput;
     try { input = build(); } catch (e) { setError(errorText(e)); return; }
     setSaving(true);
     try {
       const saved = activity ? await api.updateStockActivity(activity.id, input) : await api.createStockActivity(input);
-      onSaved(saved);
+      if (!signal.aborted) onSaved(saved);
     } catch (e) {
-      setError(errorText(e));
+      if (!signal.aborted) setError(errorText(e));
     } finally {
-      setSaving(false);
+      if (!signal.aborted) setSaving(false);
     }
   }
+
+  if (zen) return <PrivacyEditNotice className="pf-muted" />;
 
   return (
     <form className="pf-form" onSubmit={submit}>

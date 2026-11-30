@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ClipboardEvent, DragEvent } from 'react';
+import type { ClipboardEvent } from 'react';
 import { ImagePlus, Loader2, X } from 'lucide-react';
-import { api, attachmentURL } from '../../contracts/api';
+import { api } from '../../contracts/api';
 import type { Attachment } from '../../contracts/types';
 import { errorText } from '../statistics/shared/hooks';
 
@@ -19,7 +19,7 @@ export function imageFromClipboard(event: ClipboardEvent): File | null {
 export function useScreenshot(initial: ShotState = emptyShot) {
   const [shot, setShot] = useState<ShotState>(initial);
   const urlRef = useRef<string | null>(null);
-  useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); }, []);
+  useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); urlRef.current = null; }, []);
   const replaceURL = (url: string | null) => {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = url;
@@ -31,30 +31,44 @@ export function useScreenshot(initial: ShotState = emptyShot) {
     setShot({ ...emptyShot, localURL: local, status: 'uploading' });
     try {
       const attachment = await api.uploadAttachment(file);
-      setShot({ ...emptyShot, attachment, localURL: local, status: 'done' });
+      if (urlRef.current === local) setShot({ ...emptyShot, attachment, localURL: local, status: 'done' });
     } catch (error) {
-      setShot({ ...emptyShot, localURL: local, status: 'error', message: `截图未上传：${errorText(error)} 当前仅本地预览，不会随交易保存。` });
+      if (urlRef.current === local) setShot({ ...emptyShot, localURL: local, status: 'error', message: `截图未上传：${errorText(error)} 当前仅本地预览，不会随交易保存。` });
     }
   }
   function clear() { replaceURL(null); setShot(emptyShot); }
-  function setExisting(id: string | null) { replaceURL(null); setShot(id ? { ...emptyShot, existingId: id, localURL: attachmentURL(id), status: 'done' } : emptyShot); }
   const attachmentId = shot.attachment?.id ?? shot.existingId;
-  return { shot, upload, clear, setExisting, attachmentId };
+  return { shot, upload, clear, attachmentId };
 }
 
 export function ScreenshotDrop({ shot, onFile, onClear }: { shot: ShotState; onFile: (file: File) => void; onClear: () => void }) {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault();
-    setOver(false);
-    const file = event.dataTransfer.files[0];
-    if (file) onFile(file);
-  };
+  const dropZone = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const zone = dropZone.current;
+    if (!zone) return;
+    const overZone = (event: DragEvent) => { event.preventDefault(); setOver(true); };
+    const leaveZone = () => setOver(false);
+    const dropFile = (event: DragEvent) => {
+      event.preventDefault();
+      setOver(false);
+      const file = event.dataTransfer?.files[0];
+      if (file) onFile(file);
+    };
+    zone.addEventListener('dragover', overZone);
+    zone.addEventListener('dragleave', leaveZone);
+    zone.addEventListener('drop', dropFile);
+    return () => {
+      zone.removeEventListener('dragover', overZone);
+      zone.removeEventListener('dragleave', leaveZone);
+      zone.removeEventListener('drop', dropFile);
+    };
+  }, [onFile]);
   return (
     <div className="ix-field">
       <span>复盘截图 <em>Ctrl+V 粘贴 · 拖拽 · 点击选择</em></span>
-      <div className={`ix-drop${over ? ' is-over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
+      <div ref={dropZone} className={`ix-drop${over ? ' is-over' : ''}`}>
         {shot.localURL ? <figure className="ix-shot">
           <img src={shot.localURL} alt="交易截图预览" />
           <figcaption>

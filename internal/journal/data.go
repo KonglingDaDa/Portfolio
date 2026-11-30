@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	c "portfolio/internal/contracts"
@@ -37,18 +36,18 @@ func scanWorkbook(row scanner) (v c.Workbook, err error) {
 // Results are in chronological entry order; SQLite text timestamp order is not
 // sufficient for ties between whole and fractional seconds.
 func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []string, details bool) (c.List[c.TradeDetail], error) {
-	query := `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id FROM trades WHERE workbook_id=?`
-	args := []any{workbook}
-	if day != "" {
-		query += " AND trading_day=?"
-		args = append(args, day)
-	}
+	const query = `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id FROM trades
+		WHERE workbook_id = :workbook AND (:day = '' OR trading_day = :day)
+		AND (:ids = '' OR id IN (SELECT value FROM json_each(NULLIF(:ids, ''))))`
+	var allowlist string
 	if len(ids) > 0 {
-		query += " AND id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
-		for _, id := range ids {
-			args = append(args, id)
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
 		}
+		allowlist = string(encoded)
 	}
+	args := []any{sql.Named("workbook", workbook), sql.Named("day", day), sql.Named("ids", allowlist)}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -66,18 +65,12 @@ func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []stri
 		return nil, err
 	}
 	if details && len(list) != 0 {
-		legs := `SELECT e.id,e.trade_id,e.executed_at,e.action,e.qty,e.price,e.fee,e.leg_note,e.sort_order FROM trade_executions e JOIN trades t ON t.id=e.trade_id WHERE t.workbook_id=?`
-		if day != "" {
-			legs += " AND t.trading_day=?"
-		}
-		if len(ids) > 0 {
-			legs += " AND t.id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
-		}
+
 		byID := make(map[string]*c.TradeDetail, len(list))
 		for i := range list {
 			byID[list[i].ID] = &list[i]
 		}
-		if err := readExecutions(ctx, q, legs, args, byID); err != nil {
+		if err := readExecutions(ctx, q, args, byID); err != nil {
 			return nil, err
 		}
 	}
@@ -108,7 +101,10 @@ func scanTrade(row scanner) (v c.Trade, err error) {
 	return v, err
 }
 
-func readExecutions(ctx context.Context, q Queryer, query string, args []any, byID map[string]*c.TradeDetail) error {
+func readExecutions(ctx context.Context, q Queryer, args []any, byID map[string]*c.TradeDetail) error {
+	const query = `SELECT e.id,e.trade_id,e.executed_at,e.action,e.qty,e.price,e.fee,e.leg_note,e.sort_order FROM trade_executions e JOIN trades t ON t.id=e.trade_id
+		WHERE t.workbook_id = :workbook AND (:day = '' OR t.trading_day = :day)
+		AND (:ids = '' OR t.id IN (SELECT value FROM json_each(NULLIF(:ids, ''))))`
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err

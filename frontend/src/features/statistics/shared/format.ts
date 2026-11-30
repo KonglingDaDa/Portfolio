@@ -58,9 +58,9 @@ export function fmtRatio(value: Decimal | null | undefined, places = 2) {
   const d = parseDec(value);
   return d ? toFixed(d, places).replace('-', MINUS) : '—';
 }
-export function fmtPrice(value: Decimal | null | undefined) {
+export function fmtPrice(value: Decimal | null | undefined, zen = false) {
   const d = parseDec(value);
-  return d ? toPlain(d, 6, 2).replace('-', MINUS) : '—';
+  return d ? (zen ? '$••••' : toPlain(d, 6, 2).replace('-', MINUS)) : '—';
 }
 export function fmtQty(value: Decimal | null | undefined) {
   const d = parseDec(value);

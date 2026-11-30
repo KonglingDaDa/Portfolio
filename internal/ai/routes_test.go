@@ -17,6 +17,7 @@ import (
 )
 
 func TestAISettingsAndGateway(t *testing.T) {
+	t.Setenv("PORTFOLIO_AI_MAX_TOKENS", "-15") // Invalid overrides retain the per-operation defaults.
 	t.Setenv("PORTFOLIO_AI_MODEL", "")
 	t.Setenv("PORTFOLIO_AI_BASE_URL", "")
 	t.Setenv("PORTFOLIO_AI_API_KEY", "")
@@ -45,14 +46,24 @@ func TestAISettingsAndGateway(t *testing.T) {
 			if req.ResponseFormat["type"] != "json_object" || !strings.Contains(req.Messages[1].Content, "Always In") {
 				t.Error("missing translation context")
 			}
+			if req.MaxTokens != 2048 {
+				t.Errorf("translation token budget: got %d, want 2048", req.MaxTokens)
+			}
 			content = `{"chinese_translation":"保持 Always In 并观察 Wedge"}`
 		case system == diagnosisPrompt:
+			if req.MaxTokens != 1500 {
+				t.Errorf("diagnosis token budget: got %d, want 1500", req.MaxTokens)
+			}
 			for _, s := range []string{`"id":"test-trade"`, `"net_pnl":"-10"`, `"danger_note":"Bad stop"`, `"max_daily_trades"`} {
 				if !strings.Contains(req.Messages[1].Content, s) {
 					t.Errorf("missing evidence: %s", s)
 				}
 			}
 			content = `{"executive_summary":"总结","edge_note":"优势","danger_note":"风险","execution_notes":[{"category":"风控","comment":"调整止损","trade_id":"test-trade"}],"lessons":[{"title":"止损","action":"守纪律"}]}`
+		default:
+			if req.MaxTokens != 64 {
+				t.Errorf("connection token budget override: got %d, want 64", req.MaxTokens)
+			}
 		}
 		if _, err := fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, content); err != nil {
 			t.Error(err)
@@ -92,9 +103,11 @@ func TestAISettingsAndGateway(t *testing.T) {
 	}
 	exchange(t, mux, "PUT", settings, fmt.Sprintf(`{"base_url":%q,"model":"mock-model","api_key":""}`, gateway.URL+"/v1"), 200)
 	exchange(t, mux, "PUT", settings, `{"base_url":"http://127.0.0.1:1/v1","model":"mock-model"}`, 400)
+	t.Setenv("PORTFOLIO_AI_MAX_TOKENS", "64")
 	if v := decodeResponse[c.AIConnectionResult](t, exchange(t, mux, "POST", settings+"/test", "", 200)); !v.Reachable || v.Model != "mock-model" {
 		t.Fatalf("bad connection result: %+v", v)
 	}
+	t.Setenv("PORTFOLIO_AI_MAX_TOKENS", "-15")
 	if v := decodeResponse[c.TranslateResponse](t, exchange(t, mux, "POST", translate, `{"english_text":"Always In after a Wedge"}`, 200)); v.EnglishText != "Always In after a Wedge" || !strings.Contains(v.ChineseTranslation, "Wedge") {
 		t.Fatalf("bad translation: %+v", v)
 	}

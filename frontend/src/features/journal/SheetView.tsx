@@ -165,14 +165,14 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
       </button>
     </div>
 
-    <TradeDrawer tradeId={openId} zen={zen} onClose={() => setOpenId(null)} onSaved={replaceRow}
-      onOpenDay={(day) => { setOpenId(null); onOpenDay(day); }} onZoom={onZoom} />
-    <QuickTradeDialog open={quickOpen} workbookId={workbook.id} workbookName={workbook.name} defaultDay={defaultDay}
+    {openId && <TradeDrawer key={openId} tradeId={openId} zen={zen} onClose={() => setOpenId(null)} onSaved={replaceRow}
+      onOpenDay={(day) => { setOpenId(null); onOpenDay(day); }} onZoom={onZoom} />}
+    {quickOpen && <QuickTradeDialog key={defaultDay} zen={zen} workbookId={workbook.id} workbookName={workbook.name} defaultDay={defaultDay}
       onClose={() => setQuickOpen(false)}
       onCreated={(trades) => {
         setQuickOpen(false);
         setFlash(`已记入 ${trades.length} 笔：${trades.map((trade) => `${trade.trading_day} ${trade.symbol}`).join('、')}`);
         setRevision((v) => v + 1);
-      }} />
+      }} />}
   </section>;
 }

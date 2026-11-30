@@ -175,22 +175,20 @@ func quickTrade(in c.TradeInput, base c.TradeDetail, i instrument, manualR *c.De
 	base.ClosedAt = &closed
 	base.TotalFees = value(in.TotalFees)
 	base.TotalQty, base.AvgEntryPrice, base.AvgExitPrice = in.TotalQty, in.AvgEntryPrice, in.AvgExitPrice
-	var entryValue *decimal.Decimal
-	if in.AvgEntryPrice != nil && in.TotalQty != nil {
-		n := in.AvgEntryPrice.Mul(in.TotalQty.Decimal)
-		entryValue = &n
-		if in.AvgExitPrice != nil {
-			gross := signed(in.AvgExitPrice.Mul(in.TotalQty.Decimal).Sub(n), dir).Mul(i.multiplier)
-			base.GrossPnL = decimalPtr(gross)
-			base.NetPnL.Decimal = gross.Sub(base.TotalFees.Decimal)
+	if in.AvgEntryPrice != nil && in.AvgExitPrice != nil && in.TotalQty != nil {
+		gross := signed(in.AvgExitPrice.Sub(in.AvgEntryPrice.Decimal), dir).Mul(in.TotalQty.Decimal).Mul(i.multiplier)
+		base.GrossPnL = decimalPtr(gross)
+		if in.TotalFees == nil {
+			base.TotalFees.Decimal = i.fee.Mul(in.TotalQty.Decimal).Mul(decimal.NewFromInt(2))
 		}
+		base.NetPnL.Decimal = gross.Sub(base.TotalFees.Decimal)
 	}
-	if in.NetPnL != nil && (base.GrossPnL == nil || manualR != nil) {
+	if in.NetPnL != nil {
 		base.NetPnL = *in.NetPnL
 	} else if base.GrossPnL == nil {
 		return base, invalidRequest("QUICK requires net_pnl or quantity and both prices")
 	}
-	finishTrade(&base, i, manualR, entryValue)
+	finishTrade(&base, i, manualR, in.AvgEntryPrice, in.TotalQty)
 	return base, nil
 }
 
@@ -201,15 +199,17 @@ func signed(d decimal.Decimal, direction c.Direction) decimal.Decimal {
 	return d
 }
 
-func finishTrade(t *c.TradeDetail, i instrument, manualR *c.Decimal, entryValue *decimal.Decimal) {
+func finishTrade(t *c.TradeDetail, i instrument, manualR, firstEntryPrice, firstOpenQty *c.Decimal) {
 	t.TradingDay, t.Weekday = tradingDate(t.OpenedAt, i.assetClass)
 	t.IsManualR = manualR != nil
 	t.RealizedR = manualR
-	if entryValue == nil || t.InitialStopPrice == nil {
+	if firstEntryPrice == nil || firstOpenQty == nil || t.InitialStopPrice == nil {
 		return
 	}
+	// Excursions and initial risk are measured from the original entry, not the
+	// aggregate price or size after later scale-ins and partial closes.
 	movement := func(price *c.Decimal) decimal.Decimal {
-		return signed(price.Mul(t.TotalQty.Decimal).Sub(*entryValue), t.Direction).Mul(i.multiplier)
+		return signed(price.Sub(firstEntryPrice.Decimal), t.Direction).Mul(firstOpenQty.Decimal).Mul(i.multiplier)
 	}
 	risk := movement(t.InitialStopPrice).Abs()
 	if !risk.IsPositive() {
@@ -222,7 +222,7 @@ func finishTrade(t *c.TradeDetail, i instrument, manualR *c.Decimal, entryValue 
 		}
 	}
 	if t.TargetPrice != nil {
-		t.PlannedR = decimalPtr(movement(t.TargetPrice).DivRound(risk, divisionPlaces))
+		t.PlannedR = decimalPtr(movement(t.TargetPrice).Abs().DivRound(risk, divisionPlaces))
 	}
 	if t.MAEPrice != nil {
 		// Excursions are magnitudes: moving only in the opposite direction is zero.
@@ -262,6 +262,10 @@ func executionTrades(legs []c.ExecutionLeg, base c.TradeDetail, i instrument, ma
 			t.NetPnL.Decimal = t.GrossPnL.Decimal
 		}
 		t.NetPnL.Decimal = t.NetPnL.Sub(t.TotalFees.Decimal)
+		// The first stored leg is the initial exposure, including only the
+		// remaining quantity if it started as the opening side of a flip.
+		first := &t.Executions[0]
+		finishTrade(t, i, nil, &first.Price, &first.Qty)
 		out = append(out, *t)
 	}
 	for _, leg := range legs {
@@ -311,14 +315,12 @@ func executionTrades(legs []c.ExecutionLeg, base c.TradeDetail, i instrument, ma
 			if closing && pos.closedQty.Equal(pos.openQty) {
 				t.ClosedAt = &at
 				complete()
-				finishTrade(&out[len(out)-1], i, nil, &pos.boughtValue)
 				pos = nil
 			}
 		}
 	}
 	if pos != nil {
 		complete()
-		finishTrade(&out[len(out)-1], i, nil, &pos.boughtValue)
 	}
 	if manualR != nil {
 		if len(out) != 1 || out[0].ClosedAt == nil {

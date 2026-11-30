@@ -4,6 +4,8 @@ import { Layers3, Pencil, RefreshCw, Target } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
 import type { HoldingPosition, HoldingStatus } from '../../contracts/types';
+import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import { AccountBar } from './AccountBar';
 import { add, normalizeDecimal, sign, sum } from './lib/decimal';
 import { dateTime, dayET, errorText, money, pct, price, quantity, signedMoney, tone } from './lib/format';
@@ -141,7 +143,7 @@ export function StockHoldingsPage() {
       </div>
       <HoldingDrawer key={`drawer:${detailKey ?? ''}`} holding={detail} accountName={detail ? accountName(detail.account_id) : ''} zen={zen}
         onClose={() => setDetailKey(null)} onSaved={holdings.reload} onEditQuote={setQuoteFor} />
-      <QuoteDialog key={`quote:${quoteFor ? keyOf(quoteFor) : ''}`} holding={quoteFor} onClose={() => setQuoteFor(null)} onSaved={holdings.reload} />
+      <QuoteDialog key={`quote:${quoteFor ? keyOf(quoteFor) : ''}`} holding={quoteFor} zen={zen} onClose={() => setQuoteFor(null)} onSaved={holdings.reload} />
     </section>
   );
 }
@@ -151,32 +153,33 @@ function Distance({ stop, target }: { stop: string | null; target: string | null
   return <span><span className="is-neg" title="距计划止损价">↓{pct(stop, 1)}</span> / <span className="is-pos" title="距目标价">↑{pct(target, 1)}</span></span>;
 }
 
-function QuoteDialog({ holding, onClose, onSaved }: { holding: HoldingPosition | null; onClose: () => void; onSaved: () => void }) {
+function QuoteDialog({ holding, zen, onClose, onSaved }: { holding: HoldingPosition | null; zen: boolean; onClose: () => void; onSaved: () => void }) {
   const today = dayET();
   const [date, setDate] = useState(today);
   const [close, setClose] = useState(holding?.latest_price ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lifetime = useEditorLifetime();
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!holding) return;
+    const signal = lifetime.current;
+    if (!holding || zen || saving || !signal || signal.aborted) return;
     const value = normalizeDecimal(close);
     if (!value || sign(value) <= 0) { setError('收盘价必须是正数'); return; }
     setSaving(true);
     setError(null);
     try {
       await api.updateQuote(holding.symbol, { quote_date: date, close_price: value, currency: 'USD' });
-      onSaved();
-      onClose();
+      if (!signal.aborted) { onSaved(); onClose(); }
     } catch (e) {
-      setError(errorText(e));
+      if (!signal.aborted) setError(errorText(e));
     } finally {
-      setSaving(false);
+      if (!signal.aborted) setSaving(false);
     }
   }
   return (
     <Modal open={holding !== null} title={`手动改价 · ${holding?.symbol ?? ''}`} subtitle="写入本地行情缓存（MANUAL），离线也可用；公开行情不会覆盖同日手动价。" onClose={onClose}>
-      <form className="pf-form" onSubmit={submit}>
+      {zen ? <PrivacyEditNotice className="pf-muted" /> : <form className="pf-form" onSubmit={submit}>
         <div className="pf-form-grid">
           <label className="pf-field">收盘日期
             <input type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} />
@@ -190,7 +193,7 @@ function QuoteDialog({ holding, onClose, onSaved }: { holding: HoldingPosition |
           <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose}>取消</button>
           <button type="submit" className="pf-btn pf-btn--primary" disabled={saving}>{saving ? '保存中…' : '保存价格'}</button>
         </div>
-      </form>
+      </form>}
     </Modal>
   );
 }
@@ -206,7 +209,7 @@ function HoldingDrawer({ holding, accountName, zen, onClose, onSaved, onEditQuot
 
   async function savePlan(event: FormEvent) {
     event.preventDefault();
-    if (!holding) return;
+    if (!holding || zen || saving) return;
     const parse = (raw: string, label: string) => {
       if (raw.trim() === '') return null;
       const v = normalizeDecimal(raw);
@@ -267,7 +270,7 @@ function HoldingDrawer({ holding, accountName, zen, onClose, onSaved, onEditQuot
         </section>
         <section aria-labelledby="plan-title" style={{ display: 'grid', gap: '.5rem' }}>
           <h2 id="plan-title" className="pf-section-title"><Target size={15} aria-hidden="true" />持仓计划</h2>
-          {zen ? <Notice tone="info">隐私模式下隐藏计划价位，关闭隐私模式后可编辑。</Notice> : <form className="pf-form" onSubmit={savePlan}>
+          {zen ? <PrivacyEditNotice className="pf-muted" /> : <form className="pf-form" onSubmit={savePlan}>
             <div className="pf-form-grid">
               <label className="pf-field">计划止损价（USD）
                 <input inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} placeholder="留空表示未设" />
