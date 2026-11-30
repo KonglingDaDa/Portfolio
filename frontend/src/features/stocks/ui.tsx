@@ -1,0 +1,152 @@
+import { useEffect, useId, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Info, Inbox, X, XCircle } from 'lucide-react';
+import './stocks.css';
+
+// Shared feature primitives for the stock section and the settings center.
+
+export function PageHead({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) {
+  return (
+    <header className="pf-head">
+      <div>
+        <p className="eyebrow">{eyebrow}</p>
+        <h1 id="page-title">{title}</h1>
+        <p>{description}</p>
+      </div>
+      {actions && <div className="pf-actions">{actions}</div>}
+    </header>
+  );
+}
+
+type Tone = 'info' | 'warn' | 'error' | 'ok';
+const toneIcon = { info: Info, warn: AlertTriangle, error: XCircle, ok: CheckCircle2 };
+
+export function Notice({ tone, title, children, action }: { tone: Tone; title?: string; children?: ReactNode; action?: ReactNode }) {
+  const Icon = toneIcon[tone];
+  return (
+    <div className={`pf-notice pf-notice--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
+      <Icon size={16} aria-hidden="true" />
+      <div>{title && <strong>{title}</strong>}{title && children ? ' ' : null}{children}</div>
+      {action}
+    </div>
+  );
+}
+
+export function Kpi({ label, value, sub, valueClass }: { label: string; value: ReactNode; sub?: ReactNode; valueClass?: string }) {
+  return (
+    <article className="pf-kpi">
+      <h2>{label}</h2>
+      <strong className={valueClass}>{value}</strong>
+      {sub && <small>{sub}</small>}
+    </article>
+  );
+}
+
+export function Segmented<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void;
+}) {
+  return (
+    <div className="pf-seg" role="group" aria-label={label}>
+      {options.map((o) => <button key={o.value} type="button" aria-pressed={o.value === value}
+        onClick={() => onChange(o.value)}>{o.label}</button>)}
+    </div>
+  );
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="pf-empty">
+      <Inbox size={26} aria-hidden="true" />
+      <strong>{title}</strong>
+      {children}
+    </div>
+  );
+}
+
+export function Skeleton({ label = '正在加载…' }: { label?: string }) {
+  return <div className="pf-skeleton" role="status" aria-label={label} />;
+}
+
+interface ModalProps {
+  open: boolean;
+  title: string;
+  subtitle?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  size?: 'md' | 'lg';
+  drawer?: boolean;
+  /** Light dismiss (click on backdrop). Forms with unsaved input should keep the default (Esc only). */
+  lightDismiss?: boolean;
+}
+
+const supportsClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+
+/** Native modal dialog: top layer, inert page, Esc, and focus return come from the browser. */
+export function Modal({ open, title, subtitle, onClose, children, size = 'md', drawer = false, lightDismiss = false }: ModalProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const handleClose = () => closeRef.current();
+    dialog.addEventListener('close', handleClose);
+    // Light-dismiss fallback where `closedby` is unsupported (Safari).
+    let pressedOutside = false;
+    const outside = (event: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+    };
+    const down = (event: PointerEvent) => { pressedOutside = outside(event); };
+    const up = (event: PointerEvent) => { if (pressedOutside && outside(event)) dialog.close(); };
+    if (lightDismiss && !supportsClosedBy) {
+      dialog.addEventListener('pointerdown', down);
+      dialog.addEventListener('pointerup', up);
+    }
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('pointerdown', down);
+      dialog.removeEventListener('pointerup', up);
+    };
+  }, [lightDismiss]);
+
+  const className = `pf-dialog${size === 'lg' ? ' pf-dialog--lg' : ''}${drawer ? ' pf-dialog--drawer' : ''}`;
+  return (
+    <dialog ref={ref} className={className} aria-labelledby={titleId}
+      {...({ closedby: lightDismiss ? 'any' : 'closerequest' } as Record<string, string>)}>
+      {open && <>
+        <header className="pf-dialog-head">
+          <div><h1 id={titleId}>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
+          <button type="button" className="pf-icon-btn" aria-label="关闭" onClick={() => ref.current?.close()}><X size={17} aria-hidden="true" /></button>
+        </header>
+        <div className="pf-dialog-body">{children}</div>
+      </>}
+    </dialog>
+  );
+}
+
+/** Keyboard-scrollable, labelled table region (sticky header lives in CSS). */
+export function TableRegion({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="pf-table-wrap" role="region" aria-label={label} tabIndex={0}>{children}</div>;
+}
+
+/** Triggers a browser download for a Blob without leaking object URLs. */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}

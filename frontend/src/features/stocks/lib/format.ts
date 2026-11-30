@@ -1,0 +1,104 @@
+import { formatMoney } from '../../../components/layout/formatMoney';
+import { APIRequestError } from '../../../contracts/api';
+import type { Decimal } from '../../../contracts/types';
+import { round, sign } from './decimal';
+
+/** Dollar amount rounded to cents; in Zen mode the real value never leaves this function. */
+export function money(value: Decimal | null | undefined, zen: boolean): string {
+  if (value == null) return '—';
+  return formatMoney(round(value, 2), zen);
+}
+
+/** Signed dollar amount (`+$12.00` / `−$3.10`). */
+export function signedMoney(value: Decimal | null | undefined, zen: boolean): string {
+  if (value == null) return '—';
+  const text = money(value, zen);
+  return !zen && sign(value) > 0 ? `+${text}` : text;
+}
+
+/** Unit price with up to four fraction digits (stock prices are still dollar values). */
+export function price(value: Decimal | null | undefined, zen: boolean): string {
+  if (value == null) return '—';
+  if (zen) return formatMoney(value, true);
+  const rounded = round(value, 4).replace(/(\.\d{2}\d*?)0+$/, '$1');
+  return formatMoney(rounded, false);
+}
+
+/** Percentages use the API's 0–100 scale. */
+export function pct(value: Decimal | null | undefined, digits = 2, signed = false): string {
+  if (value == null) return '—';
+  const text = round(value, digits);
+  const prefix = signed && sign(value) > 0 ? '+' : '';
+  return `${prefix}${text.replace('-', '−')}%`;
+}
+
+export function quantity(value: Decimal | null | undefined): string {
+  if (value == null) return '—';
+  const [whole = '0', fraction] = value.replace('-', '').split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${value.startsWith('-') ? '−' : ''}${grouped}${fraction ? `.${fraction}` : ''}`;
+}
+
+export function tone(value: Decimal | null | undefined): string {
+  if (value == null) return '';
+  const s = sign(value);
+  return s > 0 ? 'is-pos' : s < 0 ? 'is-neg' : '';
+}
+
+const timestampFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Timestamps are shown in exchange time (America/New_York). */
+export function dateTime(ts: string): string {
+  return timestampFormat.format(new Date(ts));
+}
+export function dayET(ts: string | Date = new Date()): string {
+  return dayFormat.format(typeof ts === 'string' ? new Date(ts) : ts);
+}
+
+/** Converts a `datetime-local` value interpreted in New York time to an RFC3339 UTC instant. */
+export function etLocalToUTC(local: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  if (!match) return null;
+  const [, y, mo, d, h, mi] = match.map(Number) as [number, number, number, number, number, number];
+  // Start from the naive UTC reading, then correct by New York's offset at that instant (twice for DST edges).
+  let guess = Date.UTC(y, mo - 1, d, h, mi);
+  for (let i = 0; i < 2; i++) guess = Date.UTC(y, mo - 1, d, h, mi) - offsetMinutes(guess) * 60_000;
+  return new Date(guess).toISOString();
+}
+export function utcToETLocal(ts: string): string {
+  return timestampFormat.format(new Date(ts)).replace(' ', 'T');
+}
+function offsetMinutes(instant: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+  }).formatToParts(new Date(instant));
+  const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+  const asUTC = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
+  return (asUTC - Math.floor(instant / 60_000) * 60_000) / 60_000;
+}
+
+const codeText: Partial<Record<string, string>> = {
+  CONFLICT: '数据冲突',
+  NOT_FOUND: '记录不存在',
+  INVALID_REQUEST: '输入不合法',
+  AI_UNCONFIGURED: 'AI 接口未配置',
+  UPSTREAM_ERROR: '上游服务错误',
+  TIMEOUT: '请求超时',
+};
+
+/** Human-readable error text; the backend message is kept verbatim for diagnosis. */
+export function errorText(error: unknown): string {
+  if (error instanceof APIRequestError) {
+    const label = codeText[error.code];
+    return label ? `${label}：${error.message}` : error.message;
+  }
+  if (error instanceof Error) return error.message;
+  return '未知错误';
+}
+
+export function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}

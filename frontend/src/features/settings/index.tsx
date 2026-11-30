@@ -1,19 +1,75 @@
-import { FoundationPage } from '../../components/layout/FoundationPage';
-import { useAppShell } from '../../components/layout/AppShellContext';
+import { useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { BookMarked, DatabaseBackup, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { PageHead } from '../stocks/ui';
+import { InstrumentsPanel } from './InstrumentsPanel';
+import { RedLinesPanel } from './RedLinesPanel';
+import { PatternCardsPanel } from './PatternCardsPanel';
+import { AIPrefsPanel } from './AIPrefsPanel';
+import { BackupPanel } from './BackupPanel';
+import './settings.css';
+
+const tabs = [
+  { id: 'instruments', label: '品种规格', icon: Ruler, Panel: InstrumentsPanel },
+  { id: 'red-lines', label: '纪律红线', icon: ShieldAlert, Panel: RedLinesPanel },
+  { id: 'patterns', label: '形态卡片库', icon: BookMarked, Panel: PatternCardsPanel },
+  { id: 'ai-prefs', label: 'AI 与界面偏好', icon: SlidersHorizontal, Panel: AIPrefsPanel },
+  { id: 'backup', label: '备份与迁移', icon: DatabaseBackup, Panel: BackupPanel },
+] as const;
+type TabID = typeof tabs[number]['id'];
+const storageKey = 'portfolio.settings.tab';
+
+function initialTab(): TabID {
+  try {
+    const saved = window.sessionStorage.getItem(storageKey);
+    if (tabs.some((t) => t.id === saved)) return saved as TabID;
+  } catch { /* storage disabled: start on the first tab */ }
+  return 'instruments';
+}
 
 export function SettingsPage() {
-  const { prefs, prefsReady, savingPrefs, updatePrefs } = useAppShell();
+  const [active, setActive] = useState<TabID>(initialTab);
+  const refs = useRef(new Map<TabID, HTMLButtonElement>());
+
+  function select(id: TabID, focus = false) {
+    setActive(id);
+    try { window.sessionStorage.setItem(storageKey, id); } catch { /* keep in memory */ }
+    if (focus) refs.current.get(id)?.focus();
+  }
+
+  // Selection follows focus; arrows/Home/End move along the single-row tablist.
+  function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    const index = tabs.findIndex((t) => t.id === active);
+    const last = tabs.length - 1;
+    const next = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
+      : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
+        : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
+    if (next === null) return;
+    event.preventDefault();
+    const tab = tabs[next];
+    if (tab) select(tab.id, true);
+  }
+
+  const current = tabs.find((t) => t.id === active) ?? tabs[0];
+  const Panel = current.Panel;
   return (
-    <FoundationPage label="工作区 / SETTINGS" title="设置与数据中心" description="管理界面偏好、品种规格和本地数据。">
-      <div className="panel settings-panel">
-        <div><h2>股票投资板块</h2><p id="stocks-visibility-hint">只改变侧边栏入口，不会删除股票账本。</p></div>
-        <label className="setting-control">
-          <input type="checkbox" checked={prefs.show_stocks_section} disabled={!prefsReady || savingPrefs}
-            aria-describedby="stocks-visibility-hint" onChange={(event) => void updatePrefs({ show_stocks_section: event.target.checked })} />
-          显示股票投资
-        </label>
+    <section className="pf-page" aria-labelledby="page-title">
+      <PageHead eyebrow="工作区 / SETTINGS" title="设置与数据中心" description="品种规格单真源、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" />
+      <div className="st-tabs" role="tablist" aria-label="设置分组" onKeyDown={onKey}>
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const selected = t.id === active;
+          return (
+            <button key={t.id} type="button" role="tab" id={`settings-tab-${t.id}`} aria-selected={selected} tabIndex={selected ? 0 : -1}
+              ref={(el) => { if (el) refs.current.set(t.id, el); else refs.current.delete(t.id); }} onClick={() => select(t.id)}>
+              <Icon size={15} aria-hidden="true" />{t.label}
+            </button>
+          );
+        })}
       </div>
-      <p className="foundation-label"><span />工程骨架 · 品种、纪律和备份管理尚未接入</p>
-    </FoundationPage>
+      <div role="tabpanel" aria-labelledby={`settings-tab-${current.id}`} className="st-panel">
+        <Panel />
+      </div>
+    </section>
   );
 }
