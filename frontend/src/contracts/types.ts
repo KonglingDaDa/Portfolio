@@ -373,6 +373,7 @@ export interface HoldingPosition {
   qty: Decimal;
   avg_cost: Decimal | null;
   cost_basis: Decimal;
+  latest_price: Decimal | null;
   quote: StockQuote | null;
   market_value: Decimal | null;
   unrealized_pnl: Decimal | null;

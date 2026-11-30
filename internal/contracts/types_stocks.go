@@ -154,6 +154,7 @@ type HoldingPosition struct {
 	Qty               Decimal            `json:"qty"`
 	AvgCost           *Decimal           `json:"avg_cost"`
 	CostBasis         Decimal            `json:"cost_basis"`
+	LatestPrice       *Decimal           `json:"latest_price"`
 	Quote             *StockQuote        `json:"quote"`
 	MarketValue       *Decimal           `json:"market_value"`
 	UnrealizedPnL     *Decimal           `json:"unrealized_pnl"`
