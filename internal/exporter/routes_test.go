@@ -1,0 +1,208 @@
+package exporter
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"portfolio/internal/attachments"
+	c "portfolio/internal/contracts"
+	"portfolio/internal/db"
+	"portfolio/internal/journal"
+)
+
+func exportRequest(t *testing.T, m http.Handler, body string, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", c.APIPrefix+"/export", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	m.ServeHTTP(w, r)
+	if w.Code != status {
+		t.Fatalf("export status %d, want %d: %s", w.Code, status, w.Body.String())
+	}
+	return w
+}
+func entries(t *testing.T, w *httptest.ResponseRecorder) map[string][]byte {
+	t.Helper()
+	if w.Header().Get("Content-Type") != "application/zip" {
+		t.Fatal(w.Header())
+	}
+	raw := w.Body.Bytes()
+	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, f := range z.File {
+		if _, ok := out[f.Name]; ok {
+			t.Fatalf("duplicate %s", f.Name)
+		}
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf, err := io.ReadAll(r)
+		if cerr := r.Close(); cerr != nil {
+			t.Fatal(cerr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f.Name] = buf
+	}
+	return out
+}
+func run(t *testing.T, d *sql.DB, stmt string, args ...any) {
+	t.Helper()
+	if _, err := d.ExecContext(context.Background(), stmt, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+func fixture(t *testing.T) (*http.ServeMux, string, []byte, string) {
+	t.Helper()
+	root := t.TempDir()
+	database, err := db.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	mux := http.NewServeMux()
+	attachments.RegisterRoutes(mux, database, root)
+	journal.RegisterRoutes(mux, database, root)
+	RegisterRoutes(mux, database, root)
+	attachment, img := uploadFixture(t, mux)
+	name := attachment.SHA256 + ".png"
+	run(t, database, `INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,weekday,direction,trade_style,multiplier_snapshot,net_pnl,realized_r,grade,screenshot_attachment_id,setup_tags_json,notes_md) VALUES ('trade_a','wb_default_live','MES','2026-11-25','2026-11-25T08:30:00-05:00',3,'LONG','SCALP','5','123.45','1.25','A',?,'["Gap, fade"]',?)`, attachment.ID, `![paste](`+attachment.URL+`) ![external](https://example.com/api/v1/attachments/remote)`)
+	run(t, database, `INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl) VALUES ('trade_b','wb_default_live','NQ','2026-11-25','2026-11-25T15:00:00Z',3,'SHORT','20','-15')`)
+	put := httptest.NewRequest("PUT", c.APIPrefix+"/journal/workbooks/wb_default_live/days/2026-11-25", strings.NewReader(fmt.Sprintf(`{"reference":{"my_chart_attachment_id":%q,"ref_chinese_translation":"测试"},"scratchpad":{"markdown":%q}}`, attachment.ID, "[sketch][sketch]\n\n[sketch]: "+attachment.URL)))
+	put.Header.Set("Content-Type", "application/json")
+	saved := httptest.NewRecorder()
+	mux.ServeHTTP(saved, put)
+	if saved.Code != 200 {
+		t.Fatalf("save review: %d %s", saved.Code, saved.Body.String())
+	}
+	return mux, root, img, name
+}
+func uploadFixture(t *testing.T, mux *http.ServeMux) (c.Attachment, []byte) {
+	t.Helper()
+	picture := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	picture.SetRGBA(0, 0, color.RGBA{R: 128, A: 255})
+	var img, body bytes.Buffer
+	if err := png.Encode(&img, picture); err != nil {
+		t.Fatal(err)
+	}
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "Chart.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(img.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", c.APIPrefix+"/attachments", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != 201 {
+		t.Fatalf("upload chart: %d %s", w.Code, w.Body.String())
+	}
+	var att c.Attachment
+	if err := json.Unmarshal(w.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	return att, img.Bytes()
+}
+func TestMarkdownAndNotionExport(t *testing.T) {
+	mux, _, image, name := fixture(t)
+	for _, format := range []string{"MARKDOWN", "NOTION"} {
+		t.Run(format, func(t *testing.T) {
+			out := entries(t, exportRequest(t, mux, fmt.Sprintf(`{"format":%q,"scope":"WORKBOOK","workbook_id":"wb_default_live"}`, format), 200))
+			base := ""
+			if format == "NOTION" {
+				base = "Journal/"
+			}
+			if !bytes.Equal(out[base+"images/"+name], image) {
+				t.Fatal("image bytes/path mismatch")
+			}
+			trade := string(out[base+"Trade 2026-11-25 0001.md"])
+			day := string(out[base+"Daily Review 2026-11-25.md"])
+			for _, line := range []string{"---\n", "date: \"2026-11-25\"", "weekday: \"Wednesday\"", "net_pnl: \"123.45\"", "realized_r: \"1.25\"", "setup_tags: [\"Gap, fade\"]", "![paste](images/" + name + ")", "https://example.com/api/v1/attachments/remote"} {
+				if !strings.Contains(trade, line) {
+					t.Errorf("trade missing %q: %s", line, trade)
+				}
+			}
+			for _, line := range []string{"## 01 Overview", "## 04 Discipline", "## 06 Scratchpad", "测试", "[sketch]: images/" + name} {
+				if !strings.Contains(day, line) {
+					t.Errorf("day missing %q: %s", line, day)
+				}
+			}
+			if strings.Contains(trade, "/api/v1/attachments/att_") || strings.Contains(day, "/api/v1/attachments/att_") {
+				t.Fatal("local URL not rewritten")
+			}
+			if format != "NOTION" {
+				if len(out) != 4 {
+					t.Fatal("unexpected Markdown entries")
+				}
+				return
+			}
+			rows, err := csv.NewReader(bytes.NewReader(out["Journal.csv"])).ReadAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 4 || !slices.Equal(rows[0], strings.Split(columns, ",")) {
+				t.Fatalf("CSV: %v", rows)
+			}
+			for _, row := range rows[1:] {
+				if _, ok := out["Journal/"+row[0]+".md"]; !ok {
+					t.Fatalf("orphaned CSV row: %v", row)
+				}
+			}
+			if rows[1][4] != "MES" || rows[1][5] != "LONG" || rows[1][7] != "123.45" || rows[1][8] != "1.25" || rows[1][10] != "Gap, fade" {
+				t.Fatalf("CSV property mismatch: %v", rows[1])
+			}
+		})
+	}
+}
+func TestExportScopesAndIntegrity(t *testing.T) {
+	mux, root, _, name := fixture(t)
+	day := entries(t, exportRequest(t, mux, `{"format":"MARKDOWN","scope":"DAY","workbook_id":"wb_default_live","trading_day":"2026-11-25"}`, 200))
+	if len(day) != 4 {
+		t.Fatalf("day len: %d", len(day))
+	}
+	out := entries(t, exportRequest(t, mux, `{"format":"MARKDOWN","scope":"TRADES","workbook_id":"wb_default_live","trade_ids":["trade_b","trade_a"]}`, 200))
+	if len(out) != 3 {
+		t.Fatalf("selected len: %d", len(out))
+	}
+	out = entries(t, exportRequest(t, mux, `{"format":"MARKDOWN","scope":"TRADE","workbook_id":"wb_default_live","trade_id":"trade_b"}`, 200))
+	if len(out) != 1 {
+		t.Fatalf("single len: %d", len(out))
+	}
+	exportRequest(t, mux, `{"format":"MARKDOWN","scope":"TRADES","workbook_id":"wb_default_live","trade_ids":["trade_b","missing"]}`, 404)
+	exportRequest(t, mux, `{"format":"MARKDOWN","scope":"TRADES","workbook_id":"wb_default_live","trade_ids":["trade_b","trade_b"]}`, 400)
+	if err := os.WriteFile(filepath.Join(root, "attachments", name), []byte("corrupted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := exportRequest(t, mux, `{"format":"MARKDOWN","scope":"WORKBOOK","workbook_id":"wb_default_live"}`, 500)
+	if strings.Contains(w.Header().Get("Content-Type"), "zip") {
+		t.Fatal("started streaming corrupt archive")
+	}
+}
