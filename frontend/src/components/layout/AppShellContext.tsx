@@ -125,7 +125,14 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     if (monthPattern.test(value)) setDate(`${value}-01`);
   }, [setDate]);
   const navigate = useCallback((page: PageID, options?: NavigateOptions) => {
-    if (options?.date) setDate(options.date);
+    if (options?.date) {
+      setDate(options.date);
+      if (page === 'journal') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('jview', 'day');
+        window.history.replaceState(null, '', url);
+      }
+    }
     if (options?.workbookId !== undefined) setWorkbookId(options.workbookId);
     window.location.hash = page;
   }, [setDate]);

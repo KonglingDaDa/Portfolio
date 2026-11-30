@@ -95,7 +95,19 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM trades`+where, args...).Scan(&result.Total); err != nil {
 			return result, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+tradeColumns+` FROM trades`+where+` ORDER BY trading_day DESC, opened_at DESC, rowid DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+		orderClause := " ORDER BY trading_day DESC, opened_at DESC, rowid DESC"
+		switch q.Get("sort") {
+		case "", "OPENED_DESC":
+		case "OPENED_ASC":
+			orderClause = " ORDER BY trading_day ASC, opened_at ASC, rowid ASC"
+		case "NET_PNL_DESC":
+			orderClause = " ORDER BY CAST(net_pnl AS REAL) DESC, trading_day DESC, rowid DESC"
+		case "NET_PNL_ASC":
+			orderClause = " ORDER BY CAST(net_pnl AS REAL) ASC, trading_day DESC, rowid DESC"
+		default:
+			return result, invalidRequest("Unsupported sort order")
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT `+tradeColumns+` FROM trades`+where+orderClause+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 		if err != nil {
 			return result, err
 		}
