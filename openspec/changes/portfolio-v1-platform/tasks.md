@@ -3,10 +3,10 @@
 ## 0. 骨架包 P0：跨平台工程底座、SQLite 迁移、共享契约与外壳（集成人）
 
 - [x] 0.1 更新项目 `AGENTS.md`、`docs/INTENT.md`、`docs/REQUIREMENTS.md` 与 `paseo.json`，对齐已拍板的 Go + SQLite + React 双端方案与快车道验证命令
-- [ ] 0.2 初始化 Go 模块（`go.mod`：`modernc.org/sqlite`、`shopspring/decimal`）与 `internal/db`（开启 WAL 与外键、创建全部核心表迁移、预置 `GC/MGC/NQ/MNQ/ES/MES` 及常用美股、默认工作表与 6 条红线阈值种子数据），编写数据库初始化单测
-- [ ] 0.3 定义冻结 `internal/contracts` 与 `frontend/src/contracts` 全部 DTO 类型、统一错误响应与模块化路由注册接口（`internal/server` + `cmd/portfolio/main.go` 绑定 `127.0.0.1` + 静态 `embed` + Windows/macOS 跨平台 `Makefile` 构建目标）
-- [ ] 0.4 初始化 `frontend/`（React 19 + TypeScript + Vite + Tailwind CSS + `lightweight-charts` + `echarts` + `@tanstack/react-table` + `lucide-react`），实现全局壳层（`Portfolio / Investment & Trading` 侧栏日内交易置顶、顶栏工作表选择、`R / $` 切换、深浅色主题、专注模式、隐私模糊模式）与各功能页占位挂载点
-- [ ] 0.5 编写可执行一键验证脚本 `./scripts/verify.sh`（串联 `go vet ./...`、`go test ./...`、前端 `typecheck + build`、`git diff --check`）并在干净环境下全绿跑通
+- [x] 0.2 初始化 Go 模块（`go.mod`：`modernc.org/sqlite`、`shopspring/decimal`）与 `internal/db`（开启 WAL 与外键、创建全部核心表迁移、预置 `GC/MGC/NQ/MNQ/ES/MES` 及常用美股、默认工作表与 6 条红线阈值种子数据），编写数据库初始化单测
+- [x] 0.3 定义冻结 `internal/contracts` 与 `frontend/src/contracts` 全部 DTO 类型、统一错误响应与模块化路由注册接口（`internal/server` + `cmd/portfolio/main.go` 绑定 `127.0.0.1` + 静态 `embed` + Windows/macOS 跨平台 `Makefile` 构建目标）
+- [x] 0.4 初始化 `frontend/`（React 19 + TypeScript + Vite + Tailwind CSS + `lightweight-charts` + `echarts` + `@tanstack/react-table` + `lucide-react`），实现全局壳层（`Portfolio / Investment & Trading` 侧栏日内交易置顶、顶栏工作表选择、`R / $` 切换、深浅色主题、专注模式、隐私模糊模式）与各功能页占位挂载点
+- [x] 0.5 编写可执行一键验证脚本 `./scripts/verify.sh`（串联 `go vet ./...`、`go test ./...`、前端 `typecheck + build`、`git diff --check`）并在干净环境下全绿跑通
 
 ## 1. 工作包 P1：品种与红线设置、贴图附件仓、通用 AI 服务与整包备份（后端）
 

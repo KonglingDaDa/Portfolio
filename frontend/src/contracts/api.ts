@@ -1,0 +1,149 @@
+import type * as DTO from './types';
+
+const prefix = '/api/v1';
+
+export class APIRequestError extends Error {
+  readonly status: number;
+  readonly code: DTO.ErrorCode | 'INVALID_RESPONSE';
+
+  constructor(status: number, code: APIRequestError['code'], message: string) {
+    super(message);
+    this.name = 'APIRequestError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
+  if (typeof value !== 'object' || value === null || !('error' in value)) return false;
+  const { error } = value;
+  return typeof error === 'object' && error !== null &&
+    'code' in error && typeof error.code === 'string' &&
+    'message' in error && typeof error.message === 'string';
+}
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type Mode = 'json' | 'blob' | 'void';
+
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter;
+
+function withQuery(path: string, filter: Query) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      query.set(key, String(value));
+    }
+  }
+  return query.size > 0 ? `${path}?${query}` : path;
+}
+
+function multipart(file: File) {
+  const data = new FormData();
+  data.set('file', file);
+  return data;
+}
+
+function segment(value: string) {
+  if (value === '' || value === '.' || value === '..') throw new TypeError('Invalid API path segment');
+  return encodeURIComponent(value);
+}
+
+async function request<T>(method: Method, path: string, body: unknown, signal: AbortSignal | undefined, mode: Mode = 'json'): Promise<T> {
+  const headers = new Headers({ Accept: mode === 'blob' ? 'application/zip, image/*, application/json' : 'application/json' });
+  const options: RequestInit = { method, headers, redirect: 'error' };
+  if (signal) options.signal = signal;
+  if (body instanceof FormData) options.body = body;
+  else if (body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(`${prefix}${path}`, options);
+  const contentType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim();
+  if (!response.ok) {
+    // Plain errors may be emitted by a dev proxy. Do not render its response body.
+    const payload: unknown = contentType === 'application/json' ? await response.json().catch(() => null) : null;
+    if (isErrorResponse(payload)) throw new APIRequestError(response.status, payload.error.code, payload.error.message);
+    throw new APIRequestError(response.status, 'INVALID_RESPONSE', `API request failed (${response.status})`);
+  }
+  if (mode === 'void' && response.status === 204) return undefined as T;
+  if (mode === 'blob' && (contentType === 'application/zip' || contentType?.startsWith('image/'))) return await response.blob() as T;
+  if (mode !== 'json' || contentType !== 'application/json') {
+    throw new APIRequestError(response.status, 'INVALID_RESPONSE', 'Unexpected API response type');
+  }
+  return await response.json() as T;
+}
+
+export function attachmentURL(id: string) { return `${prefix}/attachments/${segment(id)}`; }
+
+export const api = {
+  // health
+  getHealth: (signal?: AbortSignal) => request<DTO.Health>('GET', '/health', undefined, signal),
+  // settings
+  listInstruments: (signal?: AbortSignal) => request<DTO.Instrument[]>('GET', '/settings/instruments', undefined, signal),
+  createInstrument: (input: DTO.InstrumentInput, signal?: AbortSignal) => request<DTO.Instrument>('POST', '/settings/instruments', input, signal),
+  updateInstrument: (symbol: string, input: DTO.InstrumentInput, signal?: AbortSignal) => request<DTO.Instrument>('PUT', `/settings/instruments/${segment(symbol)}`, input, signal),
+  deleteInstrument: (symbol: string, signal?: AbortSignal) => request<void>('DELETE', `/settings/instruments/${segment(symbol)}`, undefined, signal, 'void'),
+  getRedLines: (signal?: AbortSignal) => request<DTO.RedLines>('GET', '/settings/red-lines', undefined, signal),
+  updateRedLines: (input: DTO.RedLines, signal?: AbortSignal) => request<DTO.RedLines>('PUT', '/settings/red-lines', input, signal),
+  getAppPrefs: (signal?: AbortSignal) => request<DTO.AppPrefs>('GET', '/settings/app-prefs', undefined, signal),
+  updateAppPrefs: (input: DTO.AppPrefsPatch, signal?: AbortSignal) => request<DTO.AppPrefs>('PATCH', '/settings/app-prefs', input, signal),
+  listPatternCards: (signal?: AbortSignal) => request<DTO.PatternCard[]>('GET', '/settings/pattern-cards', undefined, signal),
+  createPatternCard: (input: DTO.PatternCardInput, signal?: AbortSignal) => request<DTO.PatternCard>('POST', '/settings/pattern-cards', input, signal),
+  updatePatternCard: (id: string, input: DTO.PatternCardInput, signal?: AbortSignal) => request<DTO.PatternCard>('PUT', `/settings/pattern-cards/${segment(id)}`, input, signal),
+  deletePatternCard: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/settings/pattern-cards/${segment(id)}`, undefined, signal, 'void'),
+  getAIConfig: (signal?: AbortSignal) => request<DTO.AIConfig>('GET', '/settings/ai', undefined, signal),
+  updateAIConfig: (input: DTO.AIConfigInput, signal?: AbortSignal) => request<DTO.AIConfig>('PUT', '/settings/ai', input, signal),
+  testAIConfig: (signal?: AbortSignal) => request<DTO.AIConnectionResult>('POST', '/settings/ai/test', undefined, signal),
+  downloadBackup: (signal?: AbortSignal) => request<Blob>('GET', '/settings/backup', undefined, signal, 'blob'),
+  restoreBackup: (file: File, signal?: AbortSignal) => request<DTO.BackupRestoreResult>('POST', '/settings/backup/restore', multipart(file), signal),
+  // attachments
+  uploadAttachment: (file: File, signal?: AbortSignal) => request<DTO.Attachment>('POST', '/attachments', multipart(file), signal),
+  getAttachment: (id: string, signal?: AbortSignal) => request<Blob>('GET', `/attachments/${segment(id)}`, undefined, signal, 'blob'),
+  // ai
+  translate: (input: DTO.TranslateRequest, signal?: AbortSignal) => request<DTO.TranslateResponse>('POST', '/ai/translate', input, signal),
+  diagnoseDay: (input: DTO.DiagnoseDayRequest, signal?: AbortSignal) => request<DTO.DiagnoseDayResponse>('POST', '/ai/diagnose-day', input, signal),
+  // intraday
+  getHistory: (filter: DTO.HistoryFilter = {}, signal?: AbortSignal) => request<DTO.HistoryResult>('GET', withQuery('/intraday/trades', filter), undefined, signal),
+  getTrade: (id: string, signal?: AbortSignal) => request<DTO.TradeDetail>('GET', `/intraday/trades/${segment(id)}`, undefined, signal),
+  createTrade: (input: DTO.TradeInput, signal?: AbortSignal) => request<DTO.TradeSaveResult>('POST', '/intraday/trades', input, signal),
+  updateTrade: (id: string, input: DTO.TradeInput, signal?: AbortSignal) => request<DTO.TradeSaveResult>('PUT', `/intraday/trades/${segment(id)}`, input, signal),
+  deleteTrade: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/intraday/trades/${segment(id)}`, undefined, signal, 'void'),
+  previewTradeImport: (input: DTO.CSVImportInput, signal?: AbortSignal) => request<DTO.CSVImportPreview>('POST', '/intraday/imports/preview', input, signal),
+  commitTradeImport: (input: DTO.CSVImportCommitRequest, signal?: AbortSignal) => request<DTO.CSVImportCommit>('POST', '/intraday/imports/commit', input, signal),
+  rollbackTradeImport: (id: string, signal?: AbortSignal) => request<DTO.CSVImportRollback>('DELETE', `/intraday/import-batches/${segment(id)}`, undefined, signal),
+  listTradeImportBatches: (signal?: AbortSignal) => request<DTO.ImportBatch[]>('GET', '/intraday/import-batches', undefined, signal),
+  // analytics
+  getOverview: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.Overview>('GET', withQuery('/analytics/overview', filter), undefined, signal),
+  getLastR: (filter: DTO.LastRFilter = {}, signal?: AbortSignal) => request<DTO.Last100RBar[]>('GET', withQuery('/analytics/last-r', filter), undefined, signal),
+  getCalendar: (filter: DTO.CalendarFilter, signal?: AbortSignal) => request<DTO.CalendarMonth>('GET', withQuery('/analytics/calendar', filter), undefined, signal),
+  getCrossMatrix: (filter: DTO.CrossMatrixFilter, signal?: AbortSignal) => request<DTO.CrossMatrix2D>('GET', withQuery('/analytics/cross-matrix', filter), undefined, signal),
+  getMAEMFE: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.MAEMFEScatterPoint[]>('GET', withQuery('/analytics/mae-mfe', filter), undefined, signal),
+  getTilt: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.TiltSummary>('GET', withQuery('/analytics/tilt', filter), undefined, signal),
+  // journal
+  listWorkbooks: (signal?: AbortSignal) => request<DTO.Workbook[]>('GET', '/journal/workbooks', undefined, signal),
+  createWorkbook: (input: DTO.WorkbookInput, signal?: AbortSignal) => request<DTO.Workbook>('POST', '/journal/workbooks', input, signal),
+  updateWorkbook: (id: string, input: DTO.WorkbookInput, signal?: AbortSignal) => request<DTO.Workbook>('PUT', `/journal/workbooks/${segment(id)}`, input, signal),
+  getWorkbookTrades: (id: string, filter: DTO.HistoryFilter = {}, signal?: AbortSignal) => request<DTO.HistoryResult>('GET', withQuery(`/journal/workbooks/${segment(id)}/trades`, filter), undefined, signal),
+  getDailyReview: (id: string, day: string, signal?: AbortSignal) => request<DTO.DailyReview>('GET', `/journal/workbooks/${segment(id)}/days/${segment(day)}`, undefined, signal),
+  updateDailyReview: (id: string, day: string, input: DTO.DailyReviewInput, signal?: AbortSignal) => request<DTO.DailyReview>('PUT', `/journal/workbooks/${segment(id)}/days/${segment(day)}`, input, signal),
+  // export
+  exportJournal: (input: DTO.ExportRequest, signal?: AbortSignal) => request<Blob>('POST', '/export', input, signal, 'blob'),
+  // stocks
+  listStockAccounts: (signal?: AbortSignal) => request<DTO.StockAccount[]>('GET', '/stocks/accounts', undefined, signal),
+  createStockAccount: (input: DTO.StockAccountInput, signal?: AbortSignal) => request<DTO.StockAccount>('POST', '/stocks/accounts', input, signal),
+  updateStockAccount: (id: string, input: DTO.StockAccountInput, signal?: AbortSignal) => request<DTO.StockAccount>('PUT', `/stocks/accounts/${segment(id)}`, input, signal),
+  listStockActivities: (filter: DTO.StockActivityFilter = {}, signal?: AbortSignal) => request<DTO.StockActivityPage>('GET', withQuery('/stocks/activities', filter), undefined, signal),
+  createStockActivity: (input: DTO.StockActivityInput, signal?: AbortSignal) => request<DTO.StockActivity>('POST', '/stocks/activities', input, signal),
+  updateStockActivity: (id: string, input: DTO.StockActivityInput, signal?: AbortSignal) => request<DTO.StockActivity>('PUT', `/stocks/activities/${segment(id)}`, input, signal),
+  deleteStockActivity: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/stocks/activities/${segment(id)}`, undefined, signal, 'void'),
+  previewStockImport: (input: DTO.StockCSVImportInput, signal?: AbortSignal) => request<DTO.StockCSVImportPreview>('POST', '/stocks/imports/preview', input, signal),
+  commitStockImport: (input: DTO.StockCSVImportInput, signal?: AbortSignal) => request<DTO.StockCSVImportCommit>('POST', '/stocks/imports/commit', input, signal),
+  rollbackStockImport: (id: string, signal?: AbortSignal) => request<DTO.StockCSVImportRollback>('DELETE', `/stocks/import-batches/${segment(id)}`, undefined, signal),
+  listStockImportBatches: (signal?: AbortSignal) => request<DTO.ImportBatch[]>('GET', '/stocks/import-batches', undefined, signal),
+  getHoldings: (filter: DTO.HoldingFilter = {}, signal?: AbortSignal) => request<DTO.HoldingPosition[]>('GET', withQuery('/stocks/holdings', filter), undefined, signal),
+  getStockOverview: (filter: DTO.StockFilter = {}, signal?: AbortSignal) => request<DTO.StockOverview>('GET', withQuery('/stocks/overview', filter), undefined, signal),
+  getStockPerformance: (filter: DTO.StockFilter = {}, signal?: AbortSignal) => request<DTO.StockPerformance>('GET', withQuery('/stocks/performance', filter), undefined, signal),
+  refreshQuotes: (input: DTO.QuoteRefreshRequest, signal?: AbortSignal) => request<DTO.QuoteRefresh>('POST', '/stocks/quotes/refresh', input, signal),
+  updateQuote: (symbol: string, input: DTO.StockQuoteInput, signal?: AbortSignal) => request<DTO.StockQuote>('PUT', `/stocks/quotes/${segment(symbol)}`, input, signal),
+  updatePositionPlan: (id: string, symbol: string, input: DTO.StockPositionPlanInput, signal?: AbortSignal) => request<DTO.StockPositionPlan>('PUT', `/stocks/accounts/${segment(id)}/position-plans/${segment(symbol)}`, input, signal),
+};

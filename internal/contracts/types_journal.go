@@ -1,0 +1,174 @@
+package contracts
+
+type WorkbookKind string
+
+const (
+	WorkbookKindLive  WorkbookKind = "LIVE"
+	WorkbookKindSim   WorkbookKind = "SIM"
+	WorkbookKindDrill WorkbookKind = "DRILL"
+)
+
+type DisciplineStatus string
+
+const (
+	DisciplineStatusDisabled DisciplineStatus = "DISABLED"
+	DisciplineStatusOk       DisciplineStatus = "OK"
+	DisciplineStatusWarning  DisciplineStatus = "WARNING"
+	DisciplineStatusBreached DisciplineStatus = "BREACHED"
+)
+
+type WorkbookInput struct {
+	Name           string       `json:"name"`
+	Kind           WorkbookKind `json:"kind"`
+	IncludeInStats bool         `json:"include_in_stats"`
+	SortOrder      int          `json:"sort_order"`
+	IsArchived     bool         `json:"is_archived"`
+}
+
+type Workbook struct {
+	WorkbookInput
+	ID        string    `json:"id"`
+	CreatedAt Timestamp `json:"created_at"`
+}
+
+type MarketPhase struct {
+	Title              string   `json:"title"`
+	StartTime          *string  `json:"start_time,omitempty"`
+	EndTime            *string  `json:"end_time,omitempty"`
+	FirstBar           *int     `json:"first_bar,omitempty"`
+	LastBar            *int     `json:"last_bar,omitempty"`
+	Narrative          string   `json:"narrative"`
+	Bias               *string  `json:"bias,omitempty"`
+	MeasuredMoveTarget *Decimal `json:"measured_move_target,omitempty"`
+}
+
+type DailyOverview struct {
+	DailyGrade       Grade             `json:"daily_grade"`
+	GradeComment     string            `json:"grade_comment"`
+	ExecutiveSummary string            `json:"executive_summary"`
+	EdgeNote         string            `json:"edge_note"`
+	DangerNote       string            `json:"danger_note"`
+	MarketPhases     List[MarketPhase] `json:"market_phases"`
+}
+
+type ReferenceReview struct {
+	MyChartAttachmentID   *string `json:"my_chart_attachment_id"`
+	RefChartAttachmentID  *string `json:"ref_chart_attachment_id"`
+	RefSourceTitle        string  `json:"ref_source_title"`
+	RefSourceURL          string  `json:"ref_source_url"`
+	RefEnglishText        string  `json:"ref_english_text"`
+	RefChineseTranslation string  `json:"ref_chinese_translation"`
+}
+
+type ExecutionNote struct {
+	Category string  `json:"category"`
+	Comment  string  `json:"comment"`
+	TradeID  *string `json:"trade_id,omitempty"`
+}
+
+type DailyExecution struct {
+	Notes List[ExecutionNote] `json:"notes"`
+}
+
+type RedLineResult struct {
+	Key       RedLineKey       `json:"key"`
+	Threshold Decimal          `json:"threshold"`
+	Actual    Decimal          `json:"actual"`
+	Status    DisciplineStatus `json:"status"`
+	TradeIDs  List[string]     `json:"trade_i_ds"`
+}
+
+type MistakeRecurrenceDay struct {
+	TradingDay string `json:"trading_day"`
+	TradeCount int    `json:"trade_count"`
+}
+
+type MistakeRecurrence struct {
+	Tag             string                     `json:"tag"`
+	Days            List[MistakeRecurrenceDay] `json:"days"`
+	DaysWithMistake int                        `json:"days_with_mistake"`
+}
+
+type DailyDiscipline struct {
+	SuggestedGrade     Grade                   `json:"suggested_grade"`
+	RedLines           List[RedLineResult]     `json:"red_lines"`
+	MistakeRecurrences List[MistakeRecurrence] `json:"mistake_recurrences"`
+}
+
+type Lesson struct {
+	Title   string  `json:"title"`
+	Action  string  `json:"action"`
+	TradeID *string `json:"trade_id,omitempty"`
+}
+
+type DailyConclusion struct {
+	WhatWorked       List[string] `json:"what_worked"`
+	WhatDidnt        List[string] `json:"what_didnt"`
+	Lessons          List[Lesson] `json:"lessons"`
+	LinkedPatternIDs List[string] `json:"linked_pattern_i_ds"`
+}
+
+type DailyScratchpad struct {
+	Markdown string `json:"markdown"`
+}
+
+type DailyReviewInput struct {
+	Overview   DailyOverview   `json:"overview"`
+	Reference  ReferenceReview `json:"reference"`
+	Execution  DailyExecution  `json:"execution"`
+	Conclusion DailyConclusion `json:"conclusion"`
+	Scratchpad DailyScratchpad `json:"scratchpad"`
+}
+
+type DayPerformance struct {
+	NetPnL      Decimal  `json:"net_pnl"`
+	RealizedR   *Decimal `json:"realized_r"`
+	TradeCount  int      `json:"trade_count"`
+	WinRate     *Decimal `json:"win_rate"`
+	BestTradeID *string  `json:"best_trade_id"`
+}
+
+type GradeDistribution struct {
+	A    int `json:"a"`
+	B    int `json:"b"`
+	C    int `json:"c"`
+	F    int `json:"f"`
+	None int `json:"none"`
+}
+
+// DailyReview: The six sections are Overview, Reference (with Trades), Execution, Discipline, Conclusion, and Scratchpad. Discipline and performance are computed, never written via DailyReviewInput.
+type DailyReview struct {
+	DailyReviewInput
+	WorkbookID      string            `json:"workbook_id"`
+	TradingDay      string            `json:"trading_day"`
+	HasReview       bool              `json:"has_review"`
+	UpdatedAt       *Timestamp        `json:"updated_at"`
+	Performance     DayPerformance    `json:"performance"`
+	Trades          List[Trade]       `json:"trades"`
+	Discipline      DailyDiscipline   `json:"discipline"`
+	ExecutionGrades GradeDistribution `json:"execution_grades"`
+	PatternCards    List[PatternCard] `json:"pattern_cards"`
+}
+
+type ExportFormat string
+
+const (
+	ExportFormatMarkdown ExportFormat = "MARKDOWN"
+	ExportFormatNotion   ExportFormat = "NOTION"
+)
+
+type ExportScope string
+
+const (
+	ExportScopeWorkbook ExportScope = "WORKBOOK"
+	ExportScopeDay      ExportScope = "DAY"
+	ExportScopeTrade    ExportScope = "TRADE"
+)
+
+type ExportRequest struct {
+	Format     ExportFormat `json:"format"`
+	Scope      ExportScope  `json:"scope"`
+	WorkbookID string       `json:"workbook_id"`
+	TradingDay *string      `json:"trading_day,omitempty"`
+	TradeID    *string      `json:"trade_id,omitempty"`
+}
