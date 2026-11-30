@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN.
+  Keep OpenSpec headings and SHALL/MUST keywords in English.
+  Write explanations and scenarios in clear Chinese.
+  Read project docs first (do not copy verbatim):
+  - docs/INTENT.md
+  - docs/REQUIREMENTS.md
+  - docs/REFERENCE_SCREENSHOTS.md
+  - docs/ARCH_AND_BENCHMARKS.md
+
+rules:
+  proposal:
+    - List explicit Non-goals aligned with docs/INTENT.md
+  specs:
+    - Write scenarios as observable WHEN -> THEN acceptance checks
+  design:
+    - Use Go 1.24 + modernc.org/sqlite + shopspring/decimal + React/TS
+    - Keep contracts in internal/contracts and frontend/src/contracts
+  tasks:
+    - Group 0 is the skeleton package with ./scripts/verify.sh
+    - Partition feature packages with disjoint owned paths
+
+operations:
+  apply:
+    guidance:
+      - Run ./scripts/verify.sh and lens_diagnostics before finishing

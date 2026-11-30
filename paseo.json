@@ -3,43 +3,44 @@
     "setup": [
       "[ -f \"$PASEO_ROOT_PATH/.env\" ] && ln -sf \"$PASEO_ROOT_PATH/.env\" .env || true",
       "[ -d \"$PASEO_ROOT_PATH/state\" ] && [ ! -e state ] && ln -sfn \"$PASEO_ROOT_PATH/state\" state || true",
-      "[ -d \"$PASEO_ROOT_PATH/.venv\" ] && ln -sfn \"$PASEO_ROOT_PATH/.venv\" .venv || true",
-      "[ -d frontend ] && [ -f frontend/package-lock.json ] && (cd frontend && npm ci --prefer-offline --no-audit --no-fund) || true"
+      "[ -d /data/desk/datasets/Portfolio ] && [ ! -e data ] && ln -sfn /data/desk/datasets/Portfolio data || true",
+      "if [ -d \"$PASEO_ROOT_PATH/frontend/node_modules\" ] && [ -d frontend ] && [ ! -e frontend/node_modules ]; then ln -sfn \"$PASEO_ROOT_PATH/frontend/node_modules\" frontend/node_modules; elif [ -d frontend ] && [ -f frontend/package-lock.json ]; then (cd frontend && npm ci --prefer-offline --no-audit --no-fund); fi || true"
     ],
     "teardown": [
       "[ -L state ] && rm -f state || true",
-      "[ -L .venv ] && rm -f .venv || true",
-      "rm -rf .pytest_cache .ruff_cache frontend/dist || true"
+      "[ -L data ] && rm -f data || true",
+      "[ -L frontend/node_modules ] && rm -f frontend/node_modules || true",
+      "rm -rf frontend/dist bin build || true"
     ]
   },
   "scripts": {
     "api": {
       "type": "service",
-      "command": "PY=$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3); \"$PY\" -m uvicorn backend.app:app --host 127.0.0.1 --port \"${PASEO_PORT:-8791}\""
+      "command": "go run ./cmd/portfolio --addr \"127.0.0.1:${PASEO_PORT:-8791}\""
     },
     "web": {
       "type": "service",
       "command": "cd frontend && npm run dev -- --host 127.0.0.1 --port \"${PASEO_PORT:-5174}\""
     },
     "check": {
-      "command": "PY=$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3); \"$PY\" -m compileall -q backend scripts 2>/dev/null || true; if [ -d frontend ] && [ -f frontend/package.json ]; then (cd frontend && npm run typecheck && npm run build); fi; git diff --check"
+      "command": "./scripts/verify.sh"
     },
     "test": {
-      "command": "PY=$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3); if ls tests/*.py tests/test_*.py tests/*/*.py >/dev/null 2>&1; then \"$PY\" -m pytest tests/ -x -q; else echo 'no tests yet'; fi"
+      "command": "go test ./..."
     }
   },
   "metadataGeneration": {
     "title": {
-      "instructions": "简短中文标题（≤16 字），写清板块与动作，例如「搭日内统计总览」或「加 GC/NQ/ES 品种核算」。"
+      "instructions": "简短中文标题（≤16 字），写清板块与动作，例如「搭 Go+React 骨架包」或「实现复盘多工作表」。"
     },
     "branchName": {
-      "instructions": "英文短横线分支名，前缀用 feat/、fix/、refactor/、docs/、test/ 或 chore/，例如 feat/intraday-journal、feat/symbol-config；不超过 5 个词。"
+      "instructions": "英文短横线分支名，前缀用 feat/、fix/、refactor/、docs/、test/ 或 chore/，不超过 5 个词。"
     },
     "commitMessage": {
-      "instructions": "使用带 scope 的 Conventional Commits（如 feat(intraday): ...、feat(stocks): ...、fix(pnl): ...、docs(intent): ...），简洁中文描述；严禁包含 API Key、账号或真实交易敏感信息。"
+      "instructions": "使用带 scope 的 Conventional Commits（如 feat(intraday): ...、feat(journal): ...、feat(stocks): ...、docs(openspec): ...），简洁中文描述；严禁包含任何凭据。"
     },
     "pullRequest": {
-      "instructions": "中文输出，包含：1) 改动摘要（涉及日内交易/股票投资/品种配置/AI 盘口模块）；2) 实测证据（只写已验证命令与结果，未验证项明标「未验证」）；3) Test Plan（pytest / frontend typecheck 与 build 结果）；4) 边界确认（仅 127.0.0.1 绑定、无凭据入仓）。"
+      "instructions": "中文输出，包含：1) 改动摘要；2) 实测证据（./scripts/verify.sh 结果）；3) 边界确认（仅 127.0.0.1 绑定、无凭据入仓）。"
     }
   }
 }
