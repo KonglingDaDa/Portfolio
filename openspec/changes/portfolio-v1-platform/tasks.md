@@ -15,10 +15,10 @@
 - **依赖**：P0
 - **完成标准**：`./scripts/verify.sh` 全绿，且 `internal/settings`、`internal/attachments`、`internal/ai` 单测全绿
 - **风险**：中（涉及 API Key 安全脱敏与备份归档完整性）
-- [ ] 1.1 实现 `internal/settings`：品种规格 CRUD（预设与自定义品种、根品种匹配函数）、6 项个人纪律红线配置读写、全局界面偏好读写、标准形态/原书战法卡片（`pattern_cards`）CRUD 及单测
-- [ ] 1.2 实现 `internal/attachments`：剪贴板图片上传（PNG/JPEG/WebP 校验、SHA256 去重落盘 `state/attachments/`）与安全流式读取接口及单测
-- [ ] 1.3 实现 `internal/ai`：通用 OpenAI 兼容 HTTP 客户端（支持本地网关与自定义 BaseURL/Key，密钥脱敏不回显），提供「外部英文复盘专业双语翻译（保留 PA 术语）」与「单日交易结构化诊断」接口及超时/未配置显式报错单测
-- [ ] 1.4 实现整包备份导出（SQLite 在线快照 + `attachments/` 打包 `.zip`）与备份包校验恢复接口及回环单测
+- [x] 1.1 实现 `internal/settings`：品种规格 CRUD（预设与自定义品种、根品种匹配函数）、6 项个人纪律红线配置读写、全局界面偏好读写、标准形态/原书战法卡片（`pattern_cards`）CRUD 及单测
+- [x] 1.2 实现 `internal/attachments`：剪贴板图片上传（PNG/JPEG/WebP 校验、SHA256 去重落盘 `state/attachments/`）与安全流式读取接口及单测
+- [x] 1.3 实现 `internal/ai`：通用 OpenAI 兼容 HTTP 客户端（支持本地网关与自定义 BaseURL/Key，密钥脱敏不回显），提供「外部英文复盘专业双语翻译（保留 PA 术语）」与「单日交易结构化诊断」接口及超时/未配置显式报错单测
+- [x] 1.4 实现整包备份导出（SQLite 在线快照 + `attachments/` 打包 `.zip`）与备份包校验恢复接口及回环单测
 
 ## 2. 工作包 P2：日内交易账本、分批聚合、CSV 导入回滚与统计/深度分析引擎（后端）
 
