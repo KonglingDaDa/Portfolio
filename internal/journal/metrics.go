@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -19,8 +18,8 @@ func money(d decimal.Decimal) c.Decimal     { return c.Decimal{Decimal: d} }
 func moneyPtr(d decimal.Decimal) *c.Decimal { v := money(d); return &v }
 
 func sortTrades(trades []c.TradeDetail, order string) {
-	slices.SortFunc(trades, func(a, b c.TradeDetail) int {
-		if strings.HasPrefix(order, "NET_PNL_") {
+	slices.SortStableFunc(trades, func(a, b c.TradeDetail) int {
+		if order == "NET_PNL_ASC" || order == "NET_PNL_DESC" {
 			n := a.NetPnL.Cmp(b.NetPnL.Decimal)
 			if order == "NET_PNL_DESC" {
 				n = -n
@@ -28,6 +27,13 @@ func sortTrades(trades []c.TradeDetail, order string) {
 			if n != 0 {
 				return n
 			}
+			if day := cmp.Compare(b.TradingDay, a.TradingDay); day != 0 {
+				return day
+			}
+			if opened := b.OpenedAt.Compare(a.OpenedAt); opened != 0 {
+				return opened
+			}
+			return cmp.Compare(b.ID, a.ID)
 		}
 		n := a.OpenedAt.Compare(b.OpenedAt)
 		if order == "OPENED_DESC" {

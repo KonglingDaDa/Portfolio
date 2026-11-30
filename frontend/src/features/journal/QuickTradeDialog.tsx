@@ -3,14 +3,16 @@ import type { FormEvent } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import type { Direction, Grade, Instrument, PlanAdherence, TradeDetail, TradeInput, TradeStyle } from '../../contracts/types';
-import { easternToISO, isDecimalText } from './format';
+import { quickPreview } from '../entry/preview';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
+import { easternToISO, isDecimalText, money } from './format';
 import { ADHERENCE_META, describeError, GRADES, isAbort } from './labels';
 import { NoteEditor } from './NoteEditor';
 import { pastedImage, useAttachmentUpload } from './paste';
 import { CloseButton, Modal, Notice } from './ui';
 
 interface Props {
-  open: boolean;
+  zen: boolean;
   workbookId: string;
   workbookName: string;
   defaultDay: string;
@@ -19,38 +21,41 @@ interface Props {
 }
 
 const blank = (day: string) => ({
-  day, time: '09:30', symbol: '', direction: 'LONG' as Direction, style: 'SWING' as TradeStyle, net: '', r: '', qty: '', entry: '', exit: '', stop: '',
+  day, time: '09:30', symbol: '', direction: 'LONG' as Direction, style: 'SWING' as TradeStyle, net: '', r: '', qty: '', entry: '', exit: '', stop: '', fees: '',
   grade: 'NONE' as Grade, adherence: 'UNRATED' as PlanAdherence, setup: '', notes: '', shot: null as string | null,
 });
 
 /** Fast in-place entry (QUICK mode) into the current workbook. */
-export function QuickTradeDialog({ open, workbookId, workbookName, defaultDay, onClose, onCreated }: Props) {
+export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, onClose, onCreated }: Props) {
   const titleId = useId();
   const [form, setForm] = useState(() => blank(defaultDay));
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const shot = useAttachmentUpload();
+  const lifetime = useEditorLifetime();
+  const preview = quickPreview({ inst: instruments.find((i) => i.symbol === form.symbol) ?? null, dir: form.direction,
+    qty: form.qty, entry: form.entry, exit: form.exit, stop: form.stop, target: '', fees: form.fees, netPnl: form.net.trim() || null, manualR: form.r });
 
   useEffect(() => {
-    if (!open) return;
-    setForm(blank(defaultDay));
-    setError(null);
     const controller = new AbortController();
     api.listInstruments(controller.signal).then((list) => {
+      if (controller.signal.aborted) return;
       const active = list.filter((entry) => entry.is_active);
       setInstruments(active);
       setForm((current) => current.symbol ? current : { ...current, symbol: active[0]?.symbol ?? '' });
     }, (reason: unknown) => { if (!isAbort(reason)) setError(describeError(reason, '读取品种表')); });
     return () => controller.abort();
-  }, [open, defaultDay]);
+  }, []);
 
   const set = <K extends keyof ReturnType<typeof blank>>(key: K, value: ReturnType<typeof blank>[K]) => setForm((current) => ({ ...current, [key]: value }));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const signal = lifetime.current;
+    if (saving || !signal || signal.aborted) return;
     setError(null);
-    const decimals: [string, string][] = [['净盈亏', form.net], ['盈亏比 R', form.r], ['手数', form.qty], ['入场价', form.entry], ['出场价', form.exit], ['止损价', form.stop]];
+    const decimals: [string, string][] = [['净盈亏', form.net], ['盈亏比 R', form.r], ['手数', form.qty], ['入场价', form.entry], ['出场价', form.exit], ['止损价', form.stop], ['手续费', form.fees]];
     const bad = decimals.find(([, value]) => value.trim() !== '' && !isDecimalText(value));
     if (bad) { setError(`${bad[0]}必须是普通十进制数字（如 -93.25）。`); return; }
     const hasPrices = form.qty.trim() && form.entry.trim() && form.exit.trim();
@@ -65,25 +70,28 @@ export function QuickTradeDialog({ open, workbookId, workbookName, defaultDay, o
       ...(form.entry.trim() ? { avg_entry_price: form.entry.trim() } : {}),
       ...(form.exit.trim() ? { avg_exit_price: form.exit.trim() } : {}),
       ...(form.stop.trim() ? { initial_stop_price: form.stop.trim() } : {}),
+      ...(form.fees.trim() ? { total_fees: form.fees.trim() } : {}),
       ...(form.shot ? { screenshot_attachment_id: form.shot } : {}),
     };
     setSaving(true);
     try {
       const result = await api.createTrade(input);
-      onCreated(result.trades);
+      if (!signal.aborted) onCreated(result.trades);
     } catch (reason) {
-      setError(describeError(reason, '保存交易'));
+      if (!signal.aborted) setError(describeError(reason, '保存交易'));
     } finally {
-      setSaving(false);
+      if (!signal.aborted) setSaving(false);
     }
   }
 
   async function attachShot(file: File) {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
     const attachment = await shot.upload(file);
-    if (attachment) set('shot', attachment.id);
+    if (attachment && !signal.aborted) set('shot', attachment.id);
   }
 
-  return <Modal open={open} onClose={onClose} labelledBy={titleId} className="jr-modal-md">
+  return <Modal open onClose={onClose} labelledBy={titleId} className="jr-modal-md">
     <form className="jr-modal-body" onSubmit={(event) => void submit(event)} onPaste={(event) => {
       if (event.defaultPrevented) return;
       const file = pastedImage(event);
@@ -119,6 +127,7 @@ export function QuickTradeDialog({ open, workbookId, workbookName, defaultDay, o
         <label className="jr-field"><span className="jr-field-label">入场均价</span><input inputMode="decimal" value={form.entry} onChange={(e) => set('entry', e.target.value)} /></label>
         <label className="jr-field"><span className="jr-field-label">出场均价</span><input inputMode="decimal" value={form.exit} onChange={(e) => set('exit', e.target.value)} /></label>
         <label className="jr-field"><span className="jr-field-label">初始止损</span><input inputMode="decimal" value={form.stop} onChange={(e) => set('stop', e.target.value)} /></label>
+        <label className="jr-field"><span className="jr-field-label">手续费合计（$）</span><input name="total_fees" inputMode="decimal" value={form.fees} onChange={(e) => set('fees', e.target.value)} /></label>
         <label className="jr-field"><span className="jr-field-label">评级</span>
           <select value={form.grade} onChange={(e) => set('grade', e.target.value as Grade)}>{GRADES.map((grade) => <option key={grade} value={grade}>{grade === 'NONE' ? '未评' : grade}</option>)}</select>
         </label>
@@ -129,7 +138,8 @@ export function QuickTradeDialog({ open, workbookId, workbookName, defaultDay, o
         </label>
         <label className="jr-field jr-span-2"><span className="jr-field-label">Setup 标签（逗号分隔）</span><input value={form.setup} onChange={(e) => set('setup', e.target.value)} placeholder="Second Entry, Double Bottom" /></label>
       </div>
-      <p className="jr-hint">净盈亏与「手数 + 入场 + 出场」二选一；填写止损价可自动推算 R，手填 R 优先。</p>
+      <p className="jr-hint">留空净盈亏时按手数与进出场价核算；未填写手续费时按品种双边费率扣费。净盈亏与实际 R 可独立手填。</p>
+      {preview.net !== null && <p className="jr-hint" role="status">预计手续费 {money(preview.fees, zen)} · 净盈亏 {money(preview.net, zen, true)}</p>}
       <div className="jr-quick-shot">
         {form.shot
           ? <><img src={attachmentURL(form.shot)} alt="已粘贴的交易截图" /><button type="button" className="jr-chip-btn" onClick={() => set('shot', null)}>移除截图</button></>

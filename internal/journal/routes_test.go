@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,6 +83,37 @@ func TestWorkbookCRUDAndHistory(t *testing.T) {
 	request[c.ErrorResponse](t, mux, "GET", "/missing/trades", "", 404)
 	request[c.ErrorResponse](t, mux, "GET", "/"+other.ID+"/trades?offset=-1", "", 400)
 }
+func TestJournalPnLSortExactBeforePagination(t *testing.T) {
+	db, mux := setup(t)
+	for _, row := range []struct{ id, day, at, pnl string }{
+		{"small", "2026-11-27", "10:00:00", "9007199254740992"},
+		{"a", "2026-11-25", "12:00:00", "9007199254740993"},
+		{"b", "2026-11-25", "12:00:00", "9007199254740993"},
+		{"c", "2026-11-25", "12:00:00.001", "9007199254740993"},
+		{"d", "2026-11-26", "08:00:00", "9007199254740993"},
+		{"fraction", "2026-11-23", "10:00:00", "9007199254740993.000000000001"},
+	} {
+		addTrade(t, db, row.id, seed, row.day, row.at, row.pnl, "", "1", "NONE", `[]`)
+	}
+	for _, tc := range []struct {
+		sort string
+		want []string
+	}{
+		{"NET_PNL_ASC", []string{"d", "c", "b", "a", "fraction"}},
+		{"NET_PNL_DESC", []string{"d", "c", "b", "a", "small"}},
+	} {
+		path := "/" + seed + "/trades?offset=1&limit=5&sort=" + tc.sort
+		out := request[c.HistoryResult](t, mux, "GET", path, "", 200)
+		var ids []string
+		for _, trade := range out.Trades {
+			ids = append(ids, trade.ID)
+		}
+		if out.Total != 6 || !slices.Equal(ids, tc.want) {
+			t.Errorf("%s: total=%d, got %v, want %v", tc.sort, out.Total, ids, tc.want)
+		}
+	}
+}
+
 func TestDailyReviewDisciplineAndRecurrence(t *testing.T) {
 	db, mux := setup(t)
 	const day = "2026-11-25"

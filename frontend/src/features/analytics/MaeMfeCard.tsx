@@ -142,10 +142,10 @@ export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpen
               <span className="ix-mae-badges"><DirectionBadge direction={t.direction} /><StyleBadge style={t.trade_style} /><GradeBadge grade={t.grade} size="sm" /></span>
             </header>
             <dl className="ix-kv">
-              <div><dt>入场 → 出场</dt><dd>{fmtPrice(t.avg_entry_price)} → {fmtPrice(t.avg_exit_price)}</dd></div>
-              <div><dt>初始止损</dt><dd>{fmtPrice(t.initial_stop_price)}</dd></div>
-              <div><dt>MAE</dt><dd>{fmtR(t.mae_r)} <small>@ {fmtPrice(t.mae_price)}</small></dd></div>
-              <div><dt>MFE</dt><dd>{fmtR(t.mfe_r)} <small>@ {fmtPrice(t.mfe_price)}</small></dd></div>
+              <div><dt>入场 → 出场</dt><dd>{fmtPrice(t.avg_entry_price, zen)} → {fmtPrice(t.avg_exit_price, zen)}</dd></div>
+              <div><dt>初始止损</dt><dd>{fmtPrice(t.initial_stop_price, zen)}</dd></div>
+              <div><dt>MAE</dt><dd>{fmtR(t.mae_r)} <small>@ {fmtPrice(t.mae_price, zen)}</small></dd></div>
+              <div><dt>MFE</dt><dd>{fmtR(t.mfe_r)} <small>@ {fmtPrice(t.mfe_price, zen)}</small></dd></div>
               <div><dt>Realized</dt><dd className={toneClass(t.realized_r)}>{fmtR(t.realized_r)}</dd></div>
               <div><dt>净盈亏</dt><dd className={toneClass(t.net_pnl)}>{fmtMoney(t.net_pnl, zen)}</dd></div>
               <div><dt>持仓</dt><dd>{holdMinutes(t.opened_at, t.closed_at)}</dd></div>

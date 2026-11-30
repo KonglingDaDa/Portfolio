@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { CalendarDays, ClipboardPaste, Loader2, Save, Trash2 } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
+import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import type { Grade, PlanAdherence, TradeDetail } from '../../contracts/types';
 import { dayTitle, etClock, money, rText, toneClass, WEEKDAY_CN } from './format';
 import { ADHERENCE_META, COMMON_MISTAKES, describeError, GRADES, isAbort, MARKET_CYCLES } from './labels';
@@ -11,7 +13,7 @@ import { tradeToInput } from './tradeMath';
 import { CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
 
 interface Props {
-  tradeId: string | null;
+  tradeId: string;
   zen: boolean;
   onClose: () => void;
   onSaved: (trade: TradeDetail) => void;
@@ -44,13 +46,13 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [customTag, setCustomTag] = useState('');
   const shot = useAttachmentUpload();
+  const lifetime = useEditorLifetime();
 
   useEffect(() => {
-    setTrade(null); setDraft(null); setLoadError(null); setMessage(null);
-    if (!tradeId) return;
     const controller = new AbortController();
-    api.getTrade(tradeId, controller.signal).then((result) => { setTrade(result); setDraft(toDraft(result)); },
-      (error: unknown) => { if (!isAbort(error)) setLoadError(describeError(error, '读取交易')); });
+    api.getTrade(tradeId, controller.signal).then((result) => {
+      if (!controller.signal.aborted && result.id === tradeId) { setTrade(result); setDraft(toDraft(result)); }
+    }, (error: unknown) => { if (!controller.signal.aborted && !isAbort(error)) setLoadError(describeError(error, '读取交易')); });
     return () => controller.abort();
   }, [tradeId]);
 
@@ -58,7 +60,8 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
   const patch = (next: Partial<Draft>) => setDraft((current) => current ? { ...current, ...next } : current);
 
   async function save() {
-    if (!trade || !draft) return;
+    const signal = lifetime.current;
+    if (saving || !trade || trade.id !== tradeId || !draft || !signal || signal.aborted) return;
     setSaving(true); setMessage(null);
     try {
       const setup = draft.setup_text.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
@@ -69,24 +72,28 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
       });
       if (!draft.screenshot_attachment_id) delete input.screenshot_attachment_id;
       const result = await api.updateTrade(trade.id, input);
-      const saved = result.trades.find((entry) => entry.id === trade.id) ?? result.trades[0];
-      if (saved) { setTrade(saved); setDraft(toDraft(saved)); onSaved(saved); }
+      if (signal.aborted) return;
+      const saved = result.trades.find((entry) => entry.id === tradeId);
+      if (!saved) throw new Error('保存结果不属于当前交易。');
+      setTrade(saved); setDraft(toDraft(saved)); onSaved(saved);
       setMessage({ tone: 'ok', text: '单笔复盘已保存。' });
     } catch (error) {
-      setMessage({ tone: 'error', text: describeError(error, '保存单笔复盘') });
+      if (!signal.aborted) setMessage({ tone: 'error', text: describeError(error, '保存单笔复盘') });
     } finally {
-      setSaving(false);
+      if (!signal.aborted) setSaving(false);
     }
   }
 
   async function attachShot(file: File) {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
     const attachment = await shot.upload(file);
-    if (attachment) patch({ screenshot_attachment_id: attachment.id });
+    if (attachment && !signal.aborted) patch({ screenshot_attachment_id: attachment.id });
   }
 
   const tags = draft ? Array.from(new Set([...COMMON_MISTAKES, ...draft.mistake_tags])) : [];
 
-  return <Modal open={tradeId !== null} onClose={onClose} labelledBy={titleId} className="jr-drawer">
+  return <Modal open onClose={onClose} labelledBy={titleId} className="jr-drawer">
     <div className="jr-drawer-body" onPaste={(event) => {
       if (event.defaultPrevented) return;
       const file = pastedImage(event);
@@ -110,6 +117,7 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
       {!trade && !loadError && <p className="jr-muted jr-inline"><Loader2 className="jr-spin" size={16} aria-hidden="true" />正在读取交易…</p>}
 
       {trade && draft && <>
+        {zen && <PrivacyEditNotice className="jr-notice" />}
         <TradeMetricsGrid trade={trade} zen={zen} />
         <ScaleInWarning trade={trade} zen={zen} />
 

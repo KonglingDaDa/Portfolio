@@ -22,21 +22,24 @@ export function EntryPage() {
   const { workbooks, workbookId, prefs, navigate, reloadWorkbooks } = useAppShell();
   const [tab, setTab] = useState<Tab>('manual');
   const [editing, setEditing] = useState<TradeDetail | null>(null);
+  const [pendingEdit, setPendingEdit] = useState(peekEditTrade);
   const [editError, setEditError] = useState<string | null>(null);
   const [saved, setSaved] = useState<TradeSaveResult | null>(null);
   const instruments = useApi((signal) => api.listInstruments(signal), []);
 
   useEffect(() => {
-    const id = peekEditTrade();
-    if (!id) return;
+    if (!pendingEdit) return;
     const controller = new AbortController();
-    api.getTrade(id, controller.signal).then((trade) => { clearEditTrade(); setEditing(trade); }, (e: unknown) => {
+    api.getTrade(pendingEdit, controller.signal).then((trade) => {
       if (controller.signal.aborted) return;
-      clearEditTrade();
+      clearEditTrade(); setEditing(trade); setPendingEdit(null);
+    }, (e: unknown) => {
+      if (controller.signal.aborted) return;
+      clearEditTrade(); setPendingEdit(null);
       setEditError(`无法载入待编辑交易：${errorText(e)}`);
     });
     return () => controller.abort();
-  }, []);
+  }, [pendingEdit]);
 
   const onTabKey = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -63,7 +66,7 @@ export function EntryPage() {
       {workbooks.length === 0 && <ErrorBanner message="尚未读取到工作表，录入需要先有工作表。" onRetry={reloadWorkbooks} />}
 
       <div role="tabpanel" aria-labelledby="ix-tab-manual" hidden={tab !== 'manual'}>
-        {instruments.data ? <ManualEntry instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId} zen={prefs.zen_mode}
+        {pendingEdit ? <Loading label="正在读取待编辑交易…" /> : instruments.data ? <ManualEntry key={editing?.id ?? "new"} instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId} zen={prefs.zen_mode}
           editing={editing} onDoneEditing={() => setEditing(null)} onSaved={setSaved} /> : instruments.loading && <Loading label="正在读取品种表…" />}
       </div>
       <div role="tabpanel" aria-labelledby="ix-tab-csv" hidden={tab !== 'csv'}>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Save, Sparkles, Trophy, Undo2 } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import type { DailyReview, DailyReviewInput, Grade, TradeDetail, Unit, Workbook } from '../../contracts/types';
 import { dayTitle, etClock, money, numText, pctText, rText, subtractDecimals, toneClass } from './format';
 import { describeError, GRADES, isAbort, RED_LINE_META, SECTIONS } from './labels';
@@ -25,16 +26,23 @@ const inputOf = (review: DailyReview): DailyReviewInput => ({
 });
 const same = (a: DailyReviewInput, b: DailyReviewInput) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Unsaved drafts survive switching days/sheets during the session (keyed by sheet + day). */
-const draftCache = new Map<string, DailyReviewInput>();
+interface DraftState { key: string; dirty: boolean; value: DailyReviewInput }
+
+/** Unsaved drafts survive switching days/sheets during the session. */
+const draftCache = new Map<string, DraftState>();
 
 function reducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
 
 /** Mode 2: one trading day, six chapters. */
 export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props) {
-  const key = `${workbook.id}|${date}`;
+  const key = `${workbook.id}:${date}`;
+  const lifetime = useEditorLifetime();
   const [review, setReview] = useState<DailyReview | null>(null);
-  const [draft, setDraft] = useState<DailyReviewInput | null>(null);
+  const [draftState, setDraft] = useState<DraftState | null>(null);
+  const currentDraft = useRef<DraftState | null>(null);
+  const ownedDraft = draftState?.key === key ? draftState : null;
+  const draft = ownedDraft?.value ?? null;
+  const dirty = ownedDraft?.dirty ?? false;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null);
@@ -49,25 +57,32 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
     const controller = new AbortController();
     setLoading(true); setError(null); setNotice(null); setUndo(null); setFocusTrade(null);
     api.getDailyReview(workbook.id, date, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.workbook_id !== workbook.id || result.trading_day !== date) {
+        setError('读取结果不属于当前工作表和日期。');
+        setLoading(false);
+        return;
+      }
       setReview(result);
+      const value = inputOf(result);
       const cached = draftCache.get(key);
-      if (cached && !same(cached, inputOf(result))) {
+      if (cached?.key === key && cached.dirty && !same(cached.value, value)) {
         setDraft(cached);
         setNotice({ tone: 'info', text: '已恢复本日未保存的草稿。' });
-      } else setDraft(inputOf(result));
+      } else setDraft({ key, dirty: false, value });
       setLoading(false);
     }, (reason: unknown) => {
-      if (isAbort(reason)) return;
+      if (controller.signal.aborted || isAbort(reason)) return;
       setError(describeError(reason, '读取单日复盘')); setLoading(false);
     });
     return () => controller.abort();
-  }, [workbook.id, date, revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [workbook.id, date, key, revision]);
 
-  const dirty = Boolean(review && draft && !same(draft, inputOf(review)));
-  useEffect(() => {
-    if (!draft || !review) return;
-    if (dirty) draftCache.set(key, draft); else draftCache.delete(key);
-  }, [draft, review, dirty, key]);
+  useLayoutEffect(() => {
+    currentDraft.current = ownedDraft;
+    if (!ownedDraft || ownedDraft.key !== key) return;
+    if (ownedDraft.dirty) draftCache.set(key, ownedDraft); else draftCache.delete(key);
+  }, [ownedDraft, key]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -76,42 +91,64 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
     return () => window.removeEventListener('beforeunload', guard);
   }, [dirty]);
 
-  const patch = useCallback(<K extends keyof DailyReviewInput>(field: K, value: DailyReviewInput[K]) => {
-    setDraft((current) => current ? { ...current, [field]: value } : current);
-  }, []);
+  function makeDraft(value: DailyReviewInput): DraftState {
+    return { key, value, dirty: !review || !same(value, inputOf(review)) };
+  }
+
+  function patch<K extends keyof DailyReviewInput>(field: K, value: DailyReviewInput[K]) {
+    setDraft((current) => current?.key === key ? makeDraft({ ...current.value, [field]: value }) : current);
+  }
 
   async function save() {
-    if (!draft) return;
+    const submitted = currentDraft.current;
+    const signal = lifetime.current;
+    if (saving || diagnosing || !signal || signal.aborted || submitted?.key !== key || !submitted.dirty) return;
     setSaving(true); setNotice(null);
     try {
-      const saved = await api.updateDailyReview(workbook.id, date, draft);
-      draftCache.delete(key);
-      setReview(saved); setDraft(inputOf(saved)); setUndo(null);
+      const saved = await api.updateDailyReview(workbook.id, date, submitted.value);
+      if (saved.workbook_id !== workbook.id || saved.trading_day !== date) throw new Error('保存结果不属于当前工作表和日期。');
+      if (signal.aborted) {
+        // A save may finish after navigation. Never delete a newer draft for that day.
+        if (draftCache.get(key) === submitted) draftCache.delete(key);
+        return;
+      }
+      const baseline = inputOf(saved);
+      setReview(saved);
+      setDraft((current) => {
+        if (current?.key !== key) return current;
+        const value = current === submitted ? baseline : current.value;
+        return { key, value, dirty: !same(value, baseline) };
+      });
+      setUndo(null);
       setNotice({ tone: 'ok', text: `${date} 复盘已保存。` });
     } catch (reason) {
-      setNotice({ tone: 'error', text: describeError(reason, '保存本日复盘') });
+      if (!signal.aborted) setNotice({ tone: 'error', text: describeError(reason, '保存本日复盘') });
     } finally {
-      setSaving(false);
+      if (!signal.aborted) setSaving(false);
     }
   }
 
   async function diagnose() {
-    if (!draft) return;
+    const signal = lifetime.current;
+    if (diagnosing || saving || !signal || signal.aborted || currentDraft.current?.key !== key) return;
     setDiagnosing(true); setNotice(null);
     try {
-      const ai = await api.diagnoseDay({ workbook_id: workbook.id, trading_day: date });
-      setUndo(draft);
-      setDraft({
-        ...draft,
-        overview: { ...draft.overview, executive_summary: ai.executive_summary || draft.overview.executive_summary, edge_note: ai.edge_note || draft.overview.edge_note, danger_note: ai.danger_note || draft.overview.danger_note },
-        execution: { notes: [...draft.execution.notes, ...ai.execution_notes] },
-        conclusion: { ...draft.conclusion, lessons: [...draft.conclusion.lessons, ...ai.lessons] },
-      });
+      const ai = await api.diagnoseDay({ workbook_id: workbook.id, trading_day: date }, signal);
+      const current = currentDraft.current;
+      if (signal.aborted || current?.key !== key) return;
+      const value = current.value;
+      setUndo(value);
+      setDraft(makeDraft({
+        ...value,
+        overview: { ...value.overview, executive_summary: ai.executive_summary || value.overview.executive_summary, edge_note: ai.edge_note || value.overview.edge_note, danger_note: ai.danger_note || value.overview.danger_note },
+        execution: { notes: [...value.execution.notes, ...ai.execution_notes] },
+        conclusion: { ...value.conclusion, lessons: [...value.conclusion.lessons, ...ai.lessons] },
+      }));
       setNotice({ tone: 'info', text: `AI 草稿已填入：总结 / EDGE / DANGER 已更新，追加 ${ai.execution_notes.length} 条执行评语与 ${ai.lessons.length} 条教训（尚未保存）。` });
     } catch (reason) {
-      setNotice({ tone: 'error', text: describeError(reason, 'AI 诊断') });
+      if (!signal.aborted) setNotice({ tone: 'error', text: describeError(reason, 'AI 诊断') });
     } finally {
-      setDiagnosing(false);
+      if (!signal.aborted) setDiagnosing(false);
     }
   }
 
@@ -130,7 +167,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
         onComment={(grade_comment) => patch('overview', { ...draft.overview, grade_comment })}
         onSave={() => void save()} onDiagnose={() => void diagnose()} onFocusTrade={openTradeInTimeline} />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
-        {notice.text}{undo && notice.tone === 'info' && <> <button type="button" className="jr-link" onClick={() => { setDraft(undo); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
+        {notice.text}{undo && notice.tone === 'info' && <> <button type="button" className="jr-link" onClick={() => { setDraft(makeDraft(undo)); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
       </Notice>}
       <Chapters>
         {(id) => {
@@ -151,14 +188,14 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
       </Chapters>
       <div className="jr-savebar" data-visible={dirty}>
         <span>本日复盘有未保存修改</span>
-        <button type="button" className="jr-btn jr-btn-primary" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving || diagnosing} onClick={() => void save()}>
           {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}保存本日复盘
         </button>
       </div>
     </>}
-    <TradeDrawer tradeId={drawerId} zen={zen} onClose={() => setDrawerId(null)}
+    {drawerId && <TradeDrawer key={drawerId} tradeId={drawerId} zen={zen} onClose={() => setDrawerId(null)}
       onSaved={(trade: TradeDetail) => setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === trade.id ? { ...trade, executions: entry.executions } : entry) } : current)}
-      onOpenDay={(day) => { setDrawerId(null); onPickDate(day); }} onZoom={onZoom} />
+      onOpenDay={(day) => { setDrawerId(null); onPickDate(day); }} onZoom={onZoom} />}
   </div>;
 }
 
@@ -187,11 +224,11 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosi
       </div>
       <div className="jr-dayhead-actions">
         {dirty && <span className="jr-dirty">未保存</span>}
-        <button type="button" className="jr-btn jr-btn-ai" disabled={diagnosing || review.trades.length === 0} onClick={onDiagnose}
+        <button type="button" className="jr-btn jr-btn-ai" disabled={saving || diagnosing || review.trades.length === 0} onClick={onDiagnose}
           title={review.trades.length === 0 ? '当日没有交易，无需诊断' : '调用 AI 生成总结 / EDGE / DANGER / 执行评语 / 教训草稿'}>
           {diagnosing ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}AI 一键诊断本日
         </button>
-        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving} onClick={onSave}>
+        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving || diagnosing} onClick={onSave}>
           {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}保存本日复盘
         </button>
       </div>

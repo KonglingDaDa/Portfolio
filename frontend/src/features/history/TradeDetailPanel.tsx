@@ -17,7 +17,7 @@ export function TradeDetailPanel({ id, zen, onEdit, onDeleted, onOpenDay }: Prop
 
   useEffect(() => {
     const controller = new AbortController();
-    api.getTrade(id, controller.signal).then(setTrade, (e: unknown) => { if (!controller.signal.aborted) setError(errorText(e)); });
+    api.getTrade(id, controller.signal).then((result) => { if (!controller.signal.aborted && result.id === id) setTrade(result); }, (e: unknown) => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
   }, [id]);
 
@@ -37,8 +37,8 @@ export function TradeDetailPanel({ id, zen, onEdit, onDeleted, onOpenDay }: Prop
         <dl className="ix-kv ix-kv-4">
           <div><dt>开仓 → 平仓 (ET)</dt><dd>{fmtETDateTime(trade.opened_at)} → {trade.closed_at ? fmtETDateTime(trade.closed_at).slice(-8) : '持仓中'}</dd></div>
           <div><dt>持仓时长</dt><dd>{holdMinutes(trade.opened_at, trade.closed_at)}</dd></div>
-          <div><dt>入场 → 出场均价</dt><dd>{fmtPrice(trade.avg_entry_price)} → {fmtPrice(trade.avg_exit_price)}</dd></div>
-          <div><dt>初始止损 / 目标</dt><dd>{fmtPrice(trade.initial_stop_price)} / {fmtPrice(trade.target_price)}</dd></div>
+          <div><dt>入场 → 出场均价</dt><dd>{fmtPrice(trade.avg_entry_price, zen)} → {fmtPrice(trade.avg_exit_price, zen)}</dd></div>
+          <div><dt>初始止损 / 目标</dt><dd>{fmtPrice(trade.initial_stop_price, zen)} / {fmtPrice(trade.target_price, zen)}</dd></div>
           <div><dt>1R 风险</dt><dd>{fmtMoney(trade.initial_risk_1r, zen, false)}</dd></div>
           <div><dt>计划 R / 实际 R</dt><dd>{fmtR(trade.planned_r)} / <span className={toneClass(trade.realized_r)}>{fmtR(trade.realized_r)}</span>{trade.is_manual_r && <small> 手填</small>}</dd></div>
           <div><dt>MAE / MFE</dt><dd>{fmtR(trade.mae_r)} / {fmtR(trade.mfe_r)}</dd></div>
@@ -60,7 +60,7 @@ export function TradeDetailPanel({ id, zen, onEdit, onDeleted, onOpenDay }: Prop
           <tbody>{trade.executions.map((e) => <tr key={e.id}>
             <td className="ix-muted">{e.sort_order + 1}</td><td>{fmtETDateTime(e.executed_at)}</td>
             <td><span className={`ix-pill ${e.action === 'BUY' ? 'ix-dir-long' : 'ix-dir-short'}`}>{e.action}</span></td>
-            <td className="ix-num">{fmtQty(e.qty)}</td><td className="ix-num">{fmtPrice(e.price)}</td><td className="ix-num">{fmtMoney(e.fee, zen, false)}</td>
+            <td className="ix-num">{fmtQty(e.qty)}</td><td className="ix-num">{fmtPrice(e.price, zen)}</td><td className="ix-num">{fmtMoney(e.fee, zen, false)}</td>
             <td className="ix-muted">{e.leg_note || '—'}</td></tr>)}</tbody>
         </table>
       </section>}

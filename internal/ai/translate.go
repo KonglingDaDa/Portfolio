@@ -34,7 +34,7 @@ func (s service) translate(w http.ResponseWriter, r *http.Request) {
 		c.InternalError(w, r, err)
 		return
 	}
-	content, err := s.complete(r.Context(), p, translatePrompt, string(input), true)
+	content, err := s.complete(r.Context(), p, translatePrompt, string(input), true, 2048)
 	if err != nil {
 		aiError(w, r, err)
 		return

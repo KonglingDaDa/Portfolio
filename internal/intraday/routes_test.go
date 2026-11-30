@@ -100,7 +100,7 @@ func TestQuickTradeGoldenAndCRUD(t *testing.T) {
 	} {
 		t.Run(sample.symbol, func(t *testing.T) {
 			in := map[string]any{"mode": "QUICK", "workbook_id": book, "symbol": sample.symbol, "opened_at": "2026-05-12T18:01:00-04:00", "direction": sample.dir,
-				"total_qty": sample.qty, "avg_entry_price": sample.entry, "avg_exit_price": sample.exit, "initial_stop_price": sample.stop, "total_fees": sample.fees, "is_manual_r": false, "realized_r": "999", "net_pnl": "999"}
+				"total_qty": sample.qty, "avg_entry_price": sample.entry, "avg_exit_price": sample.exit, "initial_stop_price": sample.stop, "total_fees": sample.fees, "is_manual_r": false, "realized_r": "999"}
 			out := trade(t, s, in)
 			equalDecimal(t, "multiplier", &out.MultiplierSnapshot, sample.mult)
 			equalDecimal(t, "gross", out.GrossPnL, sample.gross)
@@ -182,15 +182,16 @@ func TestExecutionGoldenAndPositionFlip(t *testing.T) {
 		}
 		return l
 	}
-	in := map[string]any{"mode": "EXECUTIONS", "workbook_id": book, "symbol": "MES", "initial_stop_price": "6990", "execution_legs": []map[string]string{
+	in := map[string]any{"mode": "EXECUTIONS", "workbook_id": book, "symbol": "MES", "initial_stop_price": "6990", "target_price": "7015", "execution_legs": []map[string]string{
 		leg("11:00", "SELL", "4", "7012", "2"), leg("10:30", "BUY", "2", "7004", "2"), leg("10:00", "BUY", "2", "7000", "1"),
 	}}
 	out := trade(t, s, in)
 	equalDecimal(t, "MES average entry", out.AvgEntryPrice, "7002")
 	equalDecimal(t, "gross", out.GrossPnL, "200")
 	equalDecimal(t, "net", &out.NetPnL, "195")
-	equalDecimal(t, "risk", out.InitialRisk1R, "240")
-	equalDecimal(t, "R", out.RealizedR, "0.8125")
+	equalDecimal(t, "risk", out.InitialRisk1R, "100")
+	equalDecimal(t, "R", out.RealizedR, "1.95")
+	equalDecimal(t, "planned R", out.PlannedR, "1.5")
 	got := request[c.TradeDetail](t, s, http.MethodGet, "/trades/"+out.ID, nil, 200)
 	if len(got.Executions) != 3 || got.Executions[0].Price.String() != "7000" || got.Executions[1].SortOrder != 1 || got.Executions[2].TradeID != out.ID {
 		t.Fatalf("Execution order/identity: %+v", got.Executions)
@@ -202,7 +203,13 @@ func TestExecutionGoldenAndPositionFlip(t *testing.T) {
 	if !strings.HasSuffix(stored, "Z") {
 		t.Fatalf("Stored time is not UTC: %s", stored)
 	}
-	delete(in, "initial_stop_price")
+	// An edit with both an early scale-out and a later scale-in must still use the first fill.
+	in["execution_legs"] = []map[string]string{leg("10:00", "BUY", "2", "7000", "1"), leg("10:15", "SELL", "1", "7007", "1"), leg("10:30", "BUY", "2", "7004", "1"), leg("11:00", "SELL", "3", "7011", "2")}
+	updated := request[c.TradeSaveResult](t, s, http.MethodPut, "/trades/"+out.ID, in, 200).Trades[0]
+	equalDecimal(t, "edited net", &updated.NetPnL, "155")
+	equalDecimal(t, "edited risk", updated.InitialRisk1R, "100")
+	equalDecimal(t, "edited R", updated.RealizedR, "1.55")
+	in["initial_stop_price"] = "7020"
 	in["execution_legs"] = []map[string]string{leg("10:00", "BUY", "2", "7000", "1"), leg("11:00", "SELL", "5", "7010", "5"), leg("11:00", "BUY", "3", "7005", "")}
 	result := request[c.TradeSaveResult](t, s, http.MethodPost, "/trades", in, 201)
 	if len(result.Trades) != 2 {
@@ -219,6 +226,9 @@ func TestExecutionGoldenAndPositionFlip(t *testing.T) {
 	equalDecimal(t, "default fee", &short.Executions[1].Fee, "2.55")
 	equalDecimal(t, "long net", &long.NetPnL, "97")
 	equalDecimal(t, "short net", &short.NetPnL, "69.45")
+	equalDecimal(t, "flipped short risk (3, not 5)", short.InitialRisk1R, "150")
+	equalDecimal(t, "flipped short R", short.RealizedR, "0.463")
+	equalDecimal(t, "flipped short planned R", short.PlannedR, "0.5")
 	// Entry average is repeating, but the closed gross must not inherit its rounding error.
 	in["execution_legs"] = []map[string]string{leg("10:00", "BUY", "1", "1", "0"), leg("10:00", "BUY", "2", "2", "0"), leg("11:00", "SELL", "3", "2", "0")}
 	exact := trade(t, s, in)

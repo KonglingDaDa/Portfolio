@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +75,7 @@ type chatRequest struct {
 	Model          string            `json:"model"`
 	Messages       []chatMessage     `json:"messages"`
 	ResponseFormat map[string]string `json:"response_format,omitempty"`
+	MaxTokens      int               `json:"max_tokens"`
 }
 
 func (s service) resolve(ctx context.Context) (provider, error) {
@@ -86,7 +89,7 @@ func (s service) resolve(ctx context.Context) (provider, error) {
 	return p, nil
 }
 
-func (s service) complete(ctx context.Context, p provider, system, input string, structured bool) (string, error) {
+func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (string, error) {
 	base, err := validateProviderURL(p.BaseURL)
 	if err != nil {
 		return "", unavailable(err.Error())
@@ -95,7 +98,11 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 	if err != nil || (key != "" && !validAPIKey(key)) {
 		return "", unavailable("The saved AI credential is unavailable; re-enter or clear it in Settings")
 	}
-	body := chatRequest{Model: p.Model, Messages: []chatMessage{{"system", system}, {"user", input}}}
+	maxTokens := defaultMaxTokens
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PORTFOLIO_AI_MAX_TOKENS"))); err == nil && n > 0 {
+		maxTokens = n
+	}
+	body := chatRequest{Model: p.Model, Messages: []chatMessage{{"system", system}, {"user", input}}, MaxTokens: maxTokens}
 	if structured {
 		body.ResponseFormat = map[string]string{"type": "json_object"}
 	}
@@ -169,7 +176,7 @@ func readCompletion(body io.Reader) (string, error) {
 func (s service) testConfig(w http.ResponseWriter, r *http.Request) {
 	p, err := s.resolve(r.Context())
 	if err == nil {
-		_, err = s.complete(r.Context(), p, "This is a connection test. Reply with the single word OK.", "Connection test", false)
+		_, err = s.complete(r.Context(), p, "This is a connection test. Reply with the single word OK.", "Connection test", false, 32)
 	}
 	if err != nil {
 		aiError(w, r, err)

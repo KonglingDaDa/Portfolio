@@ -1,0 +1,305 @@
+// Run from the repository root after ./scripts/verify.sh:
+// PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_EXECUTABLE=/path/to/chromium \
+//   node frontend/src/features/regression/hardreview-r1.mjs
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const state = await mkdtemp(join(tmpdir(), 'portfolio-hardreview-'));
+const child = spawn('./bin/portfolio', ['--addr', '127.0.0.1:0', '--state-dir', state], {
+  stdio: ['ignore', 'ignore', 'pipe'],
+});
+const exited = once(child, 'exit');
+const lines = createInterface({ input: child.stderr });
+let browser;
+try {
+  const base = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Portfolio binary never announced readiness')), 10_000);
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`Portfolio exited at startup: ${code}`)));
+    lines.on('line', (line) => {
+      const url = line.match(/url=(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+      if (url) { clearTimeout(timer); resolve(url); }
+    });
+  });
+  const api = async (method, path, body) => {
+    const response = await fetch(`${base}/api/v1${path}`, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    });
+    const data = await response.json();
+    assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
+    return data;
+  };
+  const book = 'wb_default_live';
+  const dayA = '2026-06-03', dayB = '2026-06-04';
+  await api('POST', '/journal/workbooks', { name: '另一张审查工作表', kind: 'DRILL' });
+  const historical = (await api('POST', '/intraday/trades', {
+    mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', opened_at: '2026-06-01T14:00:00.4321Z',
+    trading_day: dayA, total_qty: '1', avg_entry_price: '6321.987654', avg_exit_price: '6333.987654',
+    total_fees: '89.87654321', net_pnl: '4321.987654321', notes_md: 'original historical trade',
+  })).trades[0];
+  const account = await api('POST', '/stocks/accounts', { name: 'Review fixture', currency: 'USD' });
+  const stock = await api('POST', '/stocks/activities', {
+    account_id: account.id, activity_type: 'BUY', symbol: 'AAPL', occurred_at: '2026-06-02T14:00:00Z',
+    qty: '1', price: '374.654321', fee: '8.12567', net_amount: '-382.779991',
+  });
+  await api('PUT', `/stocks/accounts/${account.id}/position-plans/AAPL`, { stop_price: '292.123456', target_price: '435.654321', notes_md: 'plan' });
+
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || undefined, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(8_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const open = async (hash, query = '') => {
+    await page.goto(`${base}/${query}#${hash}`, { waitUntil: 'domcontentloaded' });
+    await page.locator('#page-title').waitFor();
+  };
+  const waitValue = async (locator, expected) => {
+    await locator.waitFor();
+    const handle = await locator.elementHandle();
+    await page.waitForFunction(({ el, value }) => el.isConnected && el.value === value, { el: handle, value: expected });
+    await handle.dispose();
+  };
+  const eye = page.getByRole('button', { name: '隐私模式', exact: true });
+  const waitZen = (enabled) => page.locator(`button[aria-label="隐私模式"][aria-pressed="${enabled}"]:enabled`).waitFor({ state: 'attached' });
+  const setZen = async (enabled) => {
+    await page.locator('button[aria-label="隐私模式"]:enabled').waitFor({ state: 'attached' });
+    if (await eye.getAttribute('aria-pressed') !== String(enabled)) await eye.click();
+    await waitZen(enabled);
+  };
+  const privacyCards = page.getByText('已隐藏历史金额编辑项', { exact: false });
+  const closeModal = () => page.keyboard.press('Escape');
+  const apiPath = (resource, method) => (request) => new URL(request.url()).pathname === `/api/v1${resource}` && request.method() === method;
+  const submit = async (button, resource, method) => {
+    const predicate = apiPath(resource, method);
+    const sent = page.waitForRequest(predicate);
+    const response = page.waitForResponse((res) => predicate(res.request()));
+    await button.click();
+    const result = await response;
+    const data = await result.json();
+    assert.ok(result.ok(), JSON.stringify(data));
+    return { input: (await sent).postDataJSON(), data };
+  };
+  const noAmountsInDOM = async (amounts) => {
+    const strings = await page.evaluate(() => [document.body.textContent,
+      ...Array.from(document.querySelectorAll('input,textarea,select'), (el) => el.value),
+      ...Array.from(document.querySelectorAll('[value],[title],[aria-label],[placeholder],[aria-description]'), (el) =>
+        ['value', 'title', 'aria-label', 'placeholder', 'aria-description'].map((key) => el.getAttribute(key))).flat(),
+    ].filter(Boolean).join('\n').replaceAll(',', ''));
+    for (const amount of amounts) {
+      const number = String(amount).replace(/^-/, '');
+      for (const variant of new Set([number, Number(number).toFixed(2)])) assert.ok(!strings.includes(variant), `Unmasked DOM value: ${variant}`);
+    }
+  };
+
+  // P1-04: switch dates while a stale draft is mounted; switch workbook on the same date as well.
+  await open('journal', `?jview=day&date=${dayA}`);
+  const comment = page.getByRole('textbox', { name: '✎ 评级点评' });
+  const pickDay = (day) => page.locator(`.jr-week [title^="${day} "]`).click();
+  const draftA = 'A unsaved — must remain with workbook A and date A';
+  await waitValue(comment, '');
+  await comment.fill(draftA);
+  const dayBResponse = page.waitForResponse((res) => apiPath(`/journal/workbooks/${book}/days/${dayB}`, 'GET')(res.request()));
+  await pickDay(dayB);
+  await dayBResponse;
+  await waitValue(comment, '');
+  await comment.fill('independent workbook A / date B');
+  await pickDay(dayA);
+  await waitValue(comment, draftA);
+  await page.getByRole('tab', { name: /另一张审查工作表/ }).click();
+  await waitValue(comment, '');
+  await page.getByRole('tab', { name: /实盘主账本/ }).click();
+  await waitValue(comment, draftA);
+  await pickDay(dayB);
+  await waitValue(comment, 'independent workbook A / date B');
+
+  // Save A through the real backend, but release the response only after B mounts.
+  await pickDay(dayA);
+  await waitValue(comment, draftA);
+  const dayAPath = `/journal/workbooks/${book}/days/${dayA}`;
+  const dayAPattern = `**/api/v1${dayAPath}`;
+  let releaseSave, markSaveCommitted;
+  const heldSave = new Promise((resolve) => { releaseSave = resolve; });
+  const saveCommitted = new Promise((resolve) => { markSaveCommitted = resolve; });
+  const holdSave = async (route) => {
+    if (route.request().method() !== 'PUT') { await route.continue(); return; }
+    const upstream = await route.fetch();
+    markSaveCommitted();
+    await heldSave;
+    await route.fulfill({ response: upstream });
+  };
+  await page.route(dayAPattern, holdSave);
+  const saveAResponse = page.waitForResponse((res) => apiPath(dayAPath, 'PUT')(res.request()));
+  try {
+    await page.getByRole('button', { name: '保存本日复盘', exact: true }).first().click();
+    await saveCommitted;
+    await pickDay(dayB);
+    await waitValue(comment, 'independent workbook A / date B');
+  } finally {
+    releaseSave();
+  }
+  assert.ok((await saveAResponse).ok());
+  await page.unroute(dayAPattern, holdSave);
+  await waitValue(comment, 'independent workbook A / date B');
+  assert.equal((await api('GET', dayAPath)).overview.grade_comment, draftA);
+  assert.equal((await api('GET', `/journal/workbooks/${book}/days/${dayB}`)).overview.grade_comment, '');
+  console.log('PASS P1-04: drafts and a delayed save response stay scoped to the original date and workbook');
+
+  // P1-05 and P1-06: ManualEntry keeps the override and exact net on a notes-only edit.
+  const manualFromHistory = async () => {
+    await open('history');
+    await page.getByRole('button', { name: `展开 MES ${dayA} 明细` }).click();
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await page.getByRole('heading', { name: '编辑交易', exact: true }).waitFor();
+  };
+  const historicalAmounts = ['4321.987654321', '89.87654321', '6321.987654', '6333.987654'];
+  const historicalNet = page.getByLabel('净盈亏 $（扣费后）');
+  await manualFromHistory();
+  await waitValue(page.locator('[name="trading_day"]'), dayA);
+  await waitValue(historicalNet, historical.net_pnl);
+  await setZen(true);
+  await privacyCards.waitFor();
+  assert.equal(await historicalNet.count(), 0, 'history input must be removed, not styled hidden');
+  assert.equal(await page.getByRole('button', { name: '保存修改', exact: true }).count(), 0);
+  await noAmountsInDOM(historicalAmounts);
+  await setZen(false);
+  await page.getByRole('textbox', { name: /交易笔记/ }).fill('notes-only manual edit');
+  const manual = await submit(page.getByRole('button', { name: '保存修改', exact: true }), `/intraday/trades/${historical.id}`, 'PUT');
+  assert.equal(manual.input.trading_day, dayA);
+  assert.equal(manual.data.trades[0].trading_day, dayA);
+  assert.equal(manual.data.trades[0].net_pnl, historical.net_pnl);
+  assert.equal(manual.data.trades[0].opened_at, historical.opened_at);
+  await setZen(true);
+  await manualFromHistory();
+  await privacyCards.waitFor();
+  await noAmountsInDOM(historicalAmounts);
+
+  // The journal drawer accepts notes while masked and round-trips the original amount and trading day.
+  await open('journal', '?jview=sheet');
+  await page.getByRole('button', { name: /打开 .*MES 单笔复盘/ }).click();
+  await privacyCards.waitFor();
+  await noAmountsInDOM(historicalAmounts);
+  await page.getByLabel('单笔复盘笔记', { exact: true }).fill('notes-only drawer edit');
+  const drawer = await submit(page.getByRole('button', { name: '保存复盘', exact: true }), `/intraday/trades/${historical.id}`, 'PUT');
+  assert.equal(drawer.data.trades[0].trading_day, dayA);
+  assert.equal(drawer.data.trades[0].net_pnl, historical.net_pnl);
+  await closeModal();
+  await setZen(false);
+  // The same override is deliberately removable.
+  await manualFromHistory();
+  await page.locator('[name="trading_day"]').fill('');
+  const cleared = await submit(page.getByRole('button', { name: '保存修改', exact: true }), `/intraday/trades/${historical.id}`, 'PUT');
+  assert.ok(!Object.hasOwn(cleared.input, 'trading_day'));
+  assert.equal(cleared.data.trades[0].trading_day, '2026-06-01');
+  console.log('PASS P1-05: both editors preserve the trading day and exact amount; clearing the day derives it again');
+
+  // P1-01 / P1-02 / P1-03: browser previews and actual request JSON against the same backend.
+  await open('entry');
+  await page.getByLabel('入场均价', { exact: true }).fill('100');
+  await page.getByLabel('出场均价', { exact: true }).fill('110');
+  await page.getByLabel(/初始止损价/).fill('95');
+  await page.locator('.ix-submit-summary').getByText('+$48.30', { exact: true }).waitFor();
+  const automatic = await submit(page.getByRole('button', { name: '保存交易', exact: true }), '/intraday/trades', 'POST');
+  assert.ok(!Object.hasOwn(automatic.input, 'total_fees') && !Object.hasOwn(automatic.input, 'net_pnl'));
+  assert.equal(automatic.data.trades[0].net_pnl, '48.3');
+  await page.getByLabel('入场均价', { exact: true }).fill('100');
+  await page.getByLabel('出场均价', { exact: true }).fill('110');
+  await page.getByLabel(/初始止损价/).fill('95');
+  await page.getByRole('checkbox', { name: '手填净盈亏', exact: true }).check();
+  await historicalNet.fill('43.21');
+  await page.locator('.ix-submit-summary').getByText('+$43.21', { exact: true }).waitFor();
+  const manualNet = await submit(page.getByRole('button', { name: '保存交易', exact: true }), '/intraday/trades', 'POST');
+  assert.equal(manualNet.input.net_pnl, '43.21');
+  assert.ok(!Object.hasOwn(manualNet.input, 'realized_r'));
+  assert.equal(manualNet.data.trades[0].realized_r, '1.7284');
+  await page.getByRole('button', { name: /分批成交 EXECUTIONS/ }).click();
+  await page.getByLabel(/初始止损价/).fill('6990');
+  await page.getByRole('button', { name: '添加一腿' }).click();
+  const fills = [['BUY', '2', '7000', '1'], ['BUY', '2', '7004', '2'], ['SELL', '4', '7012', '2']];
+  for (const [idx, [action, qty, price, fee]] of fills.entries()) {
+    const leg = idx + 1;
+    await page.getByLabel(`第 ${leg} 腿时间`, { exact: true }).fill(`2026-06-08T10:0${leg}`);
+    await page.getByRole('group', { name: `第 ${leg} 腿方向`, exact: true }).getByRole('button', { name: action, exact: true }).click();
+    await page.getByLabel(`第 ${leg} 腿手数`, { exact: true }).fill(qty);
+    await page.getByLabel(`第 ${leg} 腿价格`, { exact: true }).fill(price);
+    await page.getByLabel(`第 ${leg} 腿手续费`, { exact: true }).fill(fee);
+  }
+  await page.locator('.ix-preview').getByText('$100.00', { exact: true }).waitFor();
+  await page.locator('.ix-submit-summary').getByText('+1.95R', { exact: true }).waitFor();
+  const fillsSaved = await submit(page.getByRole('button', { name: '保存交易', exact: true }), '/intraday/trades', 'POST');
+  assert.equal(fillsSaved.data.trades[0].initial_risk_1r, '100');
+  assert.equal(fillsSaved.data.trades[0].realized_r, '1.95');
+  await open('journal', '?jview=sheet');
+  await page.getByRole('button', { name: /在当前表格页记一笔/ }).click();
+  const quick = page.getByRole('dialog');
+  await quick.getByLabel('品种').selectOption('MES');
+  for (const [label, value] of [['手数', '1'], ['入场均价', '100'], ['出场均价', '110']]) await quick.getByLabel(label, { exact: true }).fill(value);
+  await quick.getByRole('status').getByText(/手续费 \$1\.70.*\$48\.30/).waitFor();
+  const quickSaved = await submit(quick.getByRole('button', { name: '保存到工作表' }), '/intraday/trades', 'POST');
+  assert.ok(!Object.hasOwn(quickSaved.input, 'total_fees') && !Object.hasOwn(quickSaved.input, 'net_pnl'));
+  assert.equal(quickSaved.data.trades[0].total_fees, '1.7');
+  assert.equal(quickSaved.data.trades[0].net_pnl, '48.3');
+  console.log('PASS P1-01/02/03: both entry forms agree with the HTTP ledger for defaults, manual net and first-fill R');
+
+  // Native modal dialogs make the background eye inert. Delay a real PATCH response so
+  // the modal opens with actual amounts before React receives the new privacy preference.
+  const toggleWhileModalOpens = async (show, read, value, amounts) => {
+    const pattern = '**/api/v1/settings/app-prefs';
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const handler = async (route) => {
+      if (route.request().method() !== 'PATCH') { await route.continue(); return; }
+      const upstream = await route.fetch();
+      await held;
+      await route.fulfill({ response: upstream });
+    };
+    await page.route(pattern, handler);
+    try {
+      await eye.click();
+      try {
+        await show();
+        await waitValue(read, value);
+      } finally {
+        release();
+      }
+      await waitZen(true);
+    } finally {
+      await page.unroute(pattern, handler);
+    }
+    await privacyCards.waitFor();
+    assert.equal(await read.count(), 0);
+    await noAmountsInDOM(amounts);
+    await closeModal();
+    await setZen(false);
+  };
+  const stockAmounts = [stock.price, stock.fee, stock.net_amount, '292.123456', '435.654321'];
+  await open('stocks-activities');
+  const activityEdit = page.getByRole('button', { name: /^编辑 .*买入/ });
+  const stockPrice = page.getByRole('dialog').getByLabel('成交价（USD）', { exact: true });
+  await toggleWhileModalOpens(() => activityEdit.click(), stockPrice, stock.price, stockAmounts);
+  await setZen(true);
+  assert.ok(await activityEdit.isDisabled());
+  await noAmountsInDOM(stockAmounts);
+  await setZen(false);
+  await open('stocks-holdings');
+  await toggleWhileModalOpens(() => page.getByRole('button', { name: '手动改价 AAPL', exact: true }).click(),
+    page.getByRole('dialog').getByLabel('收盘价（USD）', { exact: true }), stock.price, stockAmounts);
+  await toggleWhileModalOpens(() => page.getByRole('button', { name: /^AAPL/ }).click(),
+    page.getByRole('dialog').getByLabel(/计划止损价（USD）/), '292.123456', stockAmounts);
+  assert.deepEqual(errors, []);
+  console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
+} finally {
+  await browser?.close();
+  child.kill('SIGTERM');
+  await exited.catch(() => undefined);
+  lines.close();
+  await rm(state, { recursive: true, force: true });
+}

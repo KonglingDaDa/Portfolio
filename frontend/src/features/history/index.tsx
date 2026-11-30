@@ -122,7 +122,7 @@ export function HistoryPage() {
     col.accessor('direction', { header: '方向', enableSorting: false, cell: ({ getValue }) => <DirectionBadge direction={getValue()} /> }),
     col.accessor('trade_style', { header: '风格', enableSorting: false, cell: ({ getValue }) => <StyleBadge style={getValue()} /> }),
     col.accessor((t) => t.total_qty ?? '', { id: 'qty', header: '手数', enableSorting: false, meta: { num: true }, cell: ({ row: { original: t } }) => fmtQty(t.total_qty) }),
-    col.display({ id: 'prices', header: '入场 → 出场', meta: { num: true }, cell: ({ row: { original: t } }) => <span className="ix-muted-strong">{fmtPrice(t.avg_entry_price)} → {fmtPrice(t.avg_exit_price)}</span> }),
+    col.display({ id: 'prices', header: '入场 → 出场', meta: { num: true }, cell: ({ row: { original: t } }) => <span className="ix-muted-strong">{fmtPrice(t.avg_entry_price, zen)} → {fmtPrice(t.avg_exit_price, zen)}</span> }),
     col.accessor('net_pnl', { id: 'net', header: '净盈亏', sortingFn: decimalSort('net_pnl'), meta: { num: true },
       cell: ({ row: { original: t } }) => <b className={toneClass(t.net_pnl)}>{t.closed_at ? fmtMoney(t.net_pnl, zen) : '持仓中'}</b> }),
     col.accessor((t) => t.realized_r ?? undefined, { id: 'r', header: 'R', sortingFn: decimalSort('realized_r'), sortUndefined: 'last', meta: { num: true },
@@ -226,9 +226,9 @@ export function HistoryPage() {
               })}
             </tr>
             {expanded === row.id && <tr className="ix-detail-row"><td colSpan={colCount}>
-              <TradeDetailPanel id={row.id} zen={zen} onOpenDay={(day) => navigate('journal', { date: day, workbookId: row.original.workbook_id })}
+              <TradeDetailPanel key={row.id} id={row.id} zen={zen} onOpenDay={(day) => navigate('journal', { date: day, workbookId: row.original.workbook_id })}
                 onEdit={(id) => { setEditTrade(id); navigate('entry'); }}
-                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setTotal((n) => n - 1); setExpanded(null); }} />
+                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setTotal((n) => n - 1); setExpanded((current) => current === id ? null : current); }} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table>

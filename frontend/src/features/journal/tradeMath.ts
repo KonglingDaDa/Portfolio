@@ -46,6 +46,7 @@ export function tradeToInput(trade: TradeDetail, patch: Partial<TradeInput> = {}
   const input: Mutable<TradeInput> = {
     mode: trade.executions.length > 0 ? 'EXECUTIONS' : 'QUICK',
     workbook_id: trade.workbook_id,
+    trading_day: trade.trading_day,
     symbol: trade.symbol,
     raw_symbol: trade.raw_symbol,
     trade_style: trade.trade_style,
