@@ -92,6 +92,12 @@ try {
     await page.waitForFunction(({ el, value }) => el.isConnected && el.value === value, { el: handle, value: expected });
     await handle.dispose();
   };
+  const waitText = async (locator, expected) => {
+    await locator.waitFor();
+    const handle = await locator.elementHandle();
+    await page.waitForFunction(({ el, value }) => el.isConnected && (el.textContent || '').includes(value), { el: handle, value: expected });
+    await handle.dispose();
+  };
   const eye = page.getByRole('button', { name: '隐私模式', exact: true });
   const waitZen = (enabled) => page.locator(`button[aria-label="隐私模式"][aria-pressed="${enabled}"]:enabled`).waitFor({ state: 'attached' });
   const setZen = async (enabled) => {
@@ -509,11 +515,11 @@ try {
   // T07-01 (b): back / forward (popstate) restores the shell date and workbook from the URL.
   const otherBook = (await api('GET', '/journal/workbooks')).find((w) => w.name === '另一张审查工作表').id;
   const topBook = page.locator('.topbar select.workbook-control');
-  const topDate = page.locator('.topbar input[type="date"][aria-label="日期"]');
+  const topDate = page.locator('.topbar button[aria-label="日期"]');
   const urlParam = (key) => page.evaluate((k) => new URLSearchParams(window.location.search).get(k), key);
   await open('journal', `?jview=day&date=${dayB}&wb=${otherBook}`);
   await waitValue(topBook, otherBook);
-  await waitValue(topDate, dayB);
+  await waitText(topDate, dayB);
   await page.locator('#sidebar').getByRole('link', { name: '交易历史' }).click();
   await page.waitForFunction(() => window.location.hash === '#history');
   await topBook.selectOption('');
@@ -522,14 +528,14 @@ try {
   await page.getByRole('button', { name: `打开 ${historicalDay.slice(5)} 复盘` }).click();
   await page.waitForFunction(() => window.location.hash === '#journal');
   await waitValue(topBook, book);
-  await waitValue(topDate, historicalDay);
+  await waitText(topDate, historicalDay);
   await page.goBack();
   await page.waitForFunction(() => window.location.hash === '#history');
   await waitValue(topBook, '');
   assert.equal(await urlParam('wb'), null);
   await page.goBack();
   await page.waitForFunction(() => window.location.hash === '#journal');
-  await waitValue(topDate, dayB);
+  await waitText(topDate, dayB);
   await waitValue(topBook, otherBook);
   assert.equal(await page.getByRole('tab', { name: /另一张审查工作表/ }).getAttribute('aria-selected'), 'true');
   assert.equal(await urlParam('date'), dayB);
@@ -537,7 +543,7 @@ try {
   await page.goForward();
   await page.goForward();
   await page.waitForFunction(() => window.location.hash === '#journal');
-  await waitValue(topDate, historicalDay);
+  await waitText(topDate, historicalDay);
   await waitValue(topBook, book);
   console.log('PASS T07-01b: popstate (back / forward) restores date and workbook exactly as the URL says');
 
@@ -706,6 +712,168 @@ try {
   await page.mouse.move(0, 0);
   await settles(longButton, 'backgroundColor', 'rgba(0, 0, 0, 0)');
   console.log('PASS T08-01c: selects keep a chevron gutter; #entry direction splits 50/50 with long green and short red');
+
+  // T09-01 (a): stats_only workbook parity, >200 pagination full-set HistorySummary, and R-mode valid_r_count denominator.
+  const simBook = await api('POST', '/journal/workbooks', { name: '模拟沙盒不计统计', kind: 'SIM', include_in_stats: false, is_archived: false, sort_order: 99 });
+  await api('POST', '/intraday/trades', {
+    mode: 'QUICK', workbook_id: simBook.id, symbol: 'MNQ', direction: 'LONG', opened_at: '2026-07-02T14:00:00Z',
+    trading_day: '2026-07-02', total_qty: '1', avg_entry_price: '20000', avg_exit_price: '20100', net_pnl: '9999.00',
+  });
+  // Seed enough LIVE trades so total exceeds PAGE=200 and verify HistorySummary reports all matched trades, not just 200.
+  for (let i = 0; i < 180; i++) {
+    const hh = String(14 + Math.floor(i / 60)).padStart(2, '0');
+    const mm = String(i % 60).padStart(2, '0');
+    await api('POST', '/intraday/trades', {
+      mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', opened_at: `2026-07-03T${hh}:${mm}:00Z`,
+      trading_day: '2026-07-03', total_qty: '1', avg_entry_price: '6300', avg_exit_price: '6302', initial_stop_price: '6298', net_pnl: '10.00',
+    });
+  }
+  const ovStats = await api('GET', '/analytics/overview?unit=%24');
+  await open('history');
+  await page.locator('.topbar select.workbook-control').selectOption('');
+  await page.waitForFunction((expected) => {
+    const dds = [...document.querySelectorAll('.ix-history-summary dd')].map((el) => el.textContent?.trim());
+    return dds[0] === String(expected);
+  }, ovStats.kp_is.trade_count);
+  assert.ok(ovStats.kp_is.trade_count > 205, `expected >205 live trades, got ${ovStats.kp_is.trade_count}`);
+  assert.equal(await page.locator('tr.ix-row').count(), 200, 'table renders first 200-row page while summary reflects full matched set');
+  await page.getByRole('button', { name: '含模拟/演练表', exact: true }).click();
+  await page.waitForFunction((expected) => {
+    const dds = [...document.querySelectorAll('.ix-history-summary dd')].map((el) => el.textContent?.trim());
+    return dds[0] === String(expected);
+  }, ovStats.kp_is.trade_count + 1);
+  await page.getByRole('button', { name: '含模拟/演练表', exact: true }).click();
+  await open('analytics');
+  await page.locator('.topbar .pill-toggle[aria-label^="计价单位"]:enabled:not([aria-busy])').click();
+  const ovR = await api('GET', '/analytics/overview?unit=R');
+  await page.waitForFunction((validR) => (document.querySelector('.an-formula')?.textContent || '').includes(`/${validR}`), ovR.kp_is.valid_r_count);
+  const formulaText = await page.locator('.an-formula').innerText();
+  assert.ok(formulaText.includes(`/${ovR.kp_is.valid_r_count}`), `R-mode formula must divide by valid_r_count (${ovR.kp_is.valid_r_count}): ${formulaText}`);
+  assert.ok(!formulaText.includes(`/${ovR.kp_is.trade_count}`) || ovR.kp_is.valid_r_count === ovR.kp_is.trade_count, 'R-mode formula must not divide by total trade_count when missing-R trades exist');
+  await page.locator('.topbar .pill-toggle[aria-label^="计价单位"]:enabled:not([aria-busy])').click();
+  await page.waitForFunction(() => document.querySelector('.topbar .pill-toggle[aria-label^="计价单位"]')?.getAttribute('data-active') === 'end');
+  console.log('PASS T09-01a: stats_only workbook parity, >200 full-set HistorySummary, and R-mode valid_r_count denominator');
+
+  // T09-01 (b): Stock cross-page parity (closed realized PnL, DRIP income, multi-account unplanned signal, 1-click deposit, independent buy/sell filter).
+  const account2 = await api('POST', '/stocks/accounts', { name: 'DCA Secondary', currency: 'USD' });
+  await api('POST', '/stocks/activities', { account_id: account.id, activity_type: 'DEPOSIT', occurred_at: '2026-06-01T12:00:00Z', fee: '0', net_amount: '5000' });
+  // Closed MSFT loss (-$50) to verify #stocks-holdings cumulative realized PnL includes closed positions.
+  await api('POST', '/stocks/activities', { account_id: account.id, activity_type: 'BUY', symbol: 'MSFT', occurred_at: '2026-06-10T14:00:00Z', qty: '1', price: '400', fee: '0', net_amount: '-400' });
+  await api('POST', '/stocks/activities', { account_id: account.id, activity_type: 'SELL', symbol: 'MSFT', occurred_at: '2026-06-12T14:00:00Z', qty: '1', price: '350', fee: '0', net_amount: '350' });
+  // Zero-cash DRIP + withholding TAX on AAPL in June 2026.
+  await api('POST', '/stocks/activities', { account_id: account.id, activity_type: 'DRIP', symbol: 'AAPL', occurred_at: '2026-06-15T14:00:00Z', qty: '0.1', price: '400', fee: '0', net_amount: '0' });
+  await api('POST', '/stocks/activities', { account_id: account.id, activity_type: 'TAX', symbol: 'AAPL', occurred_at: '2026-06-15T14:01:00Z', fee: '0', net_amount: '-4' });
+  // Account 2 holds AAPL WITHOUT a position plan (while Account 1 AAPL has a plan) + low cash (<10%) in Account 2.
+  await api('POST', '/stocks/activities', { account_id: account2.id, activity_type: 'DEPOSIT', occurred_at: '2026-06-16T12:00:00Z', fee: '0', net_amount: '1000' });
+  await api('POST', '/stocks/activities', { account_id: account2.id, activity_type: 'BUY', symbol: 'AAPL', occurred_at: '2026-06-16T14:00:00Z', qty: '2', price: '490', fee: '0', net_amount: '-980' });
+  await api('PUT', '/stocks/quotes/AAPL', { quote_date: '2026-06-16', close_price: '490', currency: 'USD' });
+
+  const stockOvAll = await api('GET', '/stocks/overview');
+  await page.evaluate(() => window.localStorage.setItem('portfolio.stocks.account', ''));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await open('stocks-holdings');
+  await page.locator('.pf-sumband').waitFor();
+  const sumBandText = await page.locator('.pf-sumband').innerText();
+  const expectedRealized = `+$${Number(stockOvAll.realized_pnl).toFixed(2)}`;
+  assert.ok(sumBandText.includes(expectedRealized), `holdings summary band must match overview realized PnL including closed MSFT (${expectedRealized}): ${sumBandText}`);
+  assert.ok(sumBandText.includes('$40.00'), `holdings summary band must include zero-cash DRIP dividend ($40.00): ${sumBandText}`);
+
+  await open('stocks-overview');
+  await page.locator('.pf-signals, .pf-signal-more').first().waitFor();
+  const planSummary = page.locator('.pf-signal-more summary', { hasText: /计划提示/ });
+  await planSummary.waitFor();
+  await planSummary.click();
+  await page.locator('.pf-signal.is-plan').filter({ hasText: /AAPL.*DCA Secondary/ }).waitFor();
+
+  // Switch to account2 where cash is $20 / $1000 = 2.0% (< 10%) and click 记入金 -> preselects DEPOSIT!
+  await page.locator('.pf-cmd-account select').selectOption(account2.id);
+  const depositShortcut = page.locator('.pf-signal.is-cash').getByRole('button', { name: '记入金' });
+  await depositShortcut.waitFor();
+  await depositShortcut.click();
+  await page.waitForFunction(() => window.location.hash === '#stocks-activities');
+  await page.locator('.pf-typechips button[aria-pressed="true"]').filter({ hasText: /入金/ }).waitFor();
+  // Verify independent Buy / Sell filter buttons in CashBand (no shared 'trade' double-highlight).
+  const buyBandBtn = page.locator('.pf-cashband button').filter({ hasText: /买入/ }).first();
+  const sellBandBtn = page.locator('.pf-cashband button').filter({ hasText: /卖出/ }).first();
+  await buyBandBtn.click();
+  assert.equal(await buyBandBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await sellBandBtn.getAttribute('aria-pressed'), 'false');
+  await sellBandBtn.click();
+  assert.equal(await sellBandBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await buyBandBtn.getAttribute('aria-pressed'), 'false');
+  await page.locator('.pf-cmd-account select').selectOption('');
+  console.log('PASS T09-01b: stock closed realized parity, multi-account unplanned signal, 1-click deposit preselect, and independent buy/sell filter');
+
+  // T09-01 (c): InfoTip keyboard focus + Escape, DateFieldPopover interaction, and zero native canvas title obstruction.
+  await open('stocks-overview');
+  await page.locator('.pf-tchart-host').first().waitFor();
+  assert.equal(await page.locator('.pf-tchart-host').first().getAttribute('title'), null, 'stock time chart host must not carry an obstructing native title');
+  const firstTipBtn = page.locator('.dd-infotip-btn').first();
+  await firstTipBtn.focus();
+  await page.locator('.dd-infotip-bubble[role="tooltip"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.dd-infotip-bubble[role="tooltip"]'));
+
+  await open('journal', `?jview=day&date=${dayA}&wb=${book}`);
+  const topDateBtn = page.locator('.topbar button[aria-label="日期"]');
+  await topDateBtn.click();
+  const dateDialog = page.getByRole('dialog', { name: '日期' });
+  await dateDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.dd-date-pop'));
+  console.log('PASS T09-01c: InfoTip focus/Escape, DatePopover dialog keyboard dismissal, and zero native chart title obstruction');
+
+  // T09-01 (d): Multi-viewport invariants across 375x812 (zero overflow, modal drawer, lesson input width), 1440x900 (fold & single-row KPIs), and 3440x1440 (narrow forms vs wide dashboards).
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const [h, q] of [['overview', ''], ['journal', `?jview=day&date=${dayA}&wb=${book}`], ['stocks-overview', ''], ['stocks-holdings', ''], ['stocks-performance', ''], ['stocks-activities', ''], ['settings', '']]) {
+    await open(h, q);
+    await page.waitForTimeout(120);
+    const w = await page.evaluate(() => ({ inner: window.innerWidth, scroll: document.documentElement.scrollWidth }));
+    assert.equal(w.scroll, w.inner, `#${h} overflowed horizontally at 375px: ${JSON.stringify(w)}`);
+  }
+  // Verify mobile drawer does not push .topbar off-screen, and #journal lesson input has usable width at 375px.
+  await open('journal', `?jview=day&date=${dayA}&wb=${book}`);
+  const navBtn = page.locator('.topbar button[aria-controls="sidebar"]').first();
+  if (await navBtn.count()) {
+    await navBtn.click();
+    const topbarY = await page.locator('.topbar').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const sidePos = await page.locator('#sidebar').evaluate((el) => getComputedStyle(el).position);
+    assert.equal(topbarY, 0, `mobile drawer must not push topbar down: top=${topbarY}`);
+    assert.equal(sidePos, 'fixed', `mobile sidebar must be a fixed overlay drawer: ${sidePos}`);
+    await page.keyboard.press('Escape');
+  }
+  const addLessonBtn = page.getByRole('button', { name: /添加教训|新增教训/ });
+  if (await addLessonBtn.count()) {
+    await addLessonBtn.first().click();
+    const lessonW = await page.locator('.jr-lesson input').first().evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(lessonW >= 180, `375px lesson input must remain wide enough to type: ${lessonW}px`);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open('overview');
+  await page.locator('.ix-equity canvas, .ix-equity .ix-empty').first().waitFor();
+  await page.waitForTimeout(200);
+  const ovFold = await page.evaluate(() => {
+    const eq = document.querySelector('.ix-equity')?.getBoundingClientRect();
+    const cal = document.querySelector('.ix-calendar')?.getBoundingClientRect();
+    return { eqBottom: eq?.bottom ?? 9999, calBottom: cal?.bottom ?? 9999 };
+  });
+  assert.ok(ovFold.eqBottom <= 900 && ovFold.calBottom <= 900, `#overview main cards must fit above 900px fold at 1440x900: ${JSON.stringify(ovFold)}`);
+
+  await open('stocks-overview');
+  await page.locator('.pf-kpi').nth(5).waitFor();
+  const kpiTops = await page.evaluate(() => [...document.querySelectorAll('.pf-kpi')].slice(0, 6).map((el) => Math.round(el.getBoundingClientRect().top)));
+  assert.ok(Math.max(...kpiTops) - Math.min(...kpiTops) <= 4, `#stocks-overview 6 KPIs must stay on a single row at 1440x900: ${JSON.stringify(kpiTops)}`);
+
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await open('settings');
+  const settingsW = await page.locator('#page-content').evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await open('overview');
+  const overviewW = await page.locator('#page-content').evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  assert.ok(settingsW <= 1300, `#settings should cap at comfortable reading width on 3440px: ${settingsW}px`);
+  assert.ok(overviewW > settingsW + 400, `dashboard #overview should expand wider than form/settings on 3440px: ${overviewW}px vs ${settingsW}px`);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  console.log('PASS T09-01d: 375px zero-overflow & fixed drawer, 1440x900 above-the-fold fit, and 3440px form vs dashboard width hierarchy');
 
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
