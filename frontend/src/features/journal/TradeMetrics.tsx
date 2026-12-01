@@ -1,10 +1,11 @@
 import { AlertTriangle } from 'lucide-react';
+import { entryOrderLabel, openTypeLabel, signalLabel } from '../../components/trade/labels';
 import { fmtPrice } from '../statistics/shared/format';
 import type { TradeDetail } from '../../contracts/types';
 import { decimalSign, durationText, etClock, etClockSeconds, minutesBetween, money, numText, rText, toneClass } from './format';
 import { positionStory } from './tradeMath';
 
-interface Props { trade: TradeDetail; zen: boolean; maxQtyThreshold?: string | null }
+interface Props { trade: TradeDetail; zen: boolean; maxQtyThreshold?: string | null; withTags?: boolean }
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return <div className="jr-cell">
@@ -14,7 +15,8 @@ function Cell({ label, value, sub, tone }: { label: string; value: string; sub?:
 }
 
 /** 4-column core metrics grid shared by the trade drawer and the day timeline. */
-export function TradeMetricsGrid({ trade, zen }: Props) {
+/** `withTags=false` when the caller renders the tag chips right below (02 expanded panel). */
+export function TradeMetricsGrid({ trade, zen, withTags = true }: Props) {
   const story = positionStory(trade);
   // QUICK records without a close time store opened_at as the close; that is not a real 0-second hold.
   const minutes = trade.executions.length === 0 && trade.closed_at === trade.opened_at ? null : minutesBetween(trade.opened_at, trade.closed_at);
@@ -28,11 +30,12 @@ export function TradeMetricsGrid({ trade, zen }: Props) {
     <Cell label="最深浮亏 MAE" value={rText(trade.mae_r).replace(/^\+/, '')} sub={`价位 ${fmtPrice(trade.mae_price, zen)}`} tone="is-neg" />
     <Cell label="最大浮盈 MFE" value={rText(trade.mfe_r).replace(/^\+/, '')} sub={`价位 ${fmtPrice(trade.mfe_price, zen)}`} tone="is-pos" />
     <Cell label="1R 风险 / 实现 R" value={`${money(trade.initial_risk_1r, zen)} / ${rText(trade.realized_r)}`} sub={trade.is_manual_r ? '手填 R' : '按止损自动计算'} tone={toneClass(trade.realized_r)} />
-    <Cell label="Market Cycle / Always In" value={trade.market_cycle || '—'} sub={trade.always_in || '未记录 Always-In'} />
+    <Cell label="信号 K / 入场方式" value={`${trade.signal_bar_quality ? signalLabel(trade.signal_bar_quality) : '—'} / ${trade.entry_order_type ? entryOrderLabel(trade.entry_order_type) : '—'}`} />
+    <Cell label="开盘判断 / Market Cycle" value={`${trade.open_type ? openTypeLabel(trade.open_type) : '—'} / ${trade.market_cycle || '—'}`} sub={trade.always_in || '未记录 Always-In'} />
     <Cell label="毛利 / 手续费" value={money(trade.gross_pnl, zen, true)} sub={`手续费 ${money(trade.total_fees, zen)}`} tone={toneClass(trade.gross_pnl)} />
     <Cell label="净盈亏" value={money(trade.net_pnl, zen, true)} tone={toneClass(trade.net_pnl)} />
-    <Cell label="Setup" value={trade.setup_tags.join(' · ') || '未填 Setup'} />
-    <Cell label="错误标签" value={trade.mistake_tags.join(' · ') || '无'} tone={trade.mistake_tags.length ? 'is-neg' : undefined} />
+    {withTags && <Cell label="Setup" value={trade.setup_tags.join(' · ') || '未填 Setup'} />}
+    {withTags && <Cell label="错误标签" value={trade.mistake_tags.join(' · ') || '无'} tone={trade.mistake_tags.length ? 'is-neg' : undefined} />}
   </dl>;
 }
 

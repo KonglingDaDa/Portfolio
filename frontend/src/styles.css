@@ -401,6 +401,10 @@ input:is([type="date"], [type="month"], [type="datetime-local"], [type="time"]):
 
 .page-content { min-inline-size: 0; padding: var(--page-gutter); max-inline-size: var(--page-max); margin-inline: auto; }
 .page-content.is-narrow, .topbar-inner.is-narrow { max-inline-size: 78rem; }
+/* Data workbenches (overview, analytics, history, stocks) widen on ultra-wide screens; journal keeps its reading measure. */
+@media (min-width: 112.5rem) {
+  .page-content[data-width="data"], .topbar-inner[data-width="data"] { max-inline-size: clamp(116rem, 92vw, 156rem); }
+}
 .page-heading { margin-block-end: 1.5rem; }
 .page-heading h1 { font-size: clamp(1.55rem, 2.3vw, 2rem); line-height: 1.2; font-weight: 700; letter-spacing: -.015em; margin-block-end: .4rem; }
 .page-heading p { font-size: .875rem; color: var(--muted); max-inline-size: 72ch; }

@@ -1,10 +1,15 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, BookMarked, Check, ChevronsRight, Gauge, Pencil, Plus, Quote, Search, Trash2, TrendingUp, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, BookMarked, Check, ChevronsRight, Gauge, Lightbulb, Pencil, Plus, Quote, Search, ShieldCheck, Trash2, TrendingUp, X } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { AINumberText } from '../../components/trade/AINumberText';
+import { hasMoneyText } from '../../components/trade/aiNumbers';
 import { InfoTip } from '../../components/ui/InfoTip';
 import type {
-  DailyConclusion, DailyExecution, DailyOverview, DailyReview, ExecutionNote, Lesson, MarketPhase, PatternCard, TradeDetail, Unit,
+  DailyConclusion, DailyExecution, DailyOverview, DailyReview, ExecutionNote, Lesson, MarketPhase, PatternCard, ReflectionPrompt, ReviewItem, TradeDetail, Unit,
 } from '../../contracts/types';
+import { AIField, ReadEditText } from './aiDraft';
+import type { AIBinding } from './aiDraft';
+import { didntItems, noteKeyAt, withItems, workedItems } from './aiMerge';
 import { decimalSign, magnitude, money, numText, pctText, rText, toneClass } from './format';
 import { describeError, isAbort, RED_LINE_META } from './labels';
 import { meter } from '../../components/ascii/glyphs';
@@ -114,30 +119,58 @@ function PhaseCard({ phase, index, onChange, onRemove }: { phase: MarketPhase; i
   </li>;
 }
 
-export function OverviewSection({ overview, onChange, review, zen }: {
-  overview: DailyOverview; onChange: (next: DailyOverview) => void; review: DailyReview; zen: boolean;
+/** Qualitative glance that never repeats the header numbers: symbols, sides, styles, missing R. */
+function QuickLook({ trades }: { trades: TradeDetail[] }) {
+  if (trades.length === 0) return null;
+  const symbols = Array.from(new Set(trades.map((trade) => trade.symbol)));
+  const long = trades.filter((trade) => trade.direction === 'LONG').length;
+  const swing = trades.filter((trade) => trade.trade_style === 'SWING').length;
+  const missingR = trades.filter((trade) => trade.closed_at !== null && trade.realized_r === null).length;
+  const keys = trades.filter((trade) => trade.is_key_trade).length;
+  return <ul className="jr-quicklook" aria-label="当日定性速览">
+    <li><span>品种</span><b>{symbols.join(' / ')}</b></li>
+    <li><span>多空</span><b>多 {long} · 空 {trades.length - long}</b></li>
+    <li><span>构成</span><b>Swing {swing} · Scalp {trades.length - swing}</b></li>
+    {keys > 0 && <li className="is-key"><span>关键单</span><b>{keys} 笔</b></li>}
+    {missingR > 0 && <li className="is-warn"><span>缺 R</span><b>{missingR} 笔未填止损</b></li>}
+  </ul>;
+}
+
+export function OverviewSection({ overview, onChange, review, zen, ai }: {
+  overview: DailyOverview; onChange: (next: DailyOverview) => void; review: DailyReview; zen: boolean; ai: AIBinding;
 }) {
   const best = review.trades.find((trade) => trade.id === review.performance.best_trade_id);
   const dist = review.execution_grades;
+  const risky = review.discipline.red_lines.some((line) => line.status === 'BREACHED' || line.status === 'WARNING');
   return <>
     <div className="jr-overview">
       <div className="jr-summary-card">
-        <label className="jr-field-label jr-summary-label" htmlFor="jr-exec-summary"><Quote size={15} aria-hidden="true" />Executive Summary · 一句话总结</label>
-        <textarea id="jr-exec-summary" className="jr-quote" rows={5} value={overview.executive_summary}
-          placeholder="今天做对了什么、错在哪里、下个交易日第一条执行规则是什么。"
-          onChange={(event) => onChange({ ...overview, executive_summary: event.target.value })} />
-        <PnLSequence values={review.performance.pnl_sequence} zen={zen} />
+        <AIField ai={ai} k="overview.executive_summary">
+          <ReadEditText label="Executive Summary" zen={zen} rows={5} className="is-summary" value={overview.executive_summary}
+            header={<span className="jr-field-label jr-summary-label"><Quote size={15} aria-hidden="true" />Executive Summary · 一句话总结</span>}
+            placeholder="今天做对了什么、错在哪里、下个交易日第一条执行规则是什么。"
+            onChange={(executive_summary) => onChange({ ...overview, executive_summary })} />
+        </AIField>
+        <QuickLook trades={review.trades} />
       </div>
       <div className="jr-diag-cards">
         <article className="jr-diag jr-diag-edge">
-          <header><TrendingUp size={15} aria-hidden="true" /><span className="jr-diag-tag">EDGE</span><span>今天的优势</span></header>
-          <textarea aria-label="EDGE 今天的优势" rows={3} value={overview.edge_note} placeholder={best ? `${best.setup_tags[0] ?? best.symbol} · ${money(best.net_pnl, zen, true)}` : '最有效的 Setup / 行为'}
-            onChange={(event) => onChange({ ...overview, edge_note: event.target.value })} />
+          <AIField ai={ai} k="overview.edge_note">
+            <ReadEditText label="EDGE 今天的优势" zen={zen} rows={3} value={overview.edge_note}
+              header={<header><TrendingUp size={15} aria-hidden="true" /><span className="jr-diag-tag">EDGE</span><span>今天的优势</span></header>}
+              placeholder={best ? `${best.setup_tags[0] ?? best.symbol} · ${money(best.net_pnl, zen, true)}` : '最有效的 Setup / 行为'}
+              onChange={(edge_note) => onChange({ ...overview, edge_note })} />
+          </AIField>
         </article>
-        <article className="jr-diag jr-diag-danger">
-          <header><AlertTriangle size={15} aria-hidden="true" /><span className="jr-diag-tag">DANGER</span><span>今天的风险</span></header>
-          <textarea aria-label="DANGER 今天的风险" rows={3} value={overview.danger_note} placeholder="暂无明确发现"
-            onChange={(event) => onChange({ ...overview, danger_note: event.target.value })} />
+        <article className={`jr-diag jr-diag-danger${!overview.danger_note.trim() && !risky && review.trades.length > 0 ? ' is-safe' : ''}`}>
+          <AIField ai={ai} k="overview.danger_note">
+            <ReadEditText label="DANGER 今天的风险" zen={zen} rows={3} value={overview.danger_note}
+              header={<header><AlertTriangle size={15} aria-hidden="true" /><span className="jr-diag-tag">DANGER</span><span>今天的风险</span></header>}
+              empty={!risky && review.trades.length > 0
+                ? <p className="jr-diag-safe"><ShieldCheck size={15} aria-hidden="true" />零触线 · 红线全部安全</p>
+                : <span className="jr-diag-empty">{risky ? '有红线接近或越线，记一句风险来源。' : '暂无明确发现'}</span>}
+              onChange={(danger_note) => onChange({ ...overview, danger_note })} />
+          </AIField>
         </article>
         <article className="jr-diag jr-diag-exec">
           <header><Gauge size={15} aria-hidden="true" /><span className="jr-diag-tag">EXECUTION</span><span>执行质量</span></header>
@@ -154,11 +187,13 @@ export function OverviewSection({ overview, onChange, review, zen }: {
         <Plus size={14} aria-hidden="true" />添加阶段
       </button>
     </div>
-    {overview.market_phases.length === 0
-      ? <p className="jr-muted jr-empty-line">按时间与 K 线编号记录大盘怎么走、每个阶段在干嘛（如 Bar 1–8 低开假突破 → Bar 30–81 微通道强趋势）。</p>
-      : <ol className="jr-phases">{overview.market_phases.map((phase, index) => <PhaseCard key={index} phase={phase} index={index}
-        onChange={(next) => onChange({ ...overview, market_phases: overview.market_phases.map((entry, i) => i === index ? next : entry) })}
-        onRemove={() => onChange({ ...overview, market_phases: overview.market_phases.filter((_, i) => i !== index) })} />)}</ol>}
+    <AIField ai={ai} k="overview.market_phases">
+      {overview.market_phases.length === 0
+        ? <p className="jr-muted jr-empty-line">按时间与 K 线编号记录大盘怎么走、每个阶段在干嘛（如 Bar 1–8 低开假突破 → Bar 30–81 微通道强趋势）。没有图表证据时 AI 只写时段描述。</p>
+        : <ol className="jr-phases">{overview.market_phases.map((phase, index) => <PhaseCard key={index} phase={phase} index={index}
+          onChange={(next) => onChange({ ...overview, market_phases: overview.market_phases.map((entry, i) => i === index ? next : entry) })}
+          onRemove={() => onChange({ ...overview, market_phases: overview.market_phases.filter((_, i) => i !== index) })} />)}</ol>}
+    </AIField>
   </>;
 }
 
@@ -184,8 +219,36 @@ function TradeLineStrip({ trades, violated, onFocusTrade }: { trades: TradeDetai
 
 /* ---------------- 03 EXECUTION ---------------- */
 
-export function ExecutionSection({ execution, onChange, review, onFocusTrade }: {
-  execution: DailyExecution; onChange: (next: DailyExecution) => void; review: DailyReview; onFocusTrade: (id: string) => void;
+function ExecNoteItem({ note, index, trades, zen, onChange, onRemove, onFocusTrade }: {
+  note: ExecutionNote; index: number; trades: TradeDetail[]; zen: boolean; onChange: (next: ExecutionNote) => void; onRemove: () => void; onFocusTrade: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(!note.category.trim() && !note.comment.trim());
+  const locked = zen && hasMoneyText(note.comment);
+  const link = note.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(note.trade_id ?? '')}>{tradeLabel(trades, note.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>;
+  if (editing && !locked) {
+    return <div className="jr-note-item is-editing">
+      <div className="jr-note-top">
+        <input aria-label={`评语 ${index + 1} 维度`} className="jr-note-cat" value={note.category} placeholder="维度（如 出场与利润保护）" onChange={(e) => onChange({ ...note, category: e.target.value })} />
+        <TradeSelect trades={trades} label={`评语 ${index + 1} 关联交易`} value={note.trade_id} onChange={(id) => onChange(withTrade(note, id))} />
+        <button type="button" className="jr-icon-btn" aria-label={`删除评语 ${index + 1}`} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
+        <button type="button" className="jr-chip-btn" onClick={() => setEditing(false)}><Check size={14} aria-hidden="true" />完成</button>
+      </div>
+      <textarea aria-label={`评语 ${index + 1} 内容`} className="jr-textarea" rows={3} value={note.comment} onChange={(e) => onChange({ ...note, comment: e.target.value })} />
+    </div>;
+  }
+  return <div className="jr-note-item">
+    <div className="jr-note-top">
+      <b className="jr-note-title">{note.category || '未命名维度'}</b>{link}
+      <span className="jr-spacer" />
+      <button type="button" className="jr-icon-btn" aria-label={`编辑评语 ${index + 1}`} disabled={locked} title={locked ? '隐私模式：含金额，关闭后可编辑' : '编辑'} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" /></button>
+      <button type="button" className="jr-icon-btn" aria-label={`删除评语 ${index + 1}`} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
+    </div>
+    {note.comment.trim() ? <AINumberText text={note.comment} zen={zen} multiline className="jr-note-text" /> : <p className="jr-muted">（暂无评语）</p>}
+  </div>;
+}
+
+export function ExecutionSection({ execution, onChange, review, onFocusTrade, zen, ai }: {
+  execution: DailyExecution; onChange: (next: DailyExecution) => void; review: DailyReview; onFocusTrade: (id: string) => void; zen: boolean; ai: AIBinding;
 }) {
   const dist = review.execution_grades;
   const total = dist.a + dist.b + dist.c + dist.f + dist.none;
@@ -218,16 +281,13 @@ export function ExecutionSection({ execution, onChange, review, onFocusTrade }: 
         <h3 className="jr-h3">分维度执行评语</h3>
         <button type="button" className="jr-chip-btn" onClick={() => onChange({ notes: [...execution.notes, { category: '', comment: '' }] })}><Plus size={14} aria-hidden="true" />添加评语</button>
       </div>
-      {execution.notes.length === 0 && <p className="jr-muted jr-empty-line">如「结构识别与入场时机」「出场与利润保护」「仓位与名义止损匹配」。可用 AI 一键诊断生成草稿。</p>}
+      {execution.notes.length === 0 && <p className="jr-muted jr-empty-line">如「结构识别与入场时机」「出场与利润保护」「仓位与名义止损匹配」。AI 诊断按维度合并，重复点击不会重复追加。</p>}
       <ul className="jr-notes">
-        {execution.notes.map((note, index) => <li key={index} className="jr-note-item">
-          <div className="jr-note-top">
-            <input aria-label={`评语 ${index + 1} 维度`} className="jr-note-cat" value={note.category} placeholder="维度（如 出场与利润保护）" onChange={(e) => setNote(index, { ...note, category: e.target.value })} />
-            <TradeSelect trades={review.trades} label={`评语 ${index + 1} 关联交易`} value={note.trade_id} onChange={(id) => setNote(index, withTrade(note, id))} />
-            {note.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(note.trade_id ?? '')}>{tradeLabel(review.trades, note.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
-            <button type="button" className="jr-icon-btn" aria-label={`删除评语 ${index + 1}`} onClick={() => onChange({ notes: execution.notes.filter((_, i) => i !== index) })}><Trash2 size={14} aria-hidden="true" /></button>
-          </div>
-          <textarea aria-label={`评语 ${index + 1} 内容`} className="jr-textarea" rows={2} value={note.comment} onChange={(e) => setNote(index, { ...note, comment: e.target.value })} />
+        {execution.notes.map((note, index) => <li key={index}>
+          <AIField ai={ai} k={noteKeyAt(index)}>
+            <ExecNoteItem note={note} index={index} trades={review.trades} zen={zen} onFocusTrade={onFocusTrade}
+              onChange={(next) => setNote(index, next)} onRemove={() => onChange({ notes: execution.notes.filter((_, i) => i !== index) })} />
+          </AIField>
         </li>)}
       </ul>
     </div>
@@ -298,19 +358,74 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
 
 /* ---------------- 05 REVIEW ---------------- */
 
-function ListEditor({ title, tone, items, onChange, placeholder }: { title: string; tone: 'good' | 'bad'; items: string[]; onChange: (next: string[]) => void; placeholder: string }) {
-  const [draft, setDraft] = useState('');
-  const id = useId();
+function ItemCard({ item, index, title, trades, zen, onChange, onRemove, onFocusTrade }: {
+  item: ReviewItem; index: number; title: string; trades: TradeDetail[]; zen: boolean;
+  onChange: (next: ReviewItem) => void; onRemove: () => void; onFocusTrade: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(!item.title.trim() && !item.detail.trim());
+  const locked = zen && (hasMoneyText(item.title) || hasMoneyText(item.detail));
+  if (editing && !locked) {
+    return <li className="jr-item is-editing">
+      <input aria-label={`${title} 第 ${index + 1} 条标题`} className="jr-item-title-input" value={item.title} placeholder="一句话结论" onChange={(e) => onChange({ ...item, title: e.target.value })} />
+      <textarea aria-label={`${title} 第 ${index + 1} 条说明`} className="jr-textarea" rows={3} value={item.detail} placeholder="依据与细节：哪一笔、哪个动作、为什么" onChange={(e) => onChange({ ...item, detail: e.target.value })} />
+      <div className="jr-foot-actions">
+        <TradeSelect trades={trades} label={`${title} 第 ${index + 1} 条关联交易`} value={item.trade_id} onChange={(id) => onChange(withTrade(item, id))} />
+        <span className="jr-spacer" />
+        <button type="button" className="jr-icon-btn" aria-label={`删除 ${title} 第 ${index + 1} 条`} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
+        <button type="button" className="jr-chip-btn" onClick={() => setEditing(false)}><Check size={14} aria-hidden="true" />完成</button>
+      </div>
+    </li>;
+  }
+  return <li className="jr-item">
+    <div className="jr-item-head">
+      <b><AINumberText text={item.title || '（未命名）'} zen={zen} /></b>
+      {item.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(item.trade_id ?? '')}>{tradeLabel(trades, item.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
+      <span className="jr-spacer" />
+      <button type="button" className="jr-icon-btn" aria-label={`编辑 ${title} 第 ${index + 1} 条`} disabled={locked} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" /></button>
+      <button type="button" className="jr-icon-btn" aria-label={`删除 ${title} 第 ${index + 1} 条`} onClick={onRemove}><X size={14} aria-hidden="true" /></button>
+    </div>
+    {item.detail.trim() && <AINumberText text={item.detail} zen={zen} multiline className="jr-item-detail" />}
+  </li>;
+}
+
+/** 05 What Worked / What Didn't as { title, detail, trade_id } cards (legacy string rows load as titles). */
+function ItemsCard({ title, tone, items, onChange, trades, zen, onFocusTrade }: {
+  title: string; tone: 'good' | 'bad'; items: ReviewItem[]; onChange: (next: ReviewItem[]) => void; trades: TradeDetail[]; zen: boolean; onFocusTrade: (id: string) => void;
+}) {
   return <article className={`jr-list-card is-${tone}`}>
-    <h3 className="jr-h3" id={id}>{title}</h3>
-    <ul aria-labelledby={id}>
-      {items.map((item, index) => <li key={index}>
-        <input aria-label={`${title} 第 ${index + 1} 条`} value={item} onChange={(e) => onChange(items.map((entry, i) => i === index ? e.target.value : entry))} />
-        <button type="button" className="jr-icon-btn" aria-label={`删除 ${title} 第 ${index + 1} 条`} onClick={() => onChange(items.filter((_, i) => i !== index))}><X size={14} aria-hidden="true" /></button>
-      </li>)}
-    </ul>
-    <form className="jr-inline-form" onSubmit={(event) => { event.preventDefault(); if (draft.trim()) { onChange([...items, draft.trim()]); setDraft(''); } }}>
-      <input aria-label={`新增 ${title}`} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} />
+    <div className="jr-subhead">
+      <h3 className="jr-h3">{title}</h3>
+      <button type="button" className="jr-chip-btn" onClick={() => onChange([...items, { title: '', detail: '' }])}><Plus size={14} aria-hidden="true" />添加</button>
+    </div>
+    {items.length === 0 && <p className="jr-muted jr-empty-line">{tone === 'good' ? '如：拿住了 Second Entry 主波段，没有提前离场。' : '如：趋势转震荡后仍突破追单，形成三连 whipsaw。'}</p>}
+    <ul className="jr-items">{items.map((item, index) => <ItemCard key={index} item={item} index={index} title={title} trades={trades} zen={zen} onFocusTrade={onFocusTrade}
+      onChange={(next) => onChange(items.map((entry, i) => i === index ? next : entry))} onRemove={() => onChange(items.filter((_, i) => i !== index))} />)}</ul>
+  </article>;
+}
+
+/** 「今天值得想一想的 N 件事」: each prompt jumps to its trade and leaves a way back. */
+function ReflectionPrompts({ prompts, onChange, trades, zen, onJumpTrade }: {
+  prompts: ReflectionPrompt[]; onChange: (next: ReflectionPrompt[]) => void; trades: TradeDetail[]; zen: boolean; onJumpTrade: (tradeId: string, anchorId: string) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  return <article className="jr-reflect">
+    <h3 className="jr-h3"><Lightbulb size={16} aria-hidden="true" />今天值得想一想的 {prompts.length} 件事</h3>
+    {prompts.length === 0 && <p className="jr-muted jr-empty-line">AI 诊断会基于当天证据提出 2～3 个追问；也可以自己写下想不通的问题。</p>}
+    <ol className="jr-reflect-list">{prompts.map((prompt, index) => {
+      const anchor = `jr-reflect-${index}`;
+      const label = tradeLabel(trades, prompt.trade_id);
+      return <li key={index} id={anchor} tabIndex={-1}>
+        <span className="jr-reflect-no">{index + 1}</span>
+        <div className="jr-reflect-body">
+          <p className="jr-reflect-q"><AINumberText text={prompt.question} zen={zen} />{prompt.facet && <span className="jr-reflect-facet">{prompt.facet}</span>}</p>
+          {prompt.evidence && <p className="jr-reflect-ev"><AINumberText text={prompt.evidence} zen={zen} /></p>}
+        </div>
+        {prompt.trade_id && label && <button type="button" className="jr-chip-btn jr-reflect-jump" onClick={() => onJumpTrade(prompt.trade_id ?? '', anchor)}>{label}<ArrowRight size={13} aria-hidden="true" /></button>}
+        <button type="button" className="jr-icon-btn" aria-label={`删除第 ${index + 1} 个追问`} onClick={() => onChange(prompts.filter((_, i) => i !== index))}><X size={14} aria-hidden="true" /></button>
+      </li>;
+    })}</ol>
+    <form className="jr-inline-form jr-reflect-add" onSubmit={(event) => { event.preventDefault(); if (draft.trim()) { onChange([...prompts, { question: draft.trim(), evidence: '' }]); setDraft(''); } }}>
+      <input aria-label="新增一个追问" value={draft} placeholder="写下一个想不通的问题…" onChange={(e) => setDraft(e.target.value)} />
       <button type="submit" className="jr-chip-btn"><Plus size={14} aria-hidden="true" />添加</button>
     </form>
   </article>;
@@ -328,8 +443,9 @@ function PatternCardView({ card, onRemove }: { card: PatternCard; onRemove?: () 
   </li>;
 }
 
-export function ReviewSection({ conclusion, onChange, review, onFocusTrade }: {
+export function ReviewSection({ conclusion, onChange, review, onFocusTrade, onJumpTrade, zen, ai }: {
   conclusion: DailyConclusion; onChange: (next: DailyConclusion) => void; review: DailyReview; onFocusTrade: (id: string) => void;
+  onJumpTrade: (tradeId: string, anchorId: string) => void; zen: boolean; ai: AIBinding;
 }) {
   const [cards, setCards] = useState<PatternCard[] | null>(null);
   const [cardError, setCardError] = useState<string | null>(null);
@@ -354,15 +470,22 @@ export function ReviewSection({ conclusion, onChange, review, onFocusTrade }: {
 
   return <>
     <div className="jr-two-col">
-      <ListEditor title="What Worked · 值得复制" tone="good" items={conclusion.what_worked} placeholder="如：拿住了 Second Entry 主波段" onChange={(what_worked) => onChange({ ...conclusion, what_worked })} />
-      <ListEditor title="What Didn't · 必须修正" tone="bad" items={conclusion.what_didnt} placeholder="如：趋势转震荡后仍突破追单" onChange={(what_didnt) => onChange({ ...conclusion, what_didnt })} />
+      <AIField ai={ai} k="conclusion.worked_items">
+        <ItemsCard title="What Worked · 值得继续复制" tone="good" items={workedItems(conclusion)} trades={review.trades} zen={zen} onFocusTrade={onFocusTrade}
+          onChange={(items) => onChange(withItems(conclusion, 'worked', items))} />
+      </AIField>
+      <AIField ai={ai} k="conclusion.didnt_items">
+        <ItemsCard title="What Didn't · 必须修正与漏水点" tone="bad" items={didntItems(conclusion)} trades={review.trades} zen={zen} onFocusTrade={onFocusTrade}
+          onChange={(items) => onChange(withItems(conclusion, 'didnt', items))} />
+      </AIField>
     </div>
 
     <div className="jr-subhead">
       <h3 className="jr-h3">Trading Lessons · 下个交易日可执行规则</h3>
       <button type="button" className="jr-chip-btn" onClick={() => onChange({ ...conclusion, lessons: [...conclusion.lessons, { title: '', action: '' }] })}><Plus size={14} aria-hidden="true" />添加教训</button>
     </div>
-    {conclusion.lessons.length === 0 && <p className="jr-muted jr-empty-line">写成能直接执行的规则或公式，如「手数上限 = floor($350 / (止损点数 × $5))」。</p>}
+    <AIField ai={ai} k="conclusion.lessons">
+    {conclusion.lessons.length === 0 && <p className="jr-muted jr-empty-line">写成能直接执行的规则或公式，如「手数上限 = floor(单笔风险上限 / (止损点数 × 每点价值))」。</p>}
     <ol className="jr-lessons">
       {conclusion.lessons.map((lesson, index) => <li key={index} className="jr-lesson">
         <span className="jr-lesson-no">{index + 1}</span>
@@ -377,7 +500,9 @@ export function ReviewSection({ conclusion, onChange, review, onFocusTrade }: {
         </div>
       </li>)}
     </ol>
+    </AIField>
 
+    <AIField ai={ai} k="conclusion.linked_pattern_i_ds">
     <article className="jr-panel jr-patterns-card">
       <div className="jr-subhead">
         <h3 className="jr-h3"><BookMarked size={16} aria-hidden="true" /> 标准形态 / 原书战法依据</h3>
@@ -398,6 +523,12 @@ export function ReviewSection({ conclusion, onChange, review, onFocusTrade }: {
       {linked.length === 0 ? <p className="jr-muted jr-empty-line">尚未关联依据卡片。</p>
         : <ul className="jr-pattern-list">{linked.map((card) => <PatternCardView key={card.id} card={card} onRemove={() => toggleCard(card.id)} />)}</ul>}
     </article>
+    </AIField>
+
+    <AIField ai={ai} k="conclusion.reflection_prompts">
+      <ReflectionPrompts prompts={conclusion.reflection_prompts ?? []} trades={review.trades} zen={zen} onJumpTrade={onJumpTrade}
+        onChange={(reflection_prompts) => onChange({ ...conclusion, reflection_prompts })} />
+    </AIField>
   </>;
 }
 

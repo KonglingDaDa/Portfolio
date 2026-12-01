@@ -16,6 +16,8 @@ interface Props {
   zen: boolean;
   unit: Unit;
   revision: number;
+  /** Days with unconfirmed AI drafts (violet dot). */
+  aiDays?: ReadonlySet<string>;
 }
 
 const SEARCH_MONTHS = 24;
@@ -53,7 +55,7 @@ export async function findTradeDay(workbookId: string, from: string, direction: 
 }
 
 /** Collapsible week strip (Mon–Fri + weekly total) that expands to the full month. */
-export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit, revision }: Props) {
+export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit, revision, aiDays }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [days, setDays] = useState<Map<string, CalendarDay>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -118,8 +120,8 @@ export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit
             const tone = cell && cell.trade_count > 0 ? toneClass(cell.net_pnl) : '';
             return <button key={day} type="button" role="gridcell" aria-selected={active} aria-current={active ? 'date' : undefined}
               className={`jr-day-cell ${tone}${outside ? ' is-outside' : ''}${cell?.grade === 'F' ? ' is-violated' : ''}`}
-              onClick={() => onPick(day)} title={`${day} ${WEEKDAY_CN[weekdayOf(day)]}`}>
-              <span className="jr-day-top"><span className="jr-day-no">{Number(day.slice(8))}</span>{cell && cell.grade !== 'NONE' && <GradeSeal grade={cell.grade} />}</span>
+              onClick={() => onPick(day)} title={`${day} ${WEEKDAY_CN[weekdayOf(day)]}${aiDays?.has(day) ? ' · 有未确认的 AI 草稿' : ''}`}>
+              <span className="jr-day-top"><span className="jr-day-no">{Number(day.slice(8))}{aiDays?.has(day) && <span className="jr-ai-dot" role="img" aria-label="有未确认的 AI 草稿" />}</span>{cell && cell.grade !== 'NONE' && <GradeSeal grade={cell.grade} />}</span>
               {cell && cell.trade_count > 0
                 ? <><span className={`jr-day-val ${unit === 'R' ? toneClass(cell.realized_r) : tone}`}>{value(cell.net_pnl, cell.realized_r)}</span><small>{cell.trade_count} 笔</small></>
                 : <small className="jr-muted">—</small>}

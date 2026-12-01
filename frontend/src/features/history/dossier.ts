@@ -2,16 +2,8 @@ import type { Decimal, TradeDetail } from '../../contracts/types';
 import { add, mul, parseDec, sign, sub, toFixed, toPlain, ZERO } from '../statistics/shared/decimal';
 import { isoToZoned } from '../statistics/shared/time';
 
-const checklistMarker = '<!-- entry-checklist -->';
-
-/** Splits notes_md into the free-form note and the entry checklist written by the entry form. */
-export function splitTradeNotes(md: string) {
-  const at = md.indexOf(checklistMarker);
-  if (at < 0) return { notes: md.trim(), tail: '', checks: [] as { label: string; done: boolean }[] };
-  const tail = md.slice(at);
-  const checks = [...tail.matchAll(/^- \[( |x|X)\] (.+)$/gm)].map((m) => ({ label: m[2]?.trim() ?? '', done: m[1] !== ' ' }));
-  return { notes: md.slice(0, at).trim(), tail, checks };
-}
+/** Notes split is shared with #journal (components/trade/notes). */
+export { splitTradeNotes } from '../../components/trade/notes';
 
 export interface PositionStep { id: string; before: string; after: string; opening: boolean }
 

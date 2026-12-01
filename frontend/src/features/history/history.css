@@ -28,6 +28,9 @@
 .ix-history-table { container: history / inline-size; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .ix-history-table > .ix-table > thead th { z-index: 3; }
 .ix-history-table > .ix-table > * > tr > :is(th, td) { padding-inline: .5rem; }
+/* Checkbox + expand columns hug their controls so adding selection never costs the table its fit. */
+.ix-history-table > .ix-table > * > tr > :is(th, td):first-child { padding-inline: .6rem 0; }
+.ix-history-table > .ix-table > * > tr > :is(th, td):nth-child(2) { padding-inline: .2rem 0; }
 .ix-history-table .ix-table td { padding-block: .45rem; }
 /* Lands right under the viewport-sticky header when scrolled into view. */
 .ix-row { cursor: pointer; scroll-margin-block-start: 2.75rem; }
@@ -62,11 +65,23 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 .ix-table sup { color: var(--warning); margin-inline-start: .1rem; }
 
 .ix-detail-row > td { background: var(--sunken) !important; padding: .9rem 1rem 1.1rem !important; white-space: normal; cursor: default; }
+.ix-batchbar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; font-size: .8rem; }
+.ix-batchbar-count b { font-variant-numeric: tabular-nums; color: var(--accent); }
+.ix-batchbar > .ix-chip { margin-inline-start: auto; }
+.ix-check { inline-size: 1rem; block-size: 1rem; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.ix-ai-drawer { inline-size: min(46rem, 100vw); }
+.ix-ai-drawer h2 { display: inline-flex; align-items: center; gap: .4rem; }
+.ix-ai-progress { display: flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--violet); }
+.ix-ai-progress progress { flex: 1; block-size: .4rem; accent-color: var(--violet); }
+.ix-ai-list { display: grid; gap: .9rem; container-type: inline-size; }
+.ix-ai-list > li { display: grid; gap: .35rem; }
+.ix-ai-trade { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--muted); }
 .ix-loadmore { display: flex; align-items: center; gap: .8rem; justify-content: center; }
 
 /* Trade dossier: flat tinted tiles on the sunken detail row (no nested bordered cards). Sized by the table's
    visible width (container query units), so it never overflows the horizontally scrolling table. */
-.dz { display: grid; gap: .75rem; position: sticky; inset-inline-start: 1rem; inline-size: calc(100cqi - 2.2rem); max-inline-size: 96rem; font-variant-numeric: tabular-nums; }
+/* Fills the table's visible width (no 96rem lock); prose inside keeps its own 72ch measure. */
+.dz { display: grid; gap: .75rem; position: sticky; inset-inline-start: 1rem; inline-size: calc(100cqi - 2.2rem); font-variant-numeric: tabular-nums; }
 .dz-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem 1rem; }
 .dz-id { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; min-inline-size: 0; }
 .dz-title { display: inline-flex; align-items: baseline; gap: .45rem; font-size: 1.02rem; font-weight: 650; }
@@ -79,6 +94,9 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 .dz-chip.is-link:hover { color: var(--accent); background: var(--accent-bg); }
 .dz-chip.is-muted { color: var(--quiet); }
 .dz-chip.is-warn { color: var(--warning); background: var(--ix-warn-bg); margin-inline-start: .35rem; }
+.dz-chip.is-ok { color: var(--positive); background: var(--ix-pos-bg); }
+.dz-ai-btn { color: var(--violet); background: var(--violet-bg); border-color: transparent; }
+.dz-ai-btn:hover:not(:disabled) { background: color-mix(in oklab, var(--violet) 16%, var(--surface)); border-color: transparent; }
 .dz-copy { font-family: var(--font-mono); }
 .dz-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .dz-actions .ix-btn[aria-pressed="true"] { color: var(--on-ink); background: var(--ink); border-color: var(--ink); }
@@ -129,21 +147,45 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 .dz-scale b.ix-positive { color: var(--positive); }
 .dz-scale b.ix-negative { color: var(--negative); }
 
-.dz-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; align-items: start; }
-.dz-lower-main { display: grid; gap: .75rem; min-inline-size: 0; }
-.dz-lower .ix-table-wrap { max-block-size: 22rem; }
-.dz-lower .ix-table thead th { background: var(--sunken); }
-.dz-lower .ix-table tbody tr:hover > * { background: var(--sunken); }
+.dz-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; align-items: start; align-content: start; }
+/* A tall gallery spanning both rows must not stretch the fills row: extra height goes below the notes. */
+.dz-lower[data-media="1"][data-notes="1"][data-legs="1"] { grid-template-rows: auto minmax(0, 1fr); }
+.dz-notes { min-inline-size: 0; }
+.dz-notes .ix-md, .dz-notes .tx-note-body { max-inline-size: 72ch; }
+/* The 8-column fill table spans its area in full: no nested horizontal scroll box. */
+.dz-fills { inline-size: 100%; }
+.dz-fills thead th { background: var(--sunken); }
+.dz-fills tbody tr:hover > * { background: var(--sunken); }
+.dz-media-hint { margin-inline-start: auto; font-size: .68rem; font-weight: 550; color: var(--quiet); }
+/* Without notes the gallery runs full width with more, smaller tiles. */
+.dz-lower[data-notes="0"] .tx-gallery { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+
+/* Two-leg trades: one open → close line at the foot of the price tile instead of an empty 2-row table. */
+.dz-legline { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; padding-block-start: .5rem; border-block-start: 1px solid var(--border); font-family: var(--font-mono); font-size: .76rem; color: var(--muted); }
+.dz-legline > span { display: inline-flex; align-items: center; gap: .3rem; }
+.dz-legline b { font-family: var(--font-sans); font-size: .7rem; color: var(--quiet); }
+.dz-legline small { font-family: var(--font-sans); color: var(--quiet); }
+.dz-legline-fee { margin-inline-start: auto; }
+
+/* Bare trade: a single 44px to-do bar instead of an empty lower half. */
+.dz-todo {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; min-block-size: 44px; padding: .35rem .5rem .35rem .9rem;
+  border-radius: var(--radius-sm); background: var(--surface); border: 1px dashed var(--border-strong); font-size: .8rem;
+}
+.dz-todo-text { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; color: var(--muted); }
+.dz-todo-text b { color: var(--warning); font-weight: 650; }
+.dz-todo-hint { margin-inline-start: auto; font-size: .72rem; color: var(--quiet); }
+.dz[aria-busy="true"] { cursor: progress; }
 .dz-step { font-family: var(--font-mono); font-size: .74rem; font-weight: 650; padding: .05rem .4rem; border-radius: .35rem; }
 .dz-step.is-add { color: var(--accent); background: var(--accent-bg); }
 .dz-step.is-cut { color: var(--warning); background: var(--ix-warn-bg); }
 .dz-wrap { white-space: normal; min-inline-size: 8rem; }
-.dz-media-empty { padding: 1.4rem .5rem; text-align: center; border-radius: var(--radius-sm); background: var(--sunken); }
 
 /* Inline quick edit */
 .dz-quick { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; align-items: start; }
 .dz-quick .dz-tile > .ix-field + .ix-field, .dz-quick .dz-tile > * + fieldset { margin-block-start: .2rem; }
 .dz-qe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem .7rem; }
+.dz-qe-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .6rem; }
 .dz-quick .pr-label { background: var(--surface); }
 .dz-quick-bar {
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem .7rem;
@@ -167,7 +209,11 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
   .dz-a { grid-area: a; }
   .dz-b { grid-area: b; }
   .dz-c { grid-area: c; }
-  .dz-lower { grid-template-columns: minmax(0, 1.5fr) minmax(16rem, 1fr); }
+  .dz-lower[data-media="1"][data-notes="1"] { grid-template-columns: minmax(0, 1.5fr) minmax(16rem, 1fr); grid-template-areas: "legs legs" "notes media"; }
+  .dz-lower[data-media="1"][data-notes="1"][data-legs="0"] { grid-template-areas: "notes media"; }
+  .dz-lower[data-media="1"][data-notes="1"] .dz-legs { grid-area: legs; }
+  .dz-lower[data-media="1"][data-notes="1"] .dz-notes { grid-area: notes; }
+  .dz-lower[data-media="1"][data-notes="1"] .dz-media { grid-area: media; }
   .dz-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dz-quick > .dz-tile:nth-child(3) { grid-column: 1 / -1; }
   .dz-tiles.is-editing { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
@@ -178,6 +224,11 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
   .dz-tiles { grid-template-columns: minmax(15rem, .9fr) minmax(22rem, 1.35fr) minmax(16rem, 1fr); grid-template-areas: "a b c"; }
   .dz-quick { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr); }
   .dz-quick > .dz-tile:nth-child(3) { grid-column: auto; }
+}
+/* Heavy trade on a wide container: fills span two columns, notes sit side by side below, gallery owns the third column. */
+@container history (min-width: 100rem) {
+  .dz-lower[data-media="1"][data-notes="1"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(22rem, .95fr); grid-template-areas: "legs legs media" "notes notes media"; }
+  .dz-lower[data-media="1"][data-notes="1"][data-legs="0"] { grid-template-areas: "notes notes media"; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ix-drawer[open] { animation: ix-slide 180ms ease-out; }

@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowUpRight, Check, Copy, Images, Layers, Loader2, Pencil, Trash2 } from 'lucide-react';
+import type { ClipboardEvent } from 'react';
+import { ArrowLeftRight, ArrowUpRight, Check, ClipboardPaste, Copy, Images, Layers, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { AttachmentLightbox } from '../../components/attachments/AttachmentLightbox';
-import { AttachmentStrip } from '../../components/attachments/AttachmentStrip';
+import { ACCEPT_ATTR, imagesFromClipboard, partitionImages, rejectedMessage } from '../../components/attachments/gallery';
+import { entryOrderLabel, openTypeLabel, signalLabel } from '../../components/trade/labels';
+import { missingReviewParts, patchReview, reviewErrorText } from '../../components/trade/review';
+import { TradeAIDraftCard } from '../../components/trade/TradeAIDraftCard';
+import { TradeGalleryGrid } from '../../components/trade/TradeGalleryGrid';
+import { TradeReviewNotes } from '../../components/trade/TradeReviewNotes';
 import { PriceRuler } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
-import type { Decimal, TradeDetail, Workbook } from '../../contracts/types';
-import { Markdown } from '../journal/Markdown';
+import type { Decimal, TradeAIDraft, TradeAttachmentInput, TradeDetail, TradeReviewPatch, Workbook } from '../../contracts/types';
+import { tradeToInput } from '../journal/tradeMath';
 import { neg, parseDec, sign, toFixed } from '../statistics/shared/decimal';
 import { fmtMoney, fmtPrice, fmtQty, fmtR, holdMinutes, toneClass } from '../statistics/shared/format';
 import { errorText } from '../statistics/shared/hooks';
+import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import { holdLabel, sessionName, UNSET_FILTER, weekdayName } from '../statistics/shared/labels';
 import { AdherenceBadge, DirectionBadge, ErrorBanner, GradeBadge, Loading, StyleBadge } from '../statistics/shared/ui';
 import { etDate, etFull, holdBucketOf, positionPath, sessionOf, splitTradeNotes } from './dossier';
@@ -30,8 +37,10 @@ function rModeLabel(t: TradeDetail) {
 }
 
 /**
- * Flat Bento dossier of one trade: every TradeDetail field (38) grouped into an eyebrow, three core
- * tiles, the scale-in split, the fill timeline with position path, rendered notes and the gallery.
+ * Flat Bento dossier of one trade: every TradeDetail field grouped into an eyebrow and three core tiles,
+ * then a content-driven lower half: the full fill table only for multi-leg trades (a one-line open/close
+ * summary otherwise), the 交易心得 | 经验总结 cards, and a two-column gallery. A trade with none of
+ * those collapses into one 44px "待补全复盘" bar with quick-edit and AI drafting.
  */
 export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpenDay, onUpdated, onFilter, onReady }: Props) {
   const [trade, setTrade] = useState<TradeDetail | null>(null);
@@ -41,6 +50,11 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
   const [editing, setEditing] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [noteImage, setNoteImage] = useState<{ src: string; alt: string } | null>(null);
+  const [uploading, setUploading] = useState(0);
+  const [aiDraft, setAiDraft] = useState<TradeAIDraft | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const lifetime = useEditorLifetime();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,12 +83,84 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
     try { await navigator.clipboard.writeText(value); setFlash('交易 ID 已复制'); } catch { setFlash(`复制失败，请手动选择：${value}`); }
   }
 
+  function accept(updated: TradeDetail, message: string) {
+    setTrade(updated);
+    setFlash(message);
+    onUpdated(updated);
+  }
+
+  /** Appends screenshots through the full PUT (the review PATCH never touches attachments). */
+  async function addImages(files: File[]) {
+    const signal = lifetime.current;
+    if (!trade || files.length === 0 || uploading > 0 || !signal || signal.aborted) return;
+    setUploading(files.length); setError(null);
+    try {
+      const uploaded = [];
+      for (const file of files) uploaded.push(await api.uploadAttachment(file, signal));
+      const existing: TradeAttachmentInput[] = trade.attachments.map((a, index) => ({ attachment_id: a.attachment_id, category: a.category, caption: a.caption, sort_order: index }));
+      const added: TradeAttachmentInput[] = uploaded.map((a, index) => ({
+        attachment_id: a.id, category: existing.length + index === 0 ? 'ENTRY' : 'REVIEW', caption: '', sort_order: existing.length + index,
+      }));
+      const input = tradeToInput(trade, { attachments: [...existing, ...added] });
+      delete input.screenshot_attachment_id;
+      const result = await api.updateTrade(trade.id, input, signal);
+      const updated = result.trades.find((entry) => entry.id === trade.id);
+      if (signal.aborted) return;
+      if (!updated) throw new Error('保存结果不属于当前交易。');
+      accept(updated, `已添加 ${uploaded.length} 张截图`);
+    } catch (e) {
+      if (!signal.aborted) setError(reviewErrorText(e, '添加截图'));
+    } finally {
+      if (!signal.aborted) setUploading(0);
+    }
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || editing) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+    const { files, rejected } = imagesFromClipboard(event);
+    if (rejected) setFlash(rejectedMessage(rejected));
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addImages(files);
+  }
+
+  async function draftWithAI() {
+    const signal = lifetime.current;
+    if (!trade || drafting || !signal || signal.aborted) return;
+    setDrafting(true); setError(null);
+    try {
+      const draft = await api.diagnoseTrade({ trade_id: trade.id }, signal);
+      if (signal.aborted) return;
+      if (draft.trade_id !== trade.id) throw new Error('AI 草稿不属于当前交易。');
+      setAiDraft(draft);
+    } catch (e) {
+      if (!signal.aborted) setError(reviewErrorText(e, 'AI 起草'));
+    } finally {
+      if (!signal.aborted) setDrafting(false);
+    }
+  }
+
+  async function adoptDraft(patch: TradeReviewPatch) {
+    if (!trade) return;
+    const updated = await patchReview(trade, patch);
+    setAiDraft(null);
+    accept(updated, 'AI 草稿已采纳，该行与顶部汇总已刷新');
+  }
+
   if (error && !trade) return <ErrorBanner message={error} />;
   if (!trade) return <Loading label="正在读取交易档案…" />;
 
   const t = trade;
   const book = workbooks.find((w) => w.id === t.workbook_id);
   const notes = splitTradeNotes(t.notes_md);
+  const hasMultiLegs = t.executions.length > 2;
+  const hasNotes = Boolean(notes.notes || t.lesson_summary_md.trim());
+  const hasMedia = t.attachments.length > 0;
+  const bare = !hasMultiLegs && !hasNotes && !hasMedia;
+  const missing = missingReviewParts(t);
+  const legsOrdered = [...t.executions].sort((a, b) => a.sort_order - b.sort_order || a.executed_at.localeCompare(b.executed_at));
   const path = positionPath(t);
   const crossDay = t.closed_at !== null && etDate(t.opened_at) !== etDate(t.closed_at);
   const session = sessionOf(t.opened_at);
@@ -84,7 +170,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
   const titleId = `dz-${t.id}`;
 
   return (
-    <article className="dz" aria-labelledby={titleId}>
+    <article className="dz" aria-labelledby={titleId} onPaste={onPaste} aria-busy={uploading > 0 || undefined}>
       <header className="dz-head">
         <div className="dz-id">
           <h2 id={titleId} className="dz-title"><b>{t.trading_day}</b><span>{weekdayName(t.weekday)}</span>
@@ -102,12 +188,23 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
             <Pencil size={13} aria-hidden="true" />{editing ? '收起快编' : '内联快编'}</button>
           <button type="button" className="ix-btn ix-btn-sm" onClick={() => onEdit(t.id)} aria-description="去录入页修改价格与成交腿">
             <ArrowLeftRight size={13} aria-hidden="true" />编辑<span className="dz-btn-note" aria-hidden="true">录入页 · 成交腿</span></button>
+          {!hasMedia && <button type="button" className="ix-btn ix-btn-sm" disabled={uploading > 0} onClick={() => fileInput.current?.click()}
+            title="选择图片上传；也可以在详情区直接 Ctrl+V / ⌘V 粘贴截图">
+            {uploading > 0 ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <ClipboardPaste size={13} aria-hidden="true" />}粘贴/上传截图</button>}
+          {!bare && <button type="button" className="ix-btn ix-btn-sm dz-ai-btn" disabled={drafting} onClick={() => void draftWithAI()}>
+            {drafting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}AI 起草</button>}
           <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenDay(t)}><ArrowUpRight size={13} aria-hidden="true" />打开 {t.trading_day.slice(5)} 复盘</button>
           <button type="button" className={`ix-btn ix-btn-sm ix-btn-danger${armed ? ' is-armed' : ''}`} disabled={deleting} onClick={() => void remove()} onBlur={() => setArmed(false)}>
             {deleting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}{armed ? '再次点击确认删除' : '删除'}</button>
         </div>
       </header>
-      {(flash || error) && <p className={`dz-flash${error ? ' is-error' : ''}`} role="status">{error ?? flash}</p>}
+      <input ref={fileInput} type="file" accept={ACCEPT_ATTR} multiple hidden onChange={(event) => {
+        const { accepted, rejected } = partitionImages(Array.from(event.target.files ?? []));
+        event.target.value = '';
+        if (rejected) setFlash(rejectedMessage(rejected));
+        void addImages(accepted);
+      }} />
+      {(flash || error || uploading > 0) && <p className={`dz-flash${error ? ' is-error' : ''}`} role="status">{error ?? (uploading > 0 ? `正在上传 ${uploading} 张截图…` : flash)}</p>}
 
       <div className={`dz-tiles${editing ? ' is-editing' : ''}`}>
         <section className="dz-tile dz-a" aria-labelledby={`${titleId}-a`}>
@@ -147,6 +244,14 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
               <div><dt>持仓时长</dt><dd>{holdMinutes(t.opened_at, t.closed_at)}{hold && <button type="button" className="dz-chip is-link" onClick={() => onFilter({ hold })}>{holdLabel[hold] ?? hold}</button>}</dd></div>
               <div><dt>美东时段</dt><dd><button type="button" className="dz-chip is-link" onClick={() => onFilter({ session })}>{sessionName(session)}</button></dd></div>
             </dl>
+            {!hasMultiLegs && legsOrdered.length > 0 && <p className="dz-legline" aria-label="开平仓摘要">
+              {legsOrdered.map((leg, index) => <span key={leg.id}>
+                <b>{index === 0 ? '开' : '平'}</b>{etFull(leg.executed_at).slice(11)}
+                <span className={`ix-pill ${leg.action === 'BUY' ? 'ix-dir-long' : 'ix-dir-short'}`}>{leg.action}</span>
+                {fmtQty(leg.qty)} @ {fmtPrice(leg.price, zen)}{leg.leg_note && <small>{leg.leg_note}</small>}
+              </span>)}
+              <span className="dz-legline-fee">手续费 {fmtMoney(t.total_fees, zen, false)}</span>
+            </p>}
           </section>
 
           <section className="dz-tile dz-c" aria-labelledby={`${titleId}-c`}>
@@ -156,6 +261,11 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
                 ? <button type="button" className="dz-chip is-link" onClick={() => onFilter({ cycle: t.market_cycle })}>{t.market_cycle}</button>
                 : <button type="button" className="dz-chip is-link is-muted" onClick={() => onFilter({ cycle: UNSET_FILTER })}>未填写</button>}</dd></div>
               <div><dt>Always-In</dt><dd>{t.always_in || <span className="ix-quiet">未填写</span>}</dd></div>
+              <div><dt>信号 K 质量</dt><dd>{t.signal_bar_quality ? signalLabel(t.signal_bar_quality) : <span className="ix-quiet">未填写</span>}</dd></div>
+              <div><dt>入场方式</dt><dd>{t.entry_order_type ? entryOrderLabel(t.entry_order_type) : <span className="ix-quiet">未填写</span>}</dd></div>
+              <div><dt>开盘判断</dt><dd>{t.open_type ? openTypeLabel(t.open_type) : <span className="ix-quiet">未填写</span>}</dd></div>
+              <div><dt>外部参考</dt><dd>{t.ref_aligned === 1 ? <span className="dz-chip is-ok"><Check size={11} aria-hidden="true" />一致</span>
+                : t.ref_aligned === -1 ? <span className="dz-chip is-warn">不一致</span> : <span className="ix-quiet">未对照</span>}</dd></div>
             </dl>
             <div className="dz-tags">
               <span className="dz-tags-label">Setup · {t.setup_tags.length}</span>
@@ -183,38 +293,41 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
           {path.addsGross !== null && sign(parseDec(path.addsGross) ?? { v: 0n, s: 0 }) < 0 && <span className="ix-warn-text"> 加仓拖累了结果，复盘时确认是否属于亏损加仓。</span>}
         </p>}
 
-        <div className="dz-lower">
-          <div className="dz-lower-main">
-            {t.executions.length > 0 && <section className="dz-tile dz-tight" aria-labelledby={`${titleId}-legs`}>
-              <h3 id={`${titleId}-legs`}>分批成交演变 · {t.executions.length} 条 <small>持仓 {['0', ...path.steps.map((s) => s.after)].join('→')}</small></h3>
-              <div className="ix-table-wrap">
-                <table className="ix-table ix-table-dense">
-                  <thead><tr><th scope="col">#</th><th scope="col">成交时间 ET</th><th scope="col">动作</th><th scope="col" className="ix-num">手数</th>
-                    <th scope="col" className="ix-num">价格</th><th scope="col" className="ix-num">手续费</th><th scope="col">持仓</th><th scope="col">备注</th></tr></thead>
-                  <tbody>{t.executions.map((e) => {
-                    const step = path.steps.find((s) => s.id === e.id);
-                    return <tr key={e.id}>
-                      <td className="ix-muted">{e.sort_order + 1}</td><td>{etFull(e.executed_at)}</td>
-                      <td><span className={`ix-pill ${e.action === 'BUY' ? 'ix-dir-long' : 'ix-dir-short'}`}>{e.action}</span></td>
-                      <td className="ix-num">{fmtQty(e.qty)}</td><td className="ix-num">{fmtPrice(e.price, zen)}</td><td className="ix-num">{fmtMoney(e.fee, zen, false)}</td>
-                      <td><span className={`dz-step${step?.opening ? ' is-add' : ' is-cut'}`}>{step ? `${step.before}→${step.after}` : '—'}</span></td>
-                      <td className="ix-muted dz-wrap">{e.leg_note || '—'}</td></tr>;
-                  })}</tbody>
-                </table>
-              </div>
-            </section>}
-            <section className="dz-tile dz-tight" aria-labelledby={`${titleId}-notes`}>
-              <h3 id={`${titleId}-notes`}>复盘笔记</h3>
-              {notes.notes ? <div className="ix-md"><Markdown source={notes.notes} onImage={(src, alt) => setNoteImage({ src, alt })} /></div>
-                : <p className="ix-quiet">还没有复盘笔记，点「内联快编」直接补写。</p>}
-            </section>
-          </div>
-          <section className="dz-tile dz-tight dz-media" aria-labelledby={`${titleId}-media`}>
-            <h3 id={`${titleId}-media`}>多图胶片 · {t.attachments.length} 张</h3>
-            {t.attachments.length > 0 ? <AttachmentStrip attachments={t.attachments} title={`${t.symbol} ${t.trading_day} 截图`} />
-              : <p className="ix-quiet dz-media-empty">暂无截图。点「内联快编」可粘贴或拖入多张 K 线图。</p>}
+        {aiDraft && <TradeAIDraftCard draft={aiDraft} trade={t} zen={zen} onAdopt={adoptDraft} onDismiss={() => setAiDraft(null)} />}
+
+        {bare ? <div className="dz-todo" role="group" aria-label="待补全复盘">
+          <span className="dz-todo-text"><b>待补全复盘</b>{missing.join(' · ')}</span>
+          <span className="dz-todo-hint">Ctrl+V 可直接粘贴截图</span>
+          <button type="button" className="ix-btn ix-btn-sm" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />内联快编</button>
+          <button type="button" className="ix-btn ix-btn-sm dz-ai-btn" disabled={drafting} onClick={() => void draftWithAI()}>
+            {drafting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}AI 起草本笔</button>
+        </div> : <div className="dz-lower" data-legs={hasMultiLegs ? '1' : '0'} data-notes={hasNotes ? '1' : '0'} data-media={hasMedia ? '1' : '0'}>
+          {hasMultiLegs && <section className="dz-tile dz-tight dz-legs" aria-labelledby={`${titleId}-legs`}>
+            <h3 id={`${titleId}-legs`}>分批成交演变 · {t.executions.length} 条 <small>持仓 {['0', ...path.steps.map((s) => s.after)].join('→')}</small></h3>
+            <table className="ix-table ix-table-dense dz-fills">
+              <thead><tr><th scope="col">#</th><th scope="col">成交时间 ET</th><th scope="col">动作</th><th scope="col" className="ix-num">手数</th>
+                <th scope="col" className="ix-num">价格</th><th scope="col" className="ix-num">手续费</th><th scope="col">持仓</th><th scope="col">备注</th></tr></thead>
+              <tbody>{legsOrdered.map((e) => {
+                const step = path.steps.find((s) => s.id === e.id);
+                return <tr key={e.id}>
+                  <td className="ix-muted">{e.sort_order + 1}</td><td>{etFull(e.executed_at)}</td>
+                  <td><span className={`ix-pill ${e.action === 'BUY' ? 'ix-dir-long' : 'ix-dir-short'}`}>{e.action}</span></td>
+                  <td className="ix-num">{fmtQty(e.qty)}</td><td className="ix-num">{fmtPrice(e.price, zen)}</td><td className="ix-num">{fmtMoney(e.fee, zen, false)}</td>
+                  <td><span className={`dz-step${step?.opening ? ' is-add' : ' is-cut'}`}>{step ? `${step.before}→${step.after}` : '—'}</span></td>
+                  <td className="ix-muted dz-wrap">{e.leg_note || '—'}</td></tr>;
+              })}</tbody>
+            </table>
+          </section>}
+          <section className="dz-notes" aria-labelledby={`${titleId}-notes`}>
+            <h3 id={`${titleId}-notes`} className="ix-visually-hidden">交易心得与经验总结</h3>
+            <TradeReviewNotes notesMd={t.notes_md} lessonMd={t.lesson_summary_md} zen={zen} compactEmpty onImage={(src, alt) => setNoteImage({ src, alt })}
+              onSave={async (patch) => { const updated = await patchReview(t, patch); accept(updated, '交易心得与经验总结已保存'); }} />
           </section>
-        </div>
+          {hasMedia && <section className="dz-tile dz-tight dz-media" aria-labelledby={`${titleId}-media`}>
+            <h3 id={`${titleId}-media`}>多图胶片 · {t.attachments.length} 张 <span className="dz-media-hint">Ctrl+V 追加</span></h3>
+            <TradeGalleryGrid attachments={t.attachments} title={`${t.symbol} ${t.trading_day} 截图`} />
+          </section>}
+        </div>}
       </>}
       <AttachmentLightbox items={noteImage ? [noteImage] : []} index={noteImage ? 0 : null} onIndexChange={() => undefined} onClose={() => setNoteImage(null)} title="笔记插图" />
     </article>

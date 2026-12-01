@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Fragment } from 'react';
 import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import type { SortingFn, SortingState } from '@tanstack/react-table';
-import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { missingReviewParts } from '../../components/trade/review';
 import { api } from '../../contracts/api';
 import type { HistorySummary, PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
@@ -20,6 +21,7 @@ import {
   UNSET_FILTER, weekdayName, weekdayOptions,
 } from '../statistics/shared/labels';
 import { AdherenceBadge, DirectionBadge, Empty, ErrorBanner, GradeBadge, Loading, StyleBadge } from '../statistics/shared/ui';
+import { BatchAIDrawer } from './BatchAIDrawer';
 import { BatchDrawer } from './BatchDrawer';
 import { activeFilterKeys, clearAllPatch, filterChipLabel, parseHistorySearch, toHistoryFilter } from './params';
 import { TradeDetailPanel } from './TradeDetailPanel';
@@ -71,6 +73,8 @@ export function HistoryPage() {
   const [expanded, setExpanded] = useState<string | null>(state.expand || null);
   const [scrollTo, setScrollTo] = useState<string | null>(state.expand || null);
   const [drawer, setDrawer] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [aiBatch, setAiBatch] = useState<Trade[]>([]);
   const instruments = useInstruments();
   const status = useRef<HTMLParagraphElement>(null);
   const tableRef = useStickyTableFit<HTMLElement>();
@@ -127,6 +131,8 @@ export function HistoryPage() {
     setLoading(true); setError(null);
     api.getHistory({ ...query, offset: 0 }, controller.signal).then((r) => {
       if (controller.signal.aborted) return;
+      const ids = new Set(r.trades.map((t) => t.id));
+      setSelected((current) => (current.size && [...current].some((id) => !ids.has(id)) ? new Set([...current].filter((id) => ids.has(id))) : current));
       setRows(r.trades); setTotal(r.total); setHistorySummary(r.history_summary); setLoading(false);
     }, (e: unknown) => { if (!controller.signal.aborted) { setError(errorText(e)); setLoading(false); } });
     return () => controller.abort();
@@ -199,7 +205,18 @@ export function HistoryPage() {
     });
   }, []);
 
+  const toggleSelect = useCallback((id: string) => setSelected((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  }), []);
+  const allSelected = rows.length > 0 && rows.every((t) => selected.has(t.id));
+
   const columns = useMemo(() => [
+    col.display({ id: 'select', header: () => <input type="checkbox" className="ix-check" aria-label="勾选已加载的全部交易" checked={allSelected}
+      onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((t) => t.id)))} />,
+    cell: ({ row }) => <input type="checkbox" className="ix-check" aria-label={`勾选 ${row.original.symbol} ${row.original.trading_day}`} checked={selected.has(row.id)}
+      onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(row.id)} /> }),
     col.display({ id: 'expand', header: () => <span className="ix-visually-hidden">展开</span>, cell: ({ row }) => (
       <button type="button" className="ix-expand" aria-expanded={expanded === row.id} aria-label={`${expanded === row.id ? '收起' : '展开'} ${row.original.symbol} ${row.original.trading_day} 明细`}
         onClick={(e) => { e.stopPropagation(); toggleRow(row.id); }}>
@@ -230,7 +247,7 @@ export function HistoryPage() {
     col.display({ id: 'source', header: '来源', cell: ({ row: { original: t } }) => t.import_batch_id
       ? <button type="button" className="ix-tag ix-tag-btn" title="只看此批次" onClick={(e) => { e.stopPropagation(); setParams({ batch: t.import_batch_id }); }}>CSV</button>
       : <span className="ix-quiet">手工</span> }),
-  ], [expanded, zen, pinned, rows, toggleRow, setParams]);
+  ], [expanded, zen, pinned, rows, toggleRow, setParams, selected, allSelected, toggleSelect]);
 
   const table = useReactTable({
     data, columns, state: { sorting }, onSortingChange: setSorting, getRowId: (t) => t.id,
@@ -261,6 +278,8 @@ export function HistoryPage() {
     </select>
   );
   const plainOptions = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
+  const bareRows = rows.filter((t) => t.closed_at !== null && missingReviewParts(t).length === 4);
+  const selectedTrades = data.filter((t) => selected.has(t.id));
 
   return (
     <section className="ix-page ix-history" aria-labelledby="page-title">
@@ -325,6 +344,17 @@ export function HistoryPage() {
         action={filtered ? <button type="button" className="ix-btn ix-btn-sm" onClick={clearAll}>清空筛选</button>
           : <button type="button" className="ix-btn ix-btn-primary ix-btn-sm" onClick={() => navigate('entry')}>去录入第一笔交易</button>} />}
 
+      {data.length > 0 && <div className="ix-batchbar" role="toolbar" aria-label="批量操作">
+        {selected.size > 0 ? <>
+          <span className="ix-batchbar-count">已选 <b>{selected.size}</b> 笔</span>
+          <button type="button" className="ix-btn ix-btn-sm dz-ai-btn" onClick={() => setAiBatch(selectedTrades)} disabled={selectedTrades.length === 0}>
+            <Sparkles size={13} aria-hidden="true" />批量 AI 补标</button>
+          <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" onClick={() => setSelected(new Set())}><X size={13} aria-hidden="true" />清除勾选</button>
+        </> : <span className="ix-quiet">勾选交易后可批量 AI 补标（只填空白字段，手写内容零覆盖）</span>}
+        {bareRows.length > 0 && <button type="button" className="ix-chip" onClick={() => setSelected(new Set(bareRows.map((t) => t.id)))}
+          title="无心得、无总结、无截图、无 Setup 的已平仓交易">勾选本页裸单 {bareRows.length}</button>}
+      </div>}
+
       {data.length > 0 && <section ref={tableRef} className={`ix-table-wrap ix-history-table sticky-table${loading ? ' ix-busy' : ''}`} aria-labelledby="ix-history-cap">
         <table className="ix-table">
           <caption id="ix-history-cap" className="ix-visually-hidden">交易历史，可按列排序，展开行查看交易档案</caption>
@@ -361,6 +391,8 @@ export function HistoryPage() {
         <button type="button" className="ix-btn" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? '加载中…' : `加载更多（还有 ${total - rows.length} 笔）`}</button>
       </div>}
 
+      <BatchAIDrawer trades={aiBatch} zen={zen} onClose={() => { setAiBatch([]); setRevision((v) => v + 1); }}
+        onAdopted={(t) => { setRows((list) => list.map((r) => (r.id === t.id ? t : r))); setPinned((p) => (p?.id === t.id ? t : p)); }} />
       <BatchDrawer open={drawer} onClose={() => setDrawer(false)} onFilter={(id) => { setParams({ batch: id }); setDrawer(false); }}
         onRolledBack={(id) => { if (state.batch === id) setParams({ batch: null }); setRevision((v) => v + 1); }} />
     </section>
