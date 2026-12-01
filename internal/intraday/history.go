@@ -15,7 +15,7 @@ import (
 	"portfolio/internal/intraday/tradequery"
 )
 
-const historyFilter = ` FROM trades WHERE
+const historyFilter = ` FROM trades ` + ReviewMetaJoin + ` WHERE
 	(:workbook = '' OR workbook_id = :workbook)
 	AND (:stats_only = 0 OR workbook_id IN (
 		SELECT id FROM workbooks WHERE kind = 'LIVE' AND is_archived = 0 AND include_in_stats = 1))
@@ -244,7 +244,7 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			}
 			start := min(offset, result.Total)
 			result.Trades = matches[start : start+min(limit, result.Total-start)]
-			return result, nil
+			return result, annotateHistory(ctx, tx, result.Trades)
 		}
 		// Read only summary columns for the full set, then fetch the requested
 		// detail page in the same snapshot. No all-history detail allocation.
@@ -263,7 +263,10 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			return result, err
 		}
 		result.Trades, err = readHistoryPage(rows, drill)
-		return result, err
+		if err != nil {
+			return result, err
+		}
+		return result, annotateHistory(ctx, tx, result.Trades)
 	})
 	if err != nil {
 		replyError(w, r, err)

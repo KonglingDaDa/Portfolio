@@ -8,6 +8,7 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday"
 	"portfolio/internal/intraday/tradequery"
 )
 
@@ -40,7 +41,7 @@ const journalTradeScope = `trades.workbook_id = :workbook AND (:day = '' OR trad
 // Results are in chronological entry order; SQLite text timestamp order is not
 // sufficient for ties between whole and fractional seconds.
 func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []string, details bool) (c.List[c.TradeDetail], error) {
-	const query = `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id,` + tradequery.AttachmentCount + ` FROM trades WHERE ` + journalTradeScope
+	const query = `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id,` + tradequery.AttachmentCount + `, ` + intraday.ReviewMetaColumns + ` FROM trades ` + intraday.ReviewMetaJoin + ` WHERE ` + journalTradeScope
 	var allowlist string
 	if len(ids) > 0 {
 		encoded, err := json.Marshal(ids)
@@ -83,10 +84,10 @@ func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []stri
 }
 
 func scanTrade(row scanner) (v c.Trade, err error) {
-	v.Revision = 1
+	v.KeyTradeReasons = c.List[string]{}
 	var opened, setup, mistakes string
 	var closed *string
-	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount); err != nil {
+	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount, &v.Revision, &v.LessonSummaryMD, &v.SignalBarQuality, &v.EntryOrderType, &v.OpenType, &v.RefAligned); err != nil {
 		return v, err
 	}
 	if v.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {
@@ -149,7 +150,7 @@ func ReadReview(ctx context.Context, q Queryer, workbook, day string) (c.DailyRe
 		&v.Overview.DailyGrade, &v.Overview.GradeComment, &v.Overview.ExecutiveSummary, &v.Overview.EdgeNote, &v.Overview.DangerNote, &phases, &v.Reference.MyChartAttachmentID, &v.Reference.RefChartAttachmentID, &v.Reference.RefSourceTitle, &v.Reference.RefSourceURL, &v.Reference.RefEnglishText, &v.Reference.RefChineseTranslation, &notes, &worked, &didnt, &lessons, &links, &v.Scratchpad.Markdown, &updated,
 	)
 	if err == sql.ErrNoRows {
-		return v, nil
+		return v, readReviewMeta(ctx, q, &v)
 	}
 	if err != nil {
 		return v, err
@@ -167,7 +168,7 @@ func ReadReview(ctx context.Context, q Queryer, workbook, day string) (c.DailyRe
 		return v, err
 	}
 	v.UpdatedAt, v.HasReview = &t, true
-	return v, nil
+	return v, readReviewMeta(ctx, q, &v)
 }
 
 func ReadPatterns(ctx context.Context, q Queryer, ids []string) (c.List[c.PatternCard], error) {
