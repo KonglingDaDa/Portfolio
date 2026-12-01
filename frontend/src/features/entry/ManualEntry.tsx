@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ClipboardEvent, FormEvent, ReactNode } from 'react';
-import { ArrowDownRight, ArrowUpRight, CheckCircle2, ListPlus, Loader2, Plus, Save, Trash2 } from 'lucide-react';
-import { api, attachmentURL } from '../../contracts/api';
-import type { Direction, Grade, Instrument, PlanAdherence, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
+import { ArrowDownRight, ArrowUpRight, Images, Loader2, Plus, Save } from 'lucide-react';
+import { AttachmentGalleryEditor } from '../../components/attachments/AttachmentGalleryEditor';
+import { galleryProblem, imagesFromClipboard, useAttachmentGallery } from '../../components/attachments/gallery';
+import { PriceRuler, priceRulerIssues } from '../../components/ui/PriceRuler';
+import { api } from '../../contracts/api';
+import type { Direction, Grade, Instrument, PlanAdherence, RedLines, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
+import { Markdown } from '../journal/Markdown';
 import { cmp, parseDec, sub, toPlain } from '../statistics/shared/decimal';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
@@ -11,9 +15,10 @@ import { errorText } from '../statistics/shared/hooks';
 import { alwaysInOptions, commonMistakes, commonSetups, marketCycles, mistakeHint, preEntryChecklist } from '../statistics/shared/labels';
 import { isoToZoned, timeZones, tradingDayOf, zonedToISO } from '../statistics/shared/time';
 import { DirectionBadge, ErrorBanner, Segmented } from '../statistics/shared/ui';
+import { legBalance, LegsEditor, RiskGuard } from './EntryParts';
+import { FAVORITE_SYMBOLS, readEntryMemory, readRecentSymbols, rememberEntry, shiftWall } from './memory';
 import { legsPreview, quickPreview, resolveInstrument } from './preview';
 import type { LegDraft, Preview } from './preview';
-import { imageFromClipboard, ScreenshotDrop, useScreenshot } from './Screenshot';
 
 type Mode = 'QUICK' | 'EXECUTIONS';
 interface Draft {
@@ -25,18 +30,28 @@ interface Draft {
   checklist: boolean[]; notes: string;
 }
 
+/** Market context carried into the next trade by "保留盘面背景继续记下一笔". */
+export interface EntrySeed {
+  workbookId: string; symbol: string; direction: Direction; style: TradeStyle; mode: Mode; zone: string;
+  /** Wall clock in `zone` where the next trade starts (the previous close). */
+  at: string; marketCycle: string; alwaysIn: string;
+}
+
 const checklistMarker = '<!-- entry-checklist -->';
 let legSeq = 1;
-const newLeg = (at: string, action: 'BUY' | 'SELL' = 'BUY'): LegDraft => ({ key: legSeq++, at, action, qty: '1', price: '', fee: '', note: '' });
+const newLeg = (at: string, action: 'BUY' | 'SELL' = 'BUY', qty = '1'): LegDraft => ({ key: legSeq++, at, action, qty, price: '', fee: '', note: '' });
 const nowIn = (zone: string) => isoToZoned(new Date().toISOString(), zone).slice(0, 16);
 const plain = (v: string | null | undefined) => v ?? '';
+const opposite = (a: 'BUY' | 'SELL') => (a === 'BUY' ? 'SELL' : 'BUY');
 
 function blankDraft(base: Partial<Draft>): Draft {
   const zone = base.zone ?? 'America/New_York';
+  const at = base.opened ?? nowIn(zone);
+  const open = base.direction === 'SHORT' ? 'SELL' : 'BUY';
   return {
-    workbookId: '', symbol: 'MES', mode: 'QUICK', direction: 'LONG', style: 'SWING', zone, opened: nowIn(zone), closed: '', tradingDay: '',
+    workbookId: '', symbol: 'MES', mode: 'QUICK', direction: 'LONG', style: 'SWING', zone, opened: at, closed: '', tradingDay: '',
     qty: '1', entry: '', exit: '', stop: '', target: '', fees: '', mae: '', mfe: '', manualNet: false, manualR: false, netPnl: '', realizedR: '',
-    legs: [newLeg(nowIn(zone), 'BUY'), newLeg(nowIn(zone), 'SELL')], marketCycle: '', alwaysIn: '', setups: [], mistakes: [],
+    legs: [newLeg(at, open), newLeg(at, opposite(open))], marketCycle: '', alwaysIn: '', setups: [], mistakes: [],
     adherence: 'UNRATED', grade: 'NONE', checklist: preEntryChecklist.map(() => false), notes: '', ...base,
   };
 }
@@ -66,26 +81,42 @@ function draftFromTrade(t: TradeDetail, zone: string): Draft {
   });
 }
 
-interface Props {
-  instruments: Instrument[]; workbooks: Workbook[]; defaultWorkbookId: string | null; zen: boolean;
-  editing: TradeDetail | null; onDoneEditing: () => void; onSaved: (result: TradeSaveResult) => void;
+function initialDraft(editing: TradeDetail | null, seed: EntrySeed | null, fallbackBook: string, openBooks: readonly Workbook[], preferShell: boolean): Draft {
+  if (editing) return draftFromTrade(editing, 'America/New_York');
+  if (seed) {
+    return blankDraft({ workbookId: seed.workbookId, symbol: seed.symbol, direction: seed.direction, style: seed.style, mode: seed.mode, zone: seed.zone,
+      opened: seed.at, marketCycle: seed.marketCycle, alwaysIn: seed.alwaysIn });
+  }
+  const memory = readEntryMemory();
+  const rememberedBook = memory.workbookId && openBooks.some((w) => w.id === memory.workbookId) ? memory.workbookId : null;
+  return blankDraft({
+    workbookId: (preferShell ? fallbackBook : rememberedBook ?? fallbackBook),
+    ...(memory.symbol ? { symbol: memory.symbol } : {}), ...(memory.zone ? { zone: memory.zone } : {}), ...(memory.mode ? { mode: memory.mode } : {}),
+  });
 }
 
-export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, editing, onDoneEditing, onSaved }: Props) {
+interface Props {
+  instruments: Instrument[]; workbooks: Workbook[]; defaultWorkbookId: string | null; zen: boolean; redLines: RedLines | null;
+  editing: TradeDetail | null; seed: EntrySeed | null; onDoneEditing: () => void; onSaved: (result: TradeSaveResult, edited: boolean) => void;
+}
+
+export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, redLines, editing, seed, onDoneEditing, onSaved }: Props) {
   const openBooks = workbooks.filter((w) => !w.is_archived);
   const fallbackBook = defaultWorkbookId ?? openBooks.find((w) => w.kind === 'LIVE')?.id ?? openBooks[0]?.id ?? '';
-  const [draft, setDraft] = useState<Draft>(() => editing ? draftFromTrade(editing, 'America/New_York') : blankDraft({ workbookId: fallbackBook }));
+  const [draft, setDraft] = useState<Draft>(() => initialDraft(editing, seed, fallbackBook, openBooks, Boolean(defaultWorkbookId)));
   const [customSetup, setCustomSetup] = useState('');
+  const [notesView, setNotesView] = useState<'write' | 'preview'>('write');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const existingId = editing?.screenshot_attachment_id ?? null;
-  const shot = useScreenshot(existingId ? { attachment: null, existingId, localURL: attachmentURL(existingId), status: 'done', message: null } : undefined);
+  const [recent] = useState(readRecentSymbols);
+  const gallery = useAttachmentGallery(editing?.attachments ?? []);
   const lifetime = useEditorLifetime();
   const privateEdit = Boolean(editing && zen);
 
   useEffect(() => {
-    if (!draft.workbookId && fallbackBook) setDraft((d) => ({ ...d, workbookId: fallbackBook }));
-  }, [fallbackBook, draft.workbookId]);
+    if (editing || !fallbackBook) return;
+    if (!draft.workbookId || (openBooks.length > 0 && !openBooks.some((w) => w.id === draft.workbookId))) setDraft((d) => ({ ...d, workbookId: fallbackBook }));
+  }, [fallbackBook, draft.workbookId, editing, openBooks]);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const currentInstrument = useMemo(() => resolveInstrument(draft.symbol, instruments), [draft.symbol, instruments]);
@@ -107,6 +138,13 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
   const qtyDec = parseDec(draft.qty);
   const autoFeeHint = !draft.fees && inst && qtyDec && parseDec(draft.entry) && parseDec(draft.exit)
     ? `自动 ${toPlain(qtyDec, 4)} 手 × 2 边 × ${fmtMoney(inst.default_fee_per_unit, zen, false)}` : undefined;
+  const rulerPrices = {
+    entry: draft.mode === 'QUICK' ? draft.entry : preview.avgEntry, exit: draft.mode === 'QUICK' ? draft.exit : preview.avgExit,
+    stop: draft.stop, target: draft.target, mae: draft.mae, mfe: draft.mfe,
+  };
+  const rulerHasStopIssue = priceRulerIssues(preview.direction, rulerPrices).some((i) => i.key === 'stop');
+  const symbolChips = useMemo(() => [...new Set([...recent, ...FAVORITE_SYMBOLS])]
+    .filter((s) => resolveInstrument(s, instruments)).slice(0, 10), [recent, instruments]);
 
   function toggle(key: 'setups' | 'mistakes', tag: string) {
     setDraft((d) => ({ ...d, [key]: d[key].includes(tag) ? d[key].filter((t) => t !== tag) : [...d[key], tag] }));
@@ -114,11 +152,38 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
   function updateLeg(key: number, patch: Partial<LegDraft>) {
     setDraft((d) => ({ ...d, legs: d.legs.map((l) => (l.key === key ? { ...l, ...patch } : l)) }));
   }
+  const lastAt = (d: Draft) => (d.legs.at(-1)?.at ? shiftWall(d.legs.at(-1)?.at ?? '', 1) : nowIn(d.zone));
+  function addLegAction(same: boolean) {
+    const open = preview.direction === 'SHORT' ? 'SELL' : 'BUY';
+    setDraft((d) => ({ ...d, legs: [...d.legs, newLeg(lastAt(d), same ? open : opposite(open))] }));
+  }
+  function flatten() {
+    const { remaining, closing, canFlatten } = legBalance(preview);
+    if (!canFlatten || !remaining || !closing) return;
+    const qty = toPlain(remaining, 8);
+    setDraft((d) => {
+      const last = d.legs.at(-1);
+      // Fill a trailing blank closing leg instead of stacking another empty row.
+      if (last && !last.price.trim() && last.action === closing) return { ...d, legs: d.legs.map((l) => (l.key === last.key ? { ...l, qty } : l)) };
+      return { ...d, legs: [...d.legs, newLeg(lastAt(d), closing, qty)] };
+    });
+  }
+  function chainLeg(key: number) {
+    setDraft((d) => {
+      const index = d.legs.findIndex((l) => l.key === key);
+      const prev = d.legs[index - 1];
+      if (index <= 0 || !prev?.at) return d;
+      return { ...d, legs: d.legs.map((l) => (l.key === key ? { ...l, at: shiftWall(prev.at, 1), atEdited: true } : l)) };
+    });
+  }
+  const setOpenedAgo = (minutes: number) => setDraft((d) => ({ ...d, opened: shiftWall(nowIn(d.zone), -minutes), openedEdited: true }));
 
   function buildInput(): { input: TradeInput | null; problems: string[] } {
     const problems: string[] = [];
     if (!draft.workbookId) problems.push('请选择工作表。');
     if (!inst) problems.push(`未识别品种「${draft.symbol}」，请在设置中添加或检查拼写。`);
+    const galleryIssue = galleryProblem(gallery);
+    if (galleryIssue) problems.push(galleryIssue);
     const input: TradeInput = { mode: draft.mode, workbook_id: draft.workbookId, symbol: draft.symbol.trim().toUpperCase(), trade_style: draft.style,
       plan_adherence: draft.adherence, grade: draft.grade };
     const opt = (key: 'initial_stop_price' | 'target_price' | 'mae_price' | 'mfe_price', raw: string, label: string) => {
@@ -137,7 +202,8 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
     input.mistake_tags = draft.mistakes;
     const checked = preEntryChecklist.map((item, i) => `- [${draft.checklist[i] ? 'x' : ' '}] ${item}`).join('\n');
     input.notes_md = `${draft.notes.trim()}${draft.checklist.some(Boolean) ? `\n\n${checklistMarker}\n**入场前自检**\n${checked}` : ''}`.trim();
-    if (shot.attachmentId) input.screenshot_attachment_id = shot.attachmentId;
+    // The ordered gallery is the single source; the backend derives the cover from its first image.
+    input.attachments = gallery.toInputs();
     if (hasManualR) {
       if (parseDec(draft.realizedR)) { input.realized_r = draft.realizedR.trim(); input.is_manual_r = true; }
       else problems.push('手填 R 不是有效数字。');
@@ -187,10 +253,11 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
     try {
       const result = editing ? await api.updateTrade(editing.id, input) : await api.createTrade(input);
       if (signal.aborted) return;
-      onSaved(result);
+      if (!editing) rememberEntry({ workbookId: draft.workbookId, symbol: draft.symbol.trim().toUpperCase(), zone: draft.zone, mode: draft.mode }, result.trades.map((t) => t.symbol));
+      onSaved(result, Boolean(editing));
       if (editing) { onDoneEditing(); return; }
       setDraft((d) => blankDraft({ workbookId: d.workbookId, symbol: d.symbol, zone: d.zone, style: d.style, mode: d.mode, direction: d.direction }));
-      shot.clear();
+      gallery.reset([]);
     } catch (e) {
       if (!signal.aborted) setError(errorText(e));
     } finally {
@@ -199,8 +266,11 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
   }
 
   const onPaste = (event: ClipboardEvent) => {
-    const file = imageFromClipboard(event);
-    if (file) { event.preventDefault(); void shot.upload(file); }
+    const { files, rejected } = imagesFromClipboard(event);
+    if (files.length === 0 && rejected === 0) return;
+    event.preventDefault();
+    gallery.addFiles(files);
+    if (rejected) setError(`已跳过 ${rejected} 个不支持的图片：只接受 PNG / JPEG / WebP。`);
   };
 
   const editBanner = editing && <div className="ix-notice ix-edit-banner">
@@ -214,7 +284,14 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } }}>
       {editBanner}
 
-      <InstrumentBar inst={inst} symbol={draft.symbol} zen={zen} />
+      <div className="ix-instrument-strip">
+        <div className="ix-symbol-chips" role="group" aria-label="常用品种">
+          <span className="ix-filter-label">常用品种</span>
+          {symbolChips.map((s) => <button key={s} type="button" className="ix-chip" aria-pressed={draft.symbol.toUpperCase() === s}
+            onClick={() => set('symbol', s)}>{s}{recent.includes(s) && <small className="ix-chip-note">最近</small>}</button>)}
+        </div>
+        <InstrumentBar inst={inst} symbol={draft.symbol} zen={zen} />
+      </div>
 
       <div className="ix-entry-grid">
         <div className="ix-entry-col">
@@ -228,6 +305,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
               <label className="ix-field"><span>工作表</span>
                 <select className="ix-select" value={draft.workbookId} onChange={(e) => set('workbookId', e.target.value)} required>
                   {openBooks.length === 0 && <option value="">暂无工作表</option>}
+                  {editing && !openBooks.some((w) => w.id === draft.workbookId) && <option value={draft.workbookId}>{workbooks.find((w) => w.id === draft.workbookId)?.name ?? draft.workbookId}（已归档）</option>}
                   {openBooks.map((w) => <option key={w.id} value={w.id}>{w.name} · {w.kind}</option>)}
                 </select></label>
               <label className="ix-field"><span>品种 <em>可含合约月份，如 MESZ6</em></span>
@@ -245,8 +323,15 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
                   {timeZones.map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
                 </select></label>
               {draft.mode === 'QUICK' && <>
-                <label className="ix-field"><span>开仓时间</span>
-                  <input className="ix-input" type="datetime-local" step="1" value={draft.opened} onChange={(e) => setDraft((d) => ({ ...d, opened: e.target.value, openedEdited: true }))} required /></label>
+                <div className="ix-field">
+                  <label className="ix-field"><span>开仓时间</span>
+                    <input className="ix-input" type="datetime-local" step="1" value={draft.opened} onChange={(e) => setDraft((d) => ({ ...d, opened: e.target.value, openedEdited: true }))} required /></label>
+                  <span className="ix-quick-times" role="group" aria-label="开仓时间快捷">
+                    <button type="button" className="ix-btn ix-btn-ghost ix-btn-xs" onClick={() => setOpenedAgo(0)}>现在</button>
+                    <button type="button" className="ix-btn ix-btn-ghost ix-btn-xs" onClick={() => setOpenedAgo(5)}>−5m</button>
+                    <button type="button" className="ix-btn ix-btn-ghost ix-btn-xs" onClick={() => setOpenedAgo(15)}>−15m</button>
+                  </span>
+                </div>
                 <label className="ix-field"><span>平仓时间 <em>留空 = 同开仓</em></span>
                   <input className="ix-input" type="datetime-local" step="1" value={draft.closed} min={draft.opened} onChange={(e) => setDraft((d) => ({ ...d, closed: e.target.value, closedEdited: true }))} /></label>
               </>}
@@ -256,8 +341,9 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
             </div>
           </section>
 
-          {draft.mode === 'EXECUTIONS' && <LegsEditor legs={draft.legs} inst={inst} zen={zen} onChange={updateLeg}
-            onAdd={() => setDraft((d) => ({ ...d, legs: [...d.legs, newLeg(d.legs.at(-1)?.at ?? nowIn(d.zone), d.legs.at(-1)?.action ?? 'BUY')] }))}
+          {draft.mode === 'EXECUTIONS' && <LegsEditor legs={draft.legs} inst={inst} zen={zen} preview={preview} onChange={updateLeg}
+            onAdd={() => setDraft((d) => ({ ...d, legs: [...d.legs, newLeg(lastAt(d), d.legs.at(-1)?.action ?? 'BUY')] }))}
+            onAddAction={addLegAction} onFlatten={flatten} onChain={chainLeg}
             onRemove={(key) => setDraft((d) => ({ ...d, legs: d.legs.filter((l) => l.key !== key) }))} />}
 
           <section className="ix-card" aria-labelledby="ix-risk">
@@ -285,7 +371,11 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
               {draft.mode === 'QUICK' && draft.manualNet && <NumField label="净盈亏 $（扣费后）" value={draft.netPnl} onChange={(v) => set('netPnl', v)} />}
               {draft.manualR && <NumField label="Realized R" hint="留空 = 按止损计算" value={draft.realizedR} onChange={(v) => set('realizedR', v)} />}
             </div>
-            <PreviewStrip preview={preview} zen={zen} manual={hasManualR} />
+            <div className="ix-ruler-block">
+              <PriceRuler direction={preview.direction} prices={rulerPrices} zen={zen} r={{ target: preview.plannedR, exit: preview.realizedR }} />
+            </div>
+            <RiskGuard preview={preview} redLines={redLines} zen={zen} manualR={hasManualR} />
+            <PreviewStrip preview={preview} zen={zen} manual={hasManualR} hideStopWarning={rulerHasStopIssue} />
           </section>
         </div>
 
@@ -304,8 +394,8 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
                   onClick={() => { const v = customSetup.trim(); if (v && !draft.setups.includes(v)) toggle('setups', v); setCustomSetup(''); }}><Plus size={14} aria-hidden="true" /></button>
               </div>
             </ChipGroup>
-            <ChipGroup label="常见错误标签" options={commonMistakes} selected={draft.mistakes} onToggle={(v) => toggle('mistakes', v)} danger
-              render={(v) => <>{v}<small>{mistakeHint[v]}</small></>} />
+            <ChipGroup label="常见错误标签" options={[...new Set([...commonMistakes, ...draft.mistakes])]} selected={draft.mistakes} onToggle={(v) => toggle('mistakes', v)} danger
+              render={(v) => <>{v}{mistakeHint[v] && <small>{mistakeHint[v]}</small>}</>} />
             <div className="ix-field"><span>计划遵守度</span>
               <Segmented<PlanAdherence> label="计划遵守度" size="sm" value={draft.adherence} onChange={(v) => set('adherence', v)} options={[
                 { value: 'ON_PLAN', label: '按计划' }, { value: 'PARTIAL', label: '部分' }, { value: 'OFF_PLAN', label: '没按计划' }, { value: 'UNRATED', label: '免评' }]} /></div>
@@ -317,9 +407,24 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
               {preEntryChecklist.map((item, i) => <label key={item} className="ix-check">
                 <input type="checkbox" checked={draft.checklist[i] ?? false} onChange={(e) => set('checklist', draft.checklist.map((v, j) => (j === i ? e.target.checked : v)))} />{item}</label>)}
             </fieldset>
-            <label className="ix-field"><span>交易笔记 <em>Markdown</em></span>
-              <textarea className="ix-textarea" value={draft.notes} onChange={(e) => set('notes', e.target.value)} placeholder="信号 K、入场理由、管理过程、离场原因…" /></label>
-            <ScreenshotDrop shot={shot.shot} onFile={(f) => void shot.upload(f)} onClear={shot.clear} />
+          </section>
+
+          <section className="ix-card" aria-labelledby="ix-media">
+            <div className="ix-card-head">
+              <div><h2 id="ix-media"><Images size={17} aria-hidden="true" />多图胶片与笔记</h2>
+                <p className="ix-card-sub">按阶段归类 HTF / 5M / 1M / 入场 / 离场 / 批注，图越多复盘越完整。</p></div>
+            </div>
+            <AttachmentGalleryEditor gallery={gallery} capturePagePaste />
+            <div className="ix-notes">
+              <div className="ix-notes-head">
+                <Segmented<'write' | 'preview'> label="笔记视图" size="sm" value={notesView} onChange={setNotesView}
+                  options={[{ value: 'write', label: '编写' }, { value: 'preview', label: '预览' }]} />
+              </div>
+              {notesView === 'write'
+                ? <label className="ix-field"><span>交易笔记 <em>Markdown</em></span>
+                  <textarea className="ix-textarea" value={draft.notes} onChange={(e) => set('notes', e.target.value)} placeholder="信号 K、入场理由、管理过程、离场原因…" /></label>
+                : <div className="ix-field"><span>笔记预览</span><div className="ix-md">{draft.notes.trim() ? <Markdown source={draft.notes} /> : <p className="ix-quiet">还没有笔记。</p>}</div></div>}
+            </div>
           </section>
         </aside>
       </div>
@@ -329,6 +434,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, ed
           {preview.direction && <DirectionBadge direction={preview.direction} />}
           <span>净盈亏 <b className={toneClass(preview.net)}>{fmtMoney(preview.net, zen)}</b></span>
           <span>Realized <b className={toneClass(preview.realizedR)}>{fmtR(preview.realizedR)}</b></span>
+          <span className="ix-submit-imgs"><Images size={13} aria-hidden="true" />{gallery.items.length} 张图{gallery.pending > 0 && <small> · 上传中 {gallery.pending}</small>}</span>
           <span className="ix-quiet">Ctrl+Enter 保存</span>
         </div>
         {error && <ErrorBanner message={error} />}
@@ -377,7 +483,8 @@ function ChipGroup({ label, options, selected, onToggle, danger, render, childre
   );
 }
 
-function PreviewStrip({ preview, zen, manual }: { preview: Preview; zen: boolean; manual: boolean }) {
+function PreviewStrip({ preview, zen, manual, hideStopWarning }: { preview: Preview; zen: boolean; manual: boolean; hideStopWarning: boolean }) {
+  const warnings = hideStopWarning ? preview.warnings.filter((w) => !w.startsWith('止损价位于首仓入场价')) : preview.warnings;
   return (
     <div className="ix-preview">
       <dl>
@@ -389,55 +496,8 @@ function PreviewStrip({ preview, zen, manual }: { preview: Preview; zen: boolean
         <div><dt>计划 R</dt><dd>{fmtR(preview.plannedR)}</dd></div>
         <div><dt>实际 R</dt><dd className={toneClass(preview.realizedR)}>{fmtR(preview.realizedR)}</dd></div>
       </dl>
-      {preview.warnings.map((w) => <p key={w} className="ix-notice">{w}</p>)}
+      {warnings.map((w) => <p key={w} className="ix-notice">{w}</p>)}
       {!manual && !preview.risk1R && <p className="ix-hint">未填初始止损时 Realized R 为空，统计里会计入「缺 R 单」。</p>}
-    </div>
-  );
-}
-
-function LegsEditor({ legs, inst, zen, onChange, onAdd, onRemove }: {
-  legs: LegDraft[]; inst: Instrument | null; zen: boolean; onChange: (key: number, patch: Partial<LegDraft>) => void; onAdd: () => void; onRemove: (key: number) => void;
-}) {
-  return (
-    <section className="ix-card" aria-labelledby="ix-legs">
-      <div className="ix-card-head">
-        <div><h2 id="ix-legs"><ListPlus size={17} aria-hidden="true" />分批成交明细</h2>
-          <p className="ix-card-sub">首条成交决定方向；同向为加仓，反向为减仓/平仓。手续费留空 = 默认 {fmtMoney(inst?.default_fee_per_unit, zen, false)} × 手数。</p></div>
-        <button type="button" className="ix-btn ix-btn-sm" onClick={onAdd}><Plus size={14} aria-hidden="true" />添加一腿</button>
-      </div>
-      <section className="ix-table-wrap" aria-label="成交明细编辑">
-        <table className="ix-table ix-legs-table">
-          <thead><tr><th scope="col">#</th><th scope="col">成交时间</th><th scope="col">方向</th><th scope="col" className="ix-num">手数</th>
-            <th scope="col" className="ix-num">价格</th><th scope="col" className="ix-num">手续费 $</th><th scope="col">备注</th><th scope="col"><span className="ix-visually-hidden">操作</span></th></tr></thead>
-          <tbody>
-            {legs.map((l, i) => <tr key={l.key}>
-              <td className="ix-muted">{i + 1}</td>
-              <td><input className="ix-input" type="datetime-local" step="1" aria-label={`第 ${i + 1} 腿时间`} value={l.at} onChange={(e) => onChange(l.key, { at: e.target.value, atEdited: true })} /></td>
-              <td><Segmented<'BUY' | 'SELL'> label={`第 ${i + 1} 腿方向`} size="sm" value={l.action} onChange={(action) => onChange(l.key, { action })}
-                options={[{ value: 'BUY', label: 'BUY' }, { value: 'SELL', label: 'SELL' }]} /></td>
-              <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿手数`} value={l.qty} onChange={(e) => onChange(l.key, { qty: e.target.value })} /></td>
-              <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿价格`} value={l.price} onChange={(e) => onChange(l.key, { price: e.target.value })} /></td>
-              <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿手续费`} placeholder="默认" value={l.fee} onChange={(e) => onChange(l.key, { fee: e.target.value })} /></td>
-              <td><input className="ix-input" aria-label={`第 ${i + 1} 腿备注`} value={l.note} onChange={(e) => onChange(l.key, { note: e.target.value })} /></td>
-              <td><button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" aria-label={`删除第 ${i + 1} 腿`} disabled={legs.length <= 1} onClick={() => onRemove(l.key)}><Trash2 size={14} aria-hidden="true" /></button></td>
-            </tr>)}
-          </tbody>
-        </table>
-      </section>
-    </section>
-  );
-}
-
-export function SavedCard({ result, zen, onOpenDay, onHistory }: { result: TradeSaveResult; zen: boolean; onOpenDay: (day: string) => void; onHistory: () => void }) {
-  return (
-    <div className="ix-success" role="status">
-      <CheckCircle2 size={17} aria-hidden="true" />
-      <b>已保存 {result.trades.length} 笔交易</b>
-      {result.trades.map((t) => <span key={t.id} className="ix-saved-item">
-        {t.symbol} · {t.trading_day} · <DirectionBadge direction={t.direction} /> <b className={toneClass(t.net_pnl)}>{fmtMoney(t.net_pnl, zen)}</b> · <b className={toneClass(t.realized_r)}>{fmtR(t.realized_r)}</b>
-        <button type="button" className="ix-link" onClick={() => onOpenDay(t.trading_day)}>去复盘该日</button>
-      </span>)}
-      <button type="button" className="ix-link" onClick={onHistory}>查看交易历史</button>
     </div>
   );
 }

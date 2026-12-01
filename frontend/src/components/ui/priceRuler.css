@@ -1,0 +1,65 @@
+/* Proportional price ruler (Stop — MAE — Entry — Exit — MFE — Target). Theme tokens only. */
+.pr { margin: 0; display: grid; gap: .35rem; min-inline-size: 0; }
+.pr.is-empty p { font-size: .76rem; color: var(--quiet); padding: .75rem .85rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.pr-axis-note { display: flex; justify-content: space-between; gap: .5rem; font-size: .7rem; font-weight: 600; color: var(--quiet); letter-spacing: .02em; }
+.pr-axis-note span:first-child { color: var(--negative); }
+.pr-axis-note span:last-child { color: var(--positive); }
+/* Geometry is anchored on the rail: --pr-top / --pr-bottom (set inline) size each side to the label lanes in use. */
+.pr-track {
+  --pr-gap: .6rem; --pr-lane: 2.65rem; --pr-top: 3.25rem; --pr-bottom: 3.25rem;
+  position: relative; block-size: calc(var(--pr-top) + var(--pr-bottom)); margin-inline: 1.6rem;
+}
+.pr-sm .pr-track { --pr-lane: 2.6rem; }
+.pr-rail, .pr-zone, .pr-excursion, .pr-move { position: absolute; inset-block-start: var(--pr-top); translate: 0 -50%; border-radius: 999px; }
+.pr-rail { inset-inline: -1.6rem; block-size: 2px; background: var(--border-strong); }
+.pr-zone { block-size: .9rem; }
+.pr-zone.is-risk { background: color-mix(in oklab, var(--negative) 16%, transparent); }
+.pr-zone.is-reward { background: color-mix(in oklab, var(--positive) 14%, transparent); }
+.pr-excursion { block-size: 1.45rem; background: transparent; outline: 1px dashed color-mix(in oklab, var(--muted) 55%, transparent); outline-offset: -1px; }
+.pr-move { block-size: .32rem; background: var(--accent); }
+.pr-move.is-gain { background: var(--positive); }
+.pr-move.is-loss { background: var(--negative); }
+
+.pr-mark { position: absolute; inset-block: 0; inline-size: 0; }
+.pr-dot {
+  position: absolute; inset-block-start: var(--pr-top); inset-inline-start: 0; translate: -50% -50%; inline-size: .7rem; block-size: .7rem; border-radius: 50%;
+  background: var(--surface); outline: 2px solid var(--muted); outline-offset: -2px; z-index: 1;
+}
+.pr-mark::before { content: ""; position: absolute; inset-inline-start: 0; translate: -50% 0; inline-size: 1px; background: var(--border-strong); block-size: var(--pr-gap); }
+.pr-mark.is-top::before { inset-block-end: calc(100% - var(--pr-top)); }
+.pr-mark.is-bottom::before { inset-block-start: var(--pr-top); }
+.pr-mark.lvl-1::before { block-size: calc(var(--pr-gap) + var(--pr-lane)); }
+.pr-label {
+  position: absolute; inset-inline-start: 0; translate: -50% 0; display: grid; justify-items: center; line-height: 1.15;
+  white-space: nowrap; font-size: .7rem; color: var(--muted); padding: .05rem .3rem; border-radius: .35rem; background: var(--surface);
+}
+.pr-mark.is-start .pr-label { translate: -18% 0; }
+.pr-mark.is-end .pr-label { translate: -82% 0; }
+.pr-mark.is-top .pr-label { inset-block-end: calc(100% - var(--pr-top) + var(--pr-gap)); }
+.pr-mark.is-top.lvl-1 .pr-label { inset-block-end: calc(100% - var(--pr-top) + var(--pr-gap) + var(--pr-lane)); }
+.pr-mark.is-bottom .pr-label { inset-block-start: calc(var(--pr-top) + var(--pr-gap)); }
+.pr-mark.is-bottom.lvl-1 .pr-label { inset-block-start: calc(var(--pr-top) + var(--pr-gap) + var(--pr-lane)); }
+.pr-label b { font-size: .7rem; font-weight: 700; letter-spacing: .03em; }
+.pr-price { font-family: var(--font-mono); font-size: .74rem; font-weight: 600; color: var(--text); }
+.pr-label small { font-size: .7rem; font-weight: 600; }
+
+.pr-stop .pr-dot { outline-color: var(--negative); }
+.pr-stop .pr-label b { color: var(--negative); }
+.pr-target .pr-dot { outline-color: var(--positive); }
+.pr-target .pr-label b { color: var(--positive); }
+.pr-entry .pr-dot { background: var(--ink); outline-color: var(--ink); inline-size: .85rem; block-size: .85rem; }
+.pr-entry .pr-label b { color: var(--text); }
+.pr-exit .pr-dot { background: var(--accent); outline-color: var(--accent); }
+.pr-exit .pr-label b { color: var(--accent); }
+.pr-mae .pr-dot, .pr-mfe .pr-dot { inline-size: .55rem; block-size: .55rem; outline-color: var(--quiet); }
+.pr-mark.is-bad .pr-dot { outline-color: var(--negative); background: var(--negative); box-shadow: 0 0 0 4px color-mix(in oklab, var(--negative) 22%, transparent); }
+.pr-mark.is-bad .pr-label { color: var(--negative); background: var(--negative-bg); }
+.pr-mark.is-bad .pr-price { color: var(--negative); }
+
+.pr-caption { font-size: .74rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .2rem .9rem; }
+.pr-caption b { color: var(--text); font-weight: 650; }
+.pr-issues { display: grid; gap: .2rem; margin: 0; padding: .45rem .75rem; list-style: none; border-radius: var(--radius-sm); background: var(--negative-bg); color: var(--negative); font-size: .75rem; font-weight: 550; }
+
+@media (forced-colors: active) {
+  .pr-dot { forced-color-adjust: none; }
+}

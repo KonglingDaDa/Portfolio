@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Crosshair } from 'lucide-react';
+import { ArrowUpRight, BookOpenCheck, Crosshair, History } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { MAEMFEScatterPoint, Theme, TradeDetail } from '../../contracts/types';
 import { useEChart } from '../statistics/shared/echarts';
@@ -10,7 +10,8 @@ import { AdherenceBadge, DirectionBadge, Empty, ErrorBanner, GradeBadge, Loading
 
 interface Props {
   points: MAEMFEScatterPoint[] | null; loading: boolean; error: string | null; onRetry: () => void;
-  zen: boolean; theme: Theme; onOpenDay: (day: string) => void;
+  zen: boolean; theme: Theme; onOpenDay: (trade: TradeDetail) => void; onOpenHistory: (trade: TradeDetail) => void;
+  onDrill: (excursion: 'MAE_DEEP' | 'GAVE_BACK' | 'CLEAN') => void;
 }
 
 /** "Gave back": the trade reached ≥1R of open profit but closed below a third of it. */
@@ -19,7 +20,7 @@ const gaveBack = (p: MAEMFEScatterPoint) => {
   return mfe >= 1 && r != null && r < mfe / 3;
 };
 
-export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpenDay }: Props) {
+export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpenDay, onOpenHistory, onDrill }: Props) {
   const host = useRef<HTMLElement>(null);
   const colors = useThemeColors(host, theme);
   const data = useMemo(() => points ?? [], [points]);
@@ -112,19 +113,22 @@ export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpen
   const t = detail.trade;
 
   return (
-    <section className="ix-card" aria-labelledby="ix-mae-title" ref={host}>
+    <section className="ix-card an-card" aria-labelledby="ix-mae-title" ref={host}>
       <div className="ix-card-head">
         <div>
-          <h2 id="ix-mae-title"><Crosshair size={17} aria-hidden="true" />MAE / MFE 四象限</h2>
-          <p className="ix-card-sub">横轴最大浮亏、纵轴最大浮盈（以 1R 为单位）· 绿=盈利 红=亏损 菱形=F 违纪 · 琥珀描边=浮盈大幅回吐</p>
+          <h2 id="ix-mae-title"><span className="an-layer">L5</span><Crosshair size={17} aria-hidden="true" />MAE / MFE 四象限</h2>
+          <p className="ix-card-sub">横轴最大浮亏、纵轴最大浮盈（以 1R 为单位）· 绿=盈利 红=亏损 菱形=F 违纪 · 琥珀描边=浮盈大幅回吐 · 点快筛胶囊或散点直达交易</p>
         </div>
       </div>
-      {data.length > 0 && <dl className="ix-rstats">
-        <div><dt>样本</dt><dd>{data.length} 笔</dd></div>
-        <div><dt>MAE ≥ 1R（扛过止损）</dt><dd className={stats.deep ? 'ix-negative' : ''}>{stats.deep} 笔</dd></div>
-        <div><dt>浮盈 ≥1R 后大幅回吐</dt><dd className={stats.gave ? 'ix-negative' : ''}>{stats.gave} 笔</dd></div>
-        <div><dt>浮亏 &lt; 0.5R 且盈利</dt><dd className="ix-positive">{stats.clean} 笔</dd></div>
-      </dl>}
+      {data.length > 0 && <div className="an-quads" role="group" aria-label="象限快筛">
+        <span className="an-quad is-static"><small>样本</small><b>{data.length} 笔</b></span>
+        <button type="button" className="an-quad is-neg" disabled={!stats.deep} onClick={() => onDrill('MAE_DEEP')}>
+          <small>MAE ≥ 1R（扛过止损）</small><b>{stats.deep} 笔 <ArrowUpRight size={13} aria-hidden="true" /></b></button>
+        <button type="button" className="an-quad is-warn" disabled={!stats.gave} onClick={() => onDrill('GAVE_BACK')}>
+          <small>浮盈 ≥1R 后大幅回吐</small><b>{stats.gave} 笔 <ArrowUpRight size={13} aria-hidden="true" /></b></button>
+        <button type="button" className="an-quad is-pos" disabled={!stats.clean} onClick={() => onDrill('CLEAN')}>
+          <small>浮亏 &lt; 0.5R 且盈利</small><b>{stats.clean} 笔 <ArrowUpRight size={13} aria-hidden="true" /></b></button>
+      </div>}
       {error && <ErrorBanner message={`MAE/MFE 读取失败：${error}`} onRetry={onRetry} />}
       {loading && !points && <Loading />}
       <div className="ix-mae-layout">
@@ -154,7 +158,10 @@ export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpen
             {t.setup_tags.length > 0 && <p className="ix-tags">{t.setup_tags.map((s) => <span key={s} className="ix-tag">{s}</span>)}</p>}
             {t.mistake_tags.length > 0 && <p className="ix-tags">{t.mistake_tags.map((s) => <span key={s} className="ix-tag ix-tag-warn">{s}</span>)}</p>}
             {t.notes_md && <p className="ix-mae-notes">{t.notes_md.split('<!-- entry-checklist -->')[0]?.slice(0, 220)}</p>}
-            <button type="button" className="ix-link" onClick={() => onOpenDay(t.trading_day)}>打开当日复盘 <ArrowUpRight size={13} aria-hidden="true" /></button>
+            <div className="an-mae-actions">
+              <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenHistory(t)}><History size={13} aria-hidden="true" />在交易历史展开 ↗</button>
+              <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenDay(t)}><BookOpenCheck size={13} aria-hidden="true" />去当日复盘定位 ↗</button>
+            </div>
           </>}
         </aside>
       </div>

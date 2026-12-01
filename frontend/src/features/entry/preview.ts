@@ -23,6 +23,8 @@ export interface LegDraft { key: number; at: string; originalAt?: string; atEdit
 export interface Preview {
   gross: string | null; fees: string | null; net: string | null; risk1R: string | null; riskPerUnit: string | null;
   stopTicks: string | null; plannedR: string | null; realizedR: string | null; openQty: string | null;
+  /** Quantity closed so far (EXECUTIONS only); openQty − closeQty is the remaining position. */
+  closeQty: string | null;
   avgEntry: string | null; avgExit: string | null; direction: Direction | null; flat: boolean; warnings: string[];
 }
 
@@ -51,7 +53,7 @@ export function quickPreview(args: {
   netPnl: string | null; manualR: string;
 }): Preview {
   const base: Preview = { gross: null, fees: null, net: null, risk1R: null, riskPerUnit: null, stopTicks: null, plannedR: null, realizedR: null,
-    openQty: null, avgEntry: null, avgExit: null, direction: args.dir, flat: true, warnings: [] };
+    openQty: null, closeQty: null, avgEntry: null, avgExit: null, direction: args.dir, flat: true, warnings: [] };
   const { inst } = args;
   if (!inst) return base;
   const m = parseDec(inst.multiplier) ?? fromInt(1);
@@ -81,7 +83,7 @@ export function quickPreview(args: {
 /** Client preview of one position built from ordered fills (the backend remains the source of truth). */
 export function legsPreview(legs: LegDraft[], inst: Instrument | null, stop: string, target: string, legTime: (leg: LegDraft) => string | null): Preview {
   const out: Preview = { gross: null, fees: null, net: null, risk1R: null, riskPerUnit: null, stopTicks: null, plannedR: null, realizedR: null,
-    openQty: null, avgEntry: null, avgExit: null, direction: null, flat: false, warnings: [] };
+    openQty: null, closeQty: null, avgEntry: null, avgExit: null, direction: null, flat: false, warnings: [] };
   if (!inst) return out;
   const valid = legs.flatMap((l) => {
     const at = legTime(l), qty = parseDec(l.qty), price = parseDec(l.price);
@@ -124,6 +126,7 @@ export function legsPreview(legs: LegDraft[], inst: Instrument | null, stop: str
   out.direction = dir;
   out.fees = fix(fees, 2);
   out.openQty = fix(openQty, 4);
+  out.closeQty = fix(closeQty, 4);
   out.avgEntry = fix(div(openValue, openQty, 6), 6);
   out.avgExit = sign(closeQty) > 0 ? fix(div(closeValue, closeQty, 6), 6) : null;
   const remaining = sub(openQty, closeQty);
