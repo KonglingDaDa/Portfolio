@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { LastRFilter } from '../../contracts/types';
@@ -22,19 +22,26 @@ export type TradeTarget = 'history' | 'journal';
 export interface TradeRef { trade_id: string; trading_day: string }
 
 export function StatisticsPage() {
-  const { navigate, workbookId, prefs, month, setMonth, date, search } = useAppShell();
+  const { navigate, workbookId, prefs, month, date, search } = useAppShell();
   const [filter, setFilter] = useIntradayFilter('quarter');
   const [rWindow, setRWindow] = useState<RWindow>(100);
   const instruments = useInstruments();
   const query = useMemo(() => buildFilter(filter, month, workbookId, prefs.unit), [filter, month, workbookId, prefs.unit]);
   const asOf = rangeDates(filter.range, month).to ?? null;
   const explicitDate = useMemo(() => new URLSearchParams(search).has('date'), [search]);
+  // Browsing the calendar never changes the statistics anchor. Reset only on an explicit global selection.
+  const anchor = `${month}:${explicitDate ? date : ''}`;
+  const [calendarView, setCalendarView] = useState({ anchor, month, auto: true });
+  const view = calendarView.anchor === anchor ? calendarView : { anchor, month, auto: false };
+  if (calendarView.anchor !== anchor) setCalendarView(view);
+  const calMonth = view.month;
+  const setCalMonth = (next: string) => setCalendarView({ anchor, month: next, auto: false });
 
   const overview = useApi((signal) => api.getOverview(query, signal), [query]);
   const calendar = useApi((signal) => {
-    const f = buildFilter({ ...filter, range: 'all' }, month, workbookId);
-    return api.getCalendar({ ...f, month }, signal);
-  }, [filter.symbol, filter.direction, month, workbookId]);
+    const f = buildFilter({ ...filter, range: 'all' }, calMonth, workbookId);
+    return api.getCalendar({ ...f, month: calMonth }, signal);
+  }, [filter.symbol, filter.direction, calMonth, workbookId]);
   const lastR = useApi((signal) => {
     const f: LastRFilter = { ...buildFilter({ ...filter, range: 'all' }, month, workbookId), limit: rWindow };
     if (asOf) f.date_to = asOf;
@@ -61,11 +68,16 @@ export function StatisticsPage() {
   // Month-start self-heal: an empty current month next to a populated curve points at the latest traded month.
   const monthTrades = calendar.data?.weeks.reduce((sum, week) => sum + week.trade_count, 0) ?? null;
   const latestMonth = data?.equity.at(-1)?.trading_day.slice(0, 7) ?? null;
-  const recentMonth = !explicitDate && monthTrades === 0 && latestMonth && latestMonth < month ? latestMonth : null;
+  useEffect(() => {
+    if (view.auto && !explicitDate && !calendar.loading && !overview.loading && calMonth === month
+      && monthTrades === 0 && latestMonth && latestMonth < month) {
+      setCalendarView({ anchor, month: latestMonth, auto: false });
+    }
+  }, [view.auto, explicitDate, calendar.loading, overview.loading, calMonth, month, monthTrades, latestMonth, anchor]);
   const chartFallback = (label: string, hero = false) => <section className={`ix-card${hero ? ' ix-equity hero-scope' : ''}`} aria-label={label}><Loading label="正在加载图表…" /></section>;
   return (
     <section className="ix-page ix-stats" aria-labelledby="page-title">
-      <PageHead title="统计总览"
+      <PageHead compact title="统计总览"
         description={`${caption} · ${workbookId ? '当前工作表' : '全部参与统计的实盘工作表'} · 单位 ${prefs.unit}`}
         actions={<button type="button" className="ix-btn ix-btn-primary" onClick={() => navigate('entry')}><Plus size={15} aria-hidden="true" />录入新交易</button>} />
 
@@ -86,8 +98,8 @@ export function StatisticsPage() {
         </Suspense>
         <div>
           {calendar.error && <ErrorBanner message={`日历读取失败：${calendar.error}`} onRetry={calendar.reload} />}
-          <CalendarCard data={calendar.data} loading={calendar.loading} month={month} selectedDate={date} unit={prefs.unit} zen={prefs.zen_mode}
-            recentMonth={recentMonth} onMonth={setMonth} onOpenDay={openDay} onOpenDayHistory={openDayHistory} />
+          <CalendarCard data={calendar.data} loading={calendar.loading} month={calMonth} selectedDate={date} unit={prefs.unit} zen={prefs.zen_mode}
+            onMonth={setCalMonth} onOpenDay={openDay} onOpenDayHistory={openDayHistory} />
         </div>
       </div>
 

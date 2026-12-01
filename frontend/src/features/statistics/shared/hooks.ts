@@ -37,11 +37,13 @@ export function useApi<T>(load: (signal: AbortSignal) => Promise<T>, deps: Depen
 export interface ChartColors {
   text: string; muted: string; quiet: string; border: string; surface: string; raised: string;
   accent: string; positive: string; negative: string; warning: string; violet: string; canvas: string;
+  heroBg: string; heroText: string; heroMuted: string; heroPositive: string; heroNegative: string; heroWarning: string;
 }
 
 const tokenNames: Record<keyof ChartColors, string> = {
   text: '--text', muted: '--muted', quiet: '--quiet', border: '--border', surface: '--surface', raised: '--raised',
   accent: '--accent', positive: '--positive', negative: '--negative', warning: '--warning', violet: '--ix-violet', canvas: '--canvas',
+  heroBg: '--hero-bg', heroText: '--hero-text', heroMuted: '--hero-muted', heroPositive: '--hero-line', heroNegative: '--hero-negative', heroWarning: '--hero-warning',
 };
 
 function readColors(element: Element): ChartColors {

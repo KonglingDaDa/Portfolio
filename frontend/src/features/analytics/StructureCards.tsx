@@ -1,9 +1,10 @@
+import { InfoTip } from '../../components/ui/InfoTip';
 import { useMemo, useRef } from 'react';
 import { Clock3, Hourglass } from 'lucide-react';
 import type { AnalyticsDimension, DimensionBreakdown, DimensionBucket, Theme } from '../../contracts/types';
 import { useEChart } from '../statistics/shared/echarts';
 import type { ChartOption } from '../statistics/shared/echarts';
-import { fmtPct, fmtUnit, num } from '../statistics/shared/format';
+import { fmtPct, fmtUnit, fmtUnitCompact, num } from '../statistics/shared/format';
 import { alpha, escapeHTML, useThemeColors } from '../statistics/shared/hooks';
 import type { ChartColors } from '../statistics/shared/hooks';
 import { bucketLabel, decodeLabelKey } from '../statistics/shared/labels';
@@ -24,7 +25,7 @@ function buildOption(colors: ChartColors, buckets: readonly DimensionBucket[], d
     grid: { left: 52, right: 52, top: 30, bottom: 34 },
     legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 8, textStyle: { color: colors.muted, fontSize: 11 }, data: ['净盈亏', lineName] },
     tooltip: {
-      trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: colors.surface, borderColor: colors.border, textStyle: { color: colors.text, fontSize: 12 },
+      trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, backgroundColor: colors.heroBg, borderColor: colors.border, textStyle: { color: colors.heroText, fontSize: 12 },
       formatter: (params: unknown) => {
         const first = Array.isArray(params) ? params[0] as unknown : params;
         const i = typeof first === 'object' && first !== null && 'dataIndex' in first && typeof first.dataIndex === 'number' ? first.dataIndex : -1;
@@ -35,13 +36,13 @@ function buildOption(colors: ChartColors, buckets: readonly DimensionBucket[], d
           <div>胜率 <b style="float:right;margin-left:14px">${escapeHTML(fmtPct(b.win_rate))}（${b.wins}胜/${b.losses}负）</b></div>
           <div>期望值 / 笔 <b style="float:right;margin-left:14px">${escapeHTML(fmtUnit(b.expectancy, unit, zen))}</b></div>
           <div>笔数 <b style="float:right;margin-left:14px">${b.trade_count}</b></div>
-          <div style="color:${colors.quiet}">点击查看这些交易</div></div>`;
+          <div style="color:${colors.heroMuted}">点击查看这些交易</div></div>`;
       },
     },
     xAxis: { type: 'category', data: labels, axisLabel: { color: colors.muted, fontSize: 11 }, axisLine: { lineStyle: { color: colors.border } }, axisTick: { show: false } },
     yAxis: [
-      { type: 'value', axisLabel: { show: !hideMoney, color: colors.quiet, fontSize: 10 }, splitLine: { lineStyle: { color: alpha(colors.border, 0.5) } } },
-      { type: 'value', axisLabel: { show: line === 'win' || !hideMoney, color: colors.quiet, fontSize: 10, formatter: line === 'win' ? '{value}%' : '{value}' },
+      { type: 'value', axisLabel: { show: !hideMoney, color: colors.quiet, fontSize: 10, formatter: (v: number) => fmtUnitCompact(String(v), unit, zen).replace('+', '') }, splitLine: { lineStyle: { color: alpha(colors.border, 0.5) } } },
+      { type: 'value', axisLabel: { show: line === 'win' || !hideMoney, color: colors.quiet, fontSize: 10, formatter: (v: number) => line === 'win' ? `${v}%` : fmtUnitCompact(String(v), unit, zen).replace('+', '') },
         splitLine: { show: false }, ...(line === 'win' ? { min: 0, max: 100 } : {}) },
     ],
     series: [
@@ -71,8 +72,7 @@ function StructureChart({ id, title, sub, icon, series, dimension, line, theme, 
     <section className="ix-card an-card" aria-labelledby={id} ref={host}>
       <div className="ix-card-head">
         <div>
-          <h2 id={id}><span className="an-layer">L3</span><Icon size={17} aria-hidden="true" />{title}</h2>
-          <p className="ix-card-sub">{sub}</p>
+          <h2 id={id}><span className="an-layer">L3</span><Icon size={17} aria-hidden="true" />{title}<InfoTip content={<>{sub}{top && bottom && top !== bottom && <>。最强 {bucketLabel(dimension, top.key)} {fmtUnit(top.net_pnl, unit, zen)}；最弱 {bucketLabel(dimension, bottom.key)} {fmtUnit(bottom.net_pnl, unit, zen)}。</>}</>} /></h2>
         </div>
       </div>
       {series.error && <ErrorBanner message={`${title}读取失败：${series.error}`} onRetry={series.reload} />}
@@ -85,7 +85,6 @@ function StructureChart({ id, title, sub, icon, series, dimension, line, theme, 
         {buckets.map((b) => <li key={b.key}><button type="button" className="ix-drill" onClick={() => onPick(b)}
           title={`${bucketLabel(dimension, b.key)}：${b.trade_count} 笔`}>{shortLabel(dimension, b.key)} · {b.trade_count} 笔</button></li>)}
       </ul>}
-      {top && bottom && top !== bottom && <p className="an-note">最强 <b>{bucketLabel(dimension, top.key)}</b> {fmtUnit(top.net_pnl, unit, zen)} · 最弱 <b>{bucketLabel(dimension, bottom.key)}</b> {fmtUnit(bottom.net_pnl, unit, zen)}</p>}
     </section>
   );
 }
