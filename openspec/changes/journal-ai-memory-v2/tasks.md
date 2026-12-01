@@ -2,8 +2,8 @@
 
 ## 1. Group 0 — Schema v3, Backup Migration & Contract Freeze (`GPT-6 Astra`)
 
-- [ ] 1.1 升级 `internal/db/{schema.sql,db.go,db_test.go}` 与 `internal/settings/{backup.go,restore.go,backup_test.go}` 至 `SchemaVersion = 3`（增补 `trade_review_meta`、`daily_review_meta`、`ai_runs`、`memory_entries` 四张 `STRICT` 表，打通 `v1 → v2 → v3` 与 `v2 → v3` 备份恢复校验）
-- [ ] 1.2 扩展 `internal/contracts/types_*.go` 并生成 `frontend/src/contracts/{types.ts,api.ts}`（涵盖 `TradeReviewPatch`、`revision`、`lesson_summary_md`、`WorkedItems/DidntItems/ReflectionPrompts`、多用途 `AIConfig`、分章 `DiagnoseDay*`、`Memory*` 及跨页 AI 契约），确保 `./scripts/verify.sh` 通过
+- [x] 1.1 升级 `internal/db/{schema.sql,db.go,db_test.go}` 与 `internal/settings/{backup.go,restore.go,backup_test.go}` 至 `SchemaVersion = 3`（增补 `trade_review_meta`、`daily_review_meta`、`ai_runs`、`memory_entries` 四张 `STRICT` 表，打通 `v1 → v2 → v3` 与 `v2 → v3` 备份恢复校验）
+- [x] 1.2 扩展 `internal/contracts/types_*.go` 并生成 `frontend/src/contracts/{types.ts,api.ts}`（涵盖 `TradeReviewPatch`、`revision`、`lesson_summary_md`、`WorkedItems/DidntItems/ReflectionPrompts`、多用途 `AIConfig`、分章 `DiagnoseDay*`、`Memory*` 及跨页 AI 契约），确保 `./scripts/verify.sh` 通过
 
 ## 2. Wave 1 Backend & AI Core — Disjoint Parallel Worktrees (`GPT-6 Astra` + `Gemini 4c`)
 
