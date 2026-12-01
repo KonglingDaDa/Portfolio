@@ -179,6 +179,10 @@ func buildAIHistoryBundle(ctx context.Context, database *sql.DB, memEngine *memo
 		}
 		hints = append(hints, setups, mistakes)
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return ai.HistoryBundle{}, err
+	}
 	if err := rows.Close(); err != nil {
 		return ai.HistoryBundle{}, err
 	}
