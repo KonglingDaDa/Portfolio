@@ -252,26 +252,58 @@ func TestHoldingsAndQuoteFreshnessUseClosingSessions(t *testing.T) {
 }
 
 func TestRiskAndAssetClassThresholdsFollowStockPrefs(t *testing.T) {
-	m := stockAPI(t, nil, at("2026-04-10"))
-	add(t, m, testActivity("DEPOSIT", "2026-01-01", "10000"))
-	add(t, m, trade("BUY", "2026-01-01", "SPY", "6", "1000", "-6000", "0"))
-	add(t, m, trade("BUY", "2026-01-01", "NVDA", "2", "1000", "-2000", "0"))
+	// 1. Sparse monthly quotes: CAGR uses actual ACT/365 elapsed days (~107.78%),
+	// while daily-dispersion/relative metrics refuse to annualize 30-day jumps.
+	sparseAPI := stockAPI(t, nil, at("2026-04-10"))
+	add(t, sparseAPI, testActivity("DEPOSIT", "2026-01-01", "10000"))
+	add(t, sparseAPI, trade("BUY", "2026-01-01", "SPY", "6", "1000", "-6000", "0"))
 	for i, day := range []string{"2026-01-01", "2026-01-02", "2026-02-02", "2026-03-02", "2026-04-02"} {
-		putPrice(t, m, "SPY", day, []string{"1000", "1100", "900", "1000", "1200"}[i])
-		putPrice(t, m, "NVDA", day, []string{"1000", "1200", "1150", "1300", "1400"}[i])
-		putPrice(t, m, "QQQ", day, []string{"1000", "1200", "1100", "1050", "1300"}[i])
+		putPrice(t, sparseAPI, "SPY", day, []string{"1000", "1100", "900", "1000", "1200"}[i])
+	}
+	sparse := req[c.StockPerformance](t, sparseAPI, "GET", "/performance", nil, 200)
+	if sparse.Risk[1].CAGRPct == nil {
+		t.Fatalf("expected sparse SPY CAGR: %+v", sparse.Risk[1])
+	}
+	if cagr := sparse.Risk[1].CAGRPct.InexactFloat64(); cagr < 107.0 || cagr > 108.5 {
+		t.Fatalf("sparse SPY CAGR = %v, want ~107.78%% (ACT/365)", cagr)
+	}
+	if sparse.Risk[0].VolatilityPct != nil || sparse.Risk[0].Sharpe != nil || sparse.Risk[0].Beta != nil {
+		t.Fatalf("sparse quotes must not fabricate daily vol/sharpe/beta: %+v", sparse.Risk[0])
+	}
+	if sparse.Risk[1].DrawdownRecovery == nil || *sparse.Risk[1].DrawdownRecovery != "2026-04-02" {
+		t.Fatalf("expected drawdown recovery on 2026-04-02: %+v", sparse.Risk[1])
+	}
+
+	// 2. Complete daily weekday quotes: full risk & benchmark metrics + stock_prefs thresholds.
+	m := stockAPI(t, nil, at("2026-04-10"))
+	add(t, m, testActivity("DEPOSIT", "2026-01-02", "10000"))
+	add(t, m, trade("BUY", "2026-01-02", "SPY", "6", "1000", "-6000", "0"))
+	add(t, m, trade("BUY", "2026-01-02", "NVDA", "2", "1000", "-2000", "0"))
+	step := 0
+	for d := at("2026-01-02"); !d.After(at("2026-04-03")); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		day := d.Format(time.DateOnly)
+		spy := 1000 + step*3 - (step%5)*8
+		nvda := 1000 + step*6 - (step%4)*15
+		qqq := 1000 + step*4 - (step%3)*11
+		putPrice(t, m, "SPY", day, fmt.Sprint(spy))
+		putPrice(t, m, "NVDA", day, fmt.Sprint(nvda))
+		putPrice(t, m, "QQQ", day, fmt.Sprint(qqq))
+		step++
 	}
 	out := req[c.StockOverview](t, m, "GET", "/overview", nil, 200)
 	if len(out.Warnings) != 2 || out.Warnings[0].Symbol != "SPY" || out.Warnings[1].Symbol != "NVDA" {
 		t.Fatalf("default warnings = %+v", out.Warnings)
 	}
 	short := req[c.StockPerformance](t, m, "GET", "/performance?date_to=2026-02-02", nil, 200)
-	if len(short.Risk) != 3 || short.Risk[0].CAGRPct != nil || short.Risk[0].Calmar != nil || short.Risk[0].ObservedDays != 2 || short.Risk[1].MaxDrawdownPct == nil || short.Risk[1].Beta != nil {
+	if len(short.Risk) != 3 || short.Risk[0].CAGRPct != nil || short.Risk[0].Calmar != nil || short.Risk[1].MaxDrawdownPct == nil {
 		t.Fatalf("short interval risk = %+v", short.Risk)
 	}
 	normal := req[c.StockPerformance](t, m, "GET", "/performance", nil, 200)
-	if normal.Risk[0].CAGRPct == nil || normal.Risk[0].Calmar == nil || normal.Risk[0].Beta == nil || normal.Risk[1].DrawdownRecovery == nil || *normal.Risk[1].DrawdownRecovery != "2026-04-02" {
-		t.Fatalf("risk = %+v", normal.Risk)
+	if normal.Risk[0].CAGRPct == nil || normal.Risk[0].Calmar == nil || normal.Risk[0].VolatilityPct == nil || normal.Risk[0].Sharpe == nil || normal.Risk[0].Beta == nil {
+		t.Fatalf("complete daily risk = %+v", normal.Risk[0])
 	}
 	const payload = `{"concentration_pct":"18","etf_concentration_pct":null,"stop_alert_pct":"5","target_alert_pct":"3","cash_band_low_pct":"10","cash_band_high_pct":"25","benchmark":"QQQ","risk_free_pct":"5"}`
 	addr := c.APIPrefix + "/settings/stock-prefs"
@@ -298,4 +330,51 @@ func TestRiskAndAssetClassThresholdsFollowStockPrefs(t *testing.T) {
 	if changed.Risk[0].Beta == nil || normal.Risk[0].Beta.Equal(changed.Risk[0].Beta.Decimal) {
 		t.Fatalf("benchmark choice did not change beta: %+v", changed.Risk[0])
 	}
+}
+
+func TestSplitPersistenceWithoutHoldingsArchiveAndConflicts(t *testing.T) {
+	now := at("2026-06-15")
+	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"chart":{"result":[{"meta":{"currency":"USD","gmtoffset":-14400,"currentTradingPeriod":{"regular":{"end":%d}}},"timestamp":[%d,%d],"indicators":{"quote":[{"close":[100,105]}]},"events":{"splits":{"1":{"date":%d,"numerator":10,"denominator":1}}}}]}}`,
+			now.Add(6*time.Hour).Unix(), at("2026-06-09").Unix(), at("2026-06-10").Unix(), at("2026-06-10").Unix())
+	}))
+	defer p.Close()
+	m := stockAPI(t, publicProvider{client: p.Client(), yahoo: p.URL + "/", now: func() time.Time { return now }}, now)
+
+	// 1. Backfill cross-split quotes with ZERO holdings or ledger activities.
+	out := req[[]c.QuoteBackfillItem](t, m, "POST", "/quotes/backfill", c.QuoteBackfillRequest{Symbols: []string{"NVDA"}, DateFrom: "2026-06-09"}, 200)
+	if len(out) != 1 || out[0].Error != nil || out[0].SplitsApplied != 1 {
+		t.Fatalf("backfill without holdings = %+v", out)
+	}
+	pts := req[[]c.StockQuotePoint](t, m, "GET", "/quotes?symbols=NVDA&adjust=splits", nil, 200)
+	if len(pts) != 2 {
+		t.Fatalf("quotes = %+v", pts)
+	}
+	eq(t, "raw pre-split", pts[0].ClosePrice, "1000")
+	eq(t, "adjusted pre-split without holdings", pts[0].AdjustedClose, "100")
+
+	// 2. Sole account with a ledger split keeps identical AdjustedClose after archival.
+	sole := req[c.StockAccount](t, m, "POST", "/accounts", c.StockAccountInput{Name: "Sole"}, 201)
+	sp := demoSplit("AAPL", "2026-06-10", "4")
+	sp.AccountID = sole.ID
+	add(t, m, sp)
+	putPrice(t, m, "AAPL", "2026-06-09", "400")
+	putPrice(t, m, "AAPL", "2026-06-10", "102")
+	before := req[[]c.StockQuotePoint](t, m, "GET", "/quotes?symbols=AAPL&adjust=splits", nil, 200)
+	eq(t, "adjusted before archive", before[0].AdjustedClose, "100")
+	req[c.StockAccount](t, m, "PUT", "/accounts/"+sole.ID, c.StockAccountInput{Name: "Sole", IsArchived: true}, 200)
+	after := req[[]c.StockQuotePoint](t, m, "GET", "/quotes?symbols=AAPL&adjust=splits", nil, 200)
+	eq(t, "adjusted after archive", after[0].AdjustedClose, "100")
+
+	// 3. Conflicting active splits on the same date fail explicitly on quote adjustment/backfill instead of multiplying.
+	acc1 := req[c.StockAccount](t, m, "POST", "/accounts", c.StockAccountInput{Name: "Active1"}, 201)
+	acc2 := req[c.StockAccount](t, m, "POST", "/accounts", c.StockAccountInput{Name: "Active2"}, 201)
+	s1 := demoSplit("MSFT", "2026-06-10", "2")
+	s1.AccountID = acc1.ID
+	add(t, m, s1)
+	s2 := demoSplit("MSFT", "2026-06-10", "3")
+	s2.AccountID = acc2.ID
+	add(t, m, s2)
+	putPrice(t, m, "MSFT", "2026-06-09", "600")
+	req[c.ErrorResponse](t, m, "GET", "/quotes?symbols=MSFT&adjust=splits", nil, 400)
 }

@@ -315,6 +315,9 @@ func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info
 	if _, err := ReadStockPrefs(ctx, src); err != nil {
 		return nil, badSnapshot("invalid stock preferences")
 	}
+	if err := ValidateStockSplits(ctx, src); err != nil {
+		return nil, badSnapshot("invalid stock splits")
+	}
 	files, err := attachmentRows(ctx, src)
 	if err != nil || len(files) != len(names) {
 		return nil, badSnapshot("attachment metadata does not match archive")

@@ -2,13 +2,15 @@ package stocks
 
 import (
 	"math"
-	"time"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
 )
 
-const tradingDaysPerYear = 252
+const (
+	tradingDaysPerYear = 252
+	maxSessionGapDays  = 5 // covers weekends and exchange holiday long weekends
+)
 
 type riskPoint struct {
 	date  string
@@ -29,15 +31,29 @@ type riskReturn struct {
 	value  float64
 }
 
-func (s riskSeries) returns() []riskReturn {
-	var out []riskReturn
+// dailyReturns emits only genuine session-to-session returns (1..5 calendar days)
+// and reports whether the series had uninterrupted daily quote coverage.
+func (s riskSeries) dailyReturns() (out []riskReturn, complete bool) {
+	if len(s) < 2 {
+		return nil, false
+	}
+	complete = true
 	for i := 1; i < len(s); i++ {
 		start, end := s[i-1], s[i]
-		if start.level > 0 {
-			out = append(out, riskReturn{returnInterval{start.date, end.date}, end.level/start.level - 1})
+		d0, err0 := parseDay(start.date)
+		d1, err1 := parseDay(end.date)
+		if err0 != nil || err1 != nil || start.level <= 0 {
+			complete = false
+			continue
 		}
+		gapDays := int(math.Round(d1.Sub(d0).Hours() / 24))
+		if gapDays < 1 || gapDays > maxSessionGapDays {
+			complete = false
+			continue
+		}
+		out = append(out, riskReturn{returnInterval{start.date, end.date}, end.level/start.level - 1})
 	}
-	return out
+	return out, complete && len(out) == len(s)-1
 }
 
 func number(v float64) *c.Decimal {
@@ -52,11 +68,12 @@ func (p performanceReport) risk(prefs c.StockPrefs) c.List[c.StockRiskMetrics] {
 	rf := math.Pow(1+prefs.RiskFreePct.InexactFloat64()/100, 1.0/tradingDaysPerYear) - 1
 	out := make(c.List[c.StockRiskMetrics], len(ids))
 	var daily [3][]riskReturn
+	var complete [3]bool
 	for i, id := range ids {
 		series := p.riskSamples[i]
-		daily[i] = series.returns()
+		daily[i], complete[i] = series.dailyReturns()
 		row := riskStats{c.StockRiskMetrics{Series: id, ObservedDays: len(daily[i])}}
-		row.dailyMetrics(series, daily[i], rf)
+		row.dailyMetrics(series, daily[i], complete[i], rf)
 		drawdown := series
 		if i == 0 && p.maxDrawdown != nil {
 			// The portfolio's published drawdown includes valuations triggered by
@@ -85,15 +102,25 @@ func (p performanceReport) risk(prefs c.StockPrefs) c.List[c.StockRiskMetrics] {
 	if prefs.Benchmark == "QQQ" {
 		main = 2
 	}
-	primary := riskStats{out[0]}
-	primary.relative(daily[0], daily[main])
-	out[0] = primary.StockRiskMetrics
+	if complete[0] && complete[main] {
+		primary := riskStats{out[0]}
+		primary.relative(daily[0], daily[main])
+		out[0] = primary.StockRiskMetrics
+	}
 	return out
 }
 
 type riskStats struct{ c.StockRiskMetrics }
 
-func (o *riskStats) dailyMetrics(s riskSeries, returns []riskReturn, rf float64) {
+func (o *riskStats) dailyMetrics(s riskSeries, returns []riskReturn, complete bool, rf float64) {
+	if len(s) >= 2 {
+		start, err0 := parseDay(s[0].date)
+		end, err1 := parseDay(s[len(s)-1].date)
+		elapsedDays := end.Sub(start).Hours() / 24
+		if err0 == nil && err1 == nil && elapsedDays >= 60 && s[0].level > 0 && s[len(s)-1].level > 0 {
+			o.CAGRPct = number(100 * (math.Pow(s[len(s)-1].level/s[0].level, 365.0/elapsedDays) - 1))
+		}
+	}
 	if len(returns) == 0 {
 		return
 	}
@@ -105,28 +132,24 @@ func (o *riskStats) dailyMetrics(s riskSeries, returns []riskReturn, rf float64)
 		downside += shortfall * shortfall
 		best, worst = max(best, r.value), min(worst, r.value)
 	}
+	o.BestDayPct, o.WorstDayPct = number(100*best), number(100*worst)
+	if !complete || len(returns) < 2 {
+		return
+	}
 	n := float64(len(returns))
 	avg := sum / n
-	o.BestDayPct, o.WorstDayPct = number(100*best), number(100*worst)
-	if n > 1 {
-		var variance float64
-		for _, r := range returns {
-			delta := r.value - avg
-			variance += delta * delta
-		}
-		vol := math.Sqrt(variance / (n - 1) * tradingDaysPerYear)
-		o.VolatilityPct = number(100 * vol)
-		if vol > 0 {
-			o.Sharpe = number((avg - rf) * tradingDaysPerYear / vol)
-		}
-		if downside > 0 {
-			o.Sortino = number((avg - rf) * math.Sqrt(tradingDaysPerYear*n/downside))
-		}
+	var variance float64
+	for _, r := range returns {
+		delta := r.value - avg
+		variance += delta * delta
 	}
-	start, _ := parseDay(s[0].date)
-	end, _ := parseDay(s[len(s)-1].date)
-	if end.Sub(start) >= 60*24*time.Hour && s[0].level > 0 && len(returns) == len(s)-1 {
-		o.CAGRPct = number(100 * (math.Pow(s[len(s)-1].level/s[0].level, tradingDaysPerYear/n) - 1))
+	vol := math.Sqrt(variance / (n - 1) * tradingDaysPerYear)
+	o.VolatilityPct = number(100 * vol)
+	if vol > 0 {
+		o.Sharpe = number((avg - rf) * tradingDaysPerYear / vol)
+	}
+	if downside > 0 {
+		o.Sortino = number((avg - rf) * math.Sqrt(tradingDaysPerYear*n/downside))
 	}
 }
 

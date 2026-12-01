@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,25 +17,95 @@ import (
 	c "portfolio/internal/contracts"
 )
 
+const stockSplitsKey = "stock_splits"
+
 type closeSplit struct {
 	day   string
 	ratio decimal.Decimal
 }
 
-// A split recorded in several active accounts is one corporate action, not
-// several. Do not use an archived account's historical corrections.
+func readStoredSplits(ctx context.Context, q queryer) (map[string]map[string]c.Decimal, error) {
+	var raw []byte
+	err := q.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key=?", stockSplitsKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return map[string]map[string]c.Decimal{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]map[string]c.Decimal
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode stock_splits: %w", err)
+	}
+	if out == nil {
+		out = map[string]map[string]c.Decimal{}
+	}
+	return out, nil
+}
+
+func saveUpstreamSplits(ctx context.Context, tx *sql.Tx, symbol string, incoming []closeSplit, today string) ([]closeSplit, error) {
+	existing, err := ledgerSplits(ctx, tx, symbol, today)
+	if err != nil {
+		return nil, err
+	}
+	byDay := make(map[string]decimal.Decimal, len(existing)+len(incoming))
+	for _, s := range existing {
+		byDay[s.day] = s.ratio
+	}
+	for _, s := range incoming {
+		if prev, ok := byDay[s.day]; ok && !prev.Equal(s.ratio) {
+			return nil, invalid(fmt.Sprintf("Conflicting split ratios for %s on %s", symbol, s.day))
+		}
+		byDay[s.day] = s.ratio
+	}
+	if len(incoming) > 0 {
+		stored, err := readStoredSplits(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		if stored[symbol] == nil {
+			stored[symbol] = map[string]c.Decimal{}
+		}
+		for _, s := range incoming {
+			stored[symbol][s.day] = dec(s.ratio)
+		}
+		encoded, err := json.Marshal(stored)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO app_settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", stockSplitsKey, string(encoded)); err != nil {
+			return nil, err
+		}
+	}
+	return sortedSplits(byDay), nil
+}
+
+func sortedSplits(byDay map[string]decimal.Decimal) []closeSplit {
+	out := make([]closeSplit, 0, len(byDay))
+	for day, ratio := range byDay {
+		out = append(out, closeSplit{day, ratio})
+	}
+	slices.SortFunc(out, func(a, b closeSplit) int { return strings.Compare(a.day, b.day) })
+	return out
+}
+
+// Corporate splits combine active ledger splits, persisted upstream splits, and
+// unambiguous archived ledger splits when no active/upstream action exists on that date.
+// Conflicting ratios on the same date fail explicitly instead of multiplying.
 func ledgerSplits(ctx context.Context, q queryer, symbol, through string) ([]closeSplit, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.occurred_at,a.split_ratio FROM stock_activities a JOIN stock_accounts s ON a.account_id=s.id WHERE a.activity_type='SPLIT' AND a.symbol=? AND NOT s.is_archived AND substr(a.occurred_at,1,10)<=? ORDER BY a.occurred_at`, symbol, through)
+	rows, err := q.QueryContext(ctx, `SELECT a.occurred_at,a.split_ratio,s.is_archived FROM stock_activities a JOIN stock_accounts s ON a.account_id=s.id WHERE a.activity_type='SPLIT' AND a.symbol=? AND substr(a.occurred_at,1,10)<=? ORDER BY a.occurred_at`, symbol, through)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []closeSplit
-	seen := map[string]bool{}
+	byDay := map[string]decimal.Decimal{}
+	archivedByDay := map[string]decimal.Decimal{}
+	archivedConflict := map[string]bool{}
 	for rows.Next() {
 		var ts string
 		var ratio c.Decimal
-		if err := rows.Scan(&ts, &ratio); err != nil {
+		var archived bool
+		if err := rows.Scan(&ts, &ratio, &archived); err != nil {
 			return nil, err
 		}
 		date, err := time.Parse(time.RFC3339Nano, ts)
@@ -41,13 +113,46 @@ func ledgerSplits(ctx context.Context, q queryer, symbol, through string) ([]clo
 			return nil, fmt.Errorf("invalid stored split for %s", symbol)
 		}
 		day := dayOf(date)
-		key := day + "/" + ratio.String()
-		if !seen[key] {
-			out = append(out, closeSplit{day, ratio.Decimal})
-			seen[key] = true
+		if !archived {
+			if prev, ok := byDay[day]; ok && !prev.Equal(ratio.Decimal) {
+				return nil, invalid(fmt.Sprintf("Conflicting split ratios for %s on %s", symbol, day))
+			}
+			byDay[day] = ratio.Decimal
+		} else if prev, ok := archivedByDay[day]; ok && !prev.Equal(ratio.Decimal) {
+			archivedConflict[day] = true
+		} else {
+			archivedByDay[day] = ratio.Decimal
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	stored, err := readStoredSplits(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for day, ratio := range stored[symbol] {
+		if day > through {
+			continue
+		}
+		if !ratio.IsPositive() {
+			return nil, fmt.Errorf("invalid stored upstream split for %s", symbol)
+		}
+		if prev, ok := byDay[day]; ok && !prev.Equal(ratio.Decimal) {
+			return nil, invalid(fmt.Sprintf("Conflicting split ratios for %s on %s", symbol, day))
+		}
+		byDay[day] = ratio.Decimal
+	}
+	for day, ratio := range archivedByDay {
+		if _, covered := byDay[day]; covered {
+			continue
+		}
+		if archivedConflict[day] {
+			return nil, invalid(fmt.Sprintf("Conflicting archived split ratios for %s on %s", symbol, day))
+		}
+		byDay[day] = ratio
+	}
+	return sortedSplits(byDay), nil
 }
 
 func splitFactor(splits []closeSplit, day string) decimal.Decimal {
@@ -138,7 +243,10 @@ func (s service) getQuotePoints(ctx context.Context, f filter, symbols []string,
 			}
 		}
 	}
-	return out, tx.Commit()
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s service) backfillQuotes(w http.ResponseWriter, r *http.Request) {
@@ -202,12 +310,14 @@ func persistWindow(ctx context.Context, tx *sql.Tx, data fetchedQuote, today str
 	out := c.QuoteBackfillItem{Symbol: data.symbol}
 	bars, splits := data.window.bars, data.window.splits
 	first, last := bars[0].QuoteDate, bars[len(bars)-1].QuoteDate
+	var err error
 	if bars[0].Source == c.QuoteSourceStooq {
-		var err error
 		splits, err = ledgerSplits(ctx, tx, data.symbol, today)
-		if err != nil {
-			return out, err
-		}
+	} else {
+		splits, err = saveUpstreamSplits(ctx, tx, data.symbol, splits, today)
+	}
+	if err != nil {
+		return out, err
 	}
 	for _, s := range splits {
 		if first < s.day {

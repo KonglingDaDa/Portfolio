@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
@@ -78,6 +79,33 @@ func DecodeStockPrefs(raw []byte) (c.StockPrefs, error) {
 		return c.StockPrefs{}, errors.New("expected one JSON object for stock_prefs")
 	}
 	return v.prefs()
+}
+
+func ValidateStockSplits(ctx context.Context, q settingsQuery) error {
+	var raw []byte
+	err := q.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key='stock_splits'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var splits map[string]map[string]c.Decimal
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if err := d.Decode(&splits); err != nil || !errors.Is(d.Decode(new(any)), io.EOF) || splits == nil {
+		return errors.New("expected JSON object map for stock_splits")
+	}
+	for sym, days := range splits {
+		if sym == "" || days == nil {
+			return errors.New("invalid symbol entry in stock_splits")
+		}
+		for day, ratio := range days {
+			if _, err := time.Parse(time.DateOnly, day); err != nil || !ratio.IsPositive() {
+				return errors.New("invalid split date or ratio in stock_splits")
+			}
+		}
+	}
+	return nil
 }
 
 func ReadStockPrefs(ctx context.Context, q settingsQuery) (c.StockPrefs, error) {

@@ -88,7 +88,10 @@ func (s service) preview(ctx context.Context, key *string, in c.StockActivityInp
 	if err := replayLedger(acts, candidate.ID, &out); err != nil {
 		return out, err
 	}
-	return out, tx.Commit()
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return out, err
+	}
+	return out, nil
 }
 
 func withoutActivity(acts []c.StockActivity, key string) []c.StockActivity {
