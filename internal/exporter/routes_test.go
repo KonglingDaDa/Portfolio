@@ -239,6 +239,45 @@ func TestMultiImageGalleryAcrossJournalAndExport(t *testing.T) {
 	}
 }
 
+func TestReviewMetadataAndAIDraftsInBothFormats(t *testing.T) {
+	mux, root, _, _ := fixture(t)
+	database, err := db.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	run(t, database, `UPDATE trades SET notes_md=? WHERE id='trade_b'`, "手写交易心得\n\n<!-- entry-checklist -->\n{\"确认\":true}")
+	run(t, database, `INSERT INTO trade_review_meta(trade_id,lesson_summary_md) VALUES('trade_b','独立经验总结：先等信号')`)
+	run(t, database, `UPDATE daily_reviews SET executive_summary='未确认总览',lessons_json='[{"title":"手写铁律","action":"等待信号","trade_id":"trade_b"}]' WHERE workbook_id='wb_default_live'`)
+	run(t, database, `INSERT INTO daily_review_meta(workbook_id,trading_day,worked_items_json,didnt_items_json,reflection_prompts_json,ai_provenance_json) VALUES('wb_default_live','2026-11-25',?,?,?,?)`,
+		`[{"title":"做对的事","detail":"按计划执行","trade_id":"trade_b"}]`,
+		`[{"title":"待确认失误","detail":"过早反手","trade_id":"trade_a"}]`,
+		`[{"question":"为什么提前反手？","evidence":"信号未确认","trade_id":"trade_a"}]`,
+		`{"overview.executive_summary":{"origin":"ai","accepted":false},"conclusion.worked_items.0":{"origin":"ai","accepted":true},"conclusion.didnt_items.0":{"origin":"ai","accepted":false},"conclusion.reflection_prompts.0":{"origin":"ai","accepted":false}}`)
+	for _, format := range []string{"MARKDOWN", "NOTION"} {
+		out := entries(t, exportRequest(t, mux, fmt.Sprintf(`{"format":%q,"scope":"DAY","workbook_id":"wb_default_live","trading_day":"2026-11-25"}`, format), 200))
+		prefix := ""
+		if format == "NOTION" {
+			prefix = "Journal/"
+		}
+		trade := string(out[prefix+"Trade 2026-11-25 0002.md"])
+		for _, want := range []string{"## 交易心得", "手写交易心得", "## 经验总结", "独立经验总结：先等信号", "<!-- entry-checklist -->", `{"确认":true}`} {
+			if !strings.Contains(trade, want) {
+				t.Errorf("trade missing %q: %s", want, trade)
+			}
+		}
+		day := string(out[prefix+"Daily Review 2026-11-25.md"])
+		for _, want := range []string{"#### 做对的事", "按计划执行", "#### 待确认失误", "过早反手", "关联交易 ID: `trade_b`", "今天值得想一想的事", "为什么提前反手？", "信号未确认", "手写铁律", "> [AI 草稿·未确认]\n\n未确认总览"} {
+			if !strings.Contains(day, want) {
+				t.Errorf("day missing %q: %s", want, day)
+			}
+		}
+		if strings.Contains(day, draftMarker+"做对的事") || strings.Contains(day, draftMarker+"按计划执行") || strings.Contains(day, draftMarker+"手写铁律") {
+			t.Fatal("human or accepted content marked as unconfirmed")
+		}
+	}
+}
+
 func TestExportScopesAndIntegrity(t *testing.T) {
 	mux, root, _, name := fixture(t)
 	day := entries(t, exportRequest(t, mux, `{"format":"MARKDOWN","scope":"DAY","workbook_id":"wb_default_live","trading_day":"2026-11-25"}`, 200))
