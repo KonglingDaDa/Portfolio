@@ -1,7 +1,7 @@
 import { formatMoney } from '../../../components/layout/formatMoney';
 import { APIRequestError } from '../../../contracts/api';
 import type { Decimal } from '../../../contracts/types';
-import { round, sign } from './decimal';
+import { mul, round, sign } from './decimal';
 
 /** Dollar amount rounded to cents; in Zen mode the real value never leaves this function. */
 export function money(value: Decimal | null | undefined, zen: boolean): string {
@@ -113,4 +113,36 @@ export function errorText(error: unknown): string {
 
 export function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
+}
+
+/** Compact dollar label for chart markers and bars (`$25.0k`, `−$1.2M`); exact decimal scaling, masked in Zen mode. */
+export function compactMoney(value: Decimal | null | undefined, zen: boolean, signed = false): string {
+  if (value == null) return '—';
+  if (zen) return '$••••';
+  const magnitude = value.replace('-', '');
+  const negative = sign(value) < 0;
+  const prefix = negative ? '−' : signed && sign(value) > 0 ? '+' : '';
+  const whole = magnitude.split('.')[0] ?? '0';
+  if (whole.length > 6) return `${prefix}$${round(mul(magnitude, '0.000001'), 2)}M`;
+  if (whole.length > 3) return `${prefix}$${round(mul(magnitude, '0.001'), 1)}k`;
+  return `${prefix}$${round(magnitude, whole.length > 1 ? 0 : 2)}`;
+}
+
+/** Percentage points from a float difference (`+9.6 pp`). */
+export function pp(value: number | null | undefined, digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(digits)} pp`;
+}
+
+/** Percent from a float (non-monetary ratios such as risk statistics). */
+export function fpct(value: number | null | undefined, digits = 2, signed = false): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const prefix = value < 0 ? '−' : signed && value > 0 ? '+' : '';
+  return `${prefix}${Math.abs(value).toFixed(digits)}%`;
+}
+
+/** Unit price rounded to cents for tables; the 4-digit value goes into `title` (masked in Zen mode). */
+export function price2(value: Decimal | null | undefined, zen: boolean): string {
+  if (value == null) return '—';
+  return formatMoney(round(value, 2), zen);
 }
