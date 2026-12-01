@@ -19,7 +19,7 @@ const LastRCard = lazy(() => import('./LastRCard').then((m) => ({ default: m.Las
 
 export function StatisticsPage() {
   const { navigate, workbookId, prefs, month, setMonth, date } = useAppShell();
-  const [filter, setFilter] = useIntradayFilter('month');
+  const [filter, setFilter] = useIntradayFilter('quarter');
   const [rWindow, setRWindow] = useState<RWindow>(100);
   const instruments = useInstruments();
   const query = useMemo(() => buildFilter(filter, month, workbookId, prefs.unit), [filter, month, workbookId, prefs.unit]);
@@ -45,7 +45,7 @@ export function StatisticsPage() {
 
   const caption = rangeCaption(filter.range, month);
   const data = overview.data;
-  const chartFallback = (label: string) => <section className="ix-card" aria-label={label}><Loading label="正在加载图表…" /></section>;
+  const chartFallback = (label: string, hero = false) => <section className={`ix-card${hero ? ' ix-equity hero-scope' : ''}`} aria-label={label}><Loading label="正在加载图表…" /></section>;
   return (
     <section className="ix-page ix-stats" aria-labelledby="page-title">
       <PageHead title="统计总览"
@@ -62,9 +62,9 @@ export function StatisticsPage() {
       </div>}
 
       <div className="ix-stats-main">
-        <Suspense fallback={chartFallback('收益曲线')}>
+        <Suspense fallback={chartFallback('收益曲线', true)}>
           {data ? <EquityCard equity={data.equity} daily={data.daily_pnl} unit={data.unit} zen={prefs.zen_mode} theme={prefs.theme} caption={caption} />
-            : <section className="ix-card ix-equity" aria-label="收益曲线">{overview.loading ? <Loading /> : null}</section>}
+            : <section className="ix-card ix-equity hero-scope" aria-label="收益曲线">{overview.loading ? <Loading /> : null}</section>}
         </Suspense>
         <div>
           {calendar.error && <ErrorBanner message={`日历读取失败：${calendar.error}`} onRetry={calendar.reload} />}

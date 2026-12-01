@@ -41,9 +41,9 @@ export function StockPerformancePage() {
         actions={<Segmented label="统计区间" value={range} onChange={setRange} options={ranges} />} />
       <AccountBar />
       {perf.error && <Notice tone="error" title="收益分析加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={perf.reload}>重试</button>}>{perf.error}</Notice>}
-      {!data && !perf.error && <div className="pf-kpis">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} />)}</div>}
+      {!data && !perf.error && <div className="pf-kpis kpi-band kpi-band-5">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} />)}</div>}
       {data && a && <>
-        <div className="pf-kpis">
+        <div className="pf-kpis kpi-band kpi-band-5">
           <Kpi label="时间加权收益率 TWR" value={pct(data.twr, 2, true)} valueClass={tone(data.twr)} sub="剔除出入金影响 · 衡量选股能力" />
           <Kpi label="资金加权收益率 IRR" value={pct(data.irr, 2, true)} valueClass={tone(data.irr)} sub="年化 · 计入入金时点" />
           <Kpi label="最大回撤" value={data.max_drawdown_pct == null ? '—' : pct(neg(data.max_drawdown_pct.replace('-', '')), 2)} valueClass="is-neg" sub="区间内净值峰谷跌幅" />

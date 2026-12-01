@@ -42,6 +42,9 @@
 .ix-matrix td b.ix-negative { color: var(--negative); }
 .ix-matrix td span { display: block; color: var(--text); white-space: nowrap; }
 .ix-matrix td small { color: var(--muted); font-size: .72rem; }
+/* Secondary text on a tinted cell takes its hue from the tint, never plain grey. */
+.ix-matrix td.is-pos small { color: color-mix(in oklab, var(--positive) 35%, var(--text)); }
+.ix-matrix td.is-neg small { color: color-mix(in oklab, var(--negative) 35%, var(--text)); }
 .ix-matrix td.ix-matrix-empty { background: transparent; outline: 1px dashed var(--border-strong); outline-offset: -1px; color: var(--quiet); }
 
 .ix-mae-layout { display: grid; grid-template-columns: minmax(0, 1fr) 17.5rem; gap: 1rem; align-items: start; }

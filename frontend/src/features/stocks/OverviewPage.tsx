@@ -52,9 +52,9 @@ export function StockOverviewPage() {
       <AccountBar />
       {refreshResult && <RefreshSummary result={refreshResult} />}
       {overview.error && <Notice tone="error" title="总览加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={overview.reload}>重试</button>}>{overview.error}</Notice>}
-      {!data && !overview.error && <div className="pf-kpis">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} />)}</div>}
+      {!data && !overview.error && <div className="pf-kpis kpi-band kpi-band-5">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} />)}</div>}
       {data && <>
-        <div className="pf-kpis">
+        <div className="pf-kpis kpi-band kpi-band-5">
           <Kpi label="总资产净值" value={money(data.net_worth, zen)} sub={data.net_worth == null ? '存在缺价持仓，暂无法估值' : '持仓市值 + 现金'} />
           <Kpi label="股票总市值" value={money(data.market_value, zen)} sub={`${data.allocations.filter((a) => a.dimension === 'SYMBOL').length} 个持仓标的`} />
           <Kpi label="可用现金" value={money(data.cash, zen)} sub={`占净值 ${pct(data.cash_pct, 1)}`} />
@@ -72,14 +72,14 @@ export function StockOverviewPage() {
           </Notice>}
         </div>}
         <div className="pf-grid-main">
-          <article className="pf-card">
+          <article className="pf-card hero-scope pf-hero">
             <div className="pf-card-head">
               <div><h2>组合净值与基准对比</h2><p>累计收益率 vs SPY / QQQ（下方为水下回撤）</p></div>
               <Segmented label="曲线类型" value={curve} onChange={setCurve}
                 options={[{ value: 'return', label: '累计收益 %' }, { value: 'networth', label: '净值 $' }]} />
             </div>
             {data.equity.length < 2
-              ? <Empty title="净值曲线需要至少两个估值日">先在「交易数据」录入入金与买入流水。</Empty>
+              ? <Empty art title="净值曲线需要至少两个估值日">先在「交易数据」录入入金与买入流水。</Empty>
               : <EquityChart points={data.equity} mode={curve} zen={zen} />}
           </article>
           <article className="pf-card">
@@ -115,7 +115,7 @@ function num(value: string | null): number | null {
 }
 
 function EquityChart({ points, mode, zen }: { points: StockEquityPoint[]; mode: CurveMode; zen: boolean }) {
-  const p = usePalette();
+  const p = usePalette(true);
   const option = useMemo(() => {
     const dates = points.map((pt) => pt.date);
     const showMoney = mode === 'networth';
@@ -133,9 +133,10 @@ function EquityChart({ points, mode, zen }: { points: StockEquityPoint[]; mode: 
     };
     const axis = axisBase(p);
     const top = showMoney
-      ? [{ name: '组合净值', type: 'line', data: points.map((pt) => num(pt.net_worth)), showSymbol: false, smooth: false, lineStyle: { width: 2, color: p.accent }, itemStyle: { color: p.accent }, areaStyle: { color: p.accent, opacity: .08 } }]
+      ? [{ name: '组合净值', type: 'line', data: points.map((pt) => num(pt.net_worth)), showSymbol: false, smooth: false, lineStyle: { width: 2, color: p.accent }, itemStyle: { color: p.accent }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `${p.accent}55` }, { offset: 1, color: `${p.accent}00` }] } } }]
       : [
-        { name: '组合', type: 'line', data: points.map((pt) => num(pt.portfolio_return_pct)), showSymbol: false, lineStyle: { width: 2.2, color: p.accent }, itemStyle: { color: p.accent } },
+        { name: '组合', type: 'line', data: points.map((pt) => num(pt.portfolio_return_pct)), showSymbol: false, lineStyle: { width: 2.2, color: p.accent }, itemStyle: { color: p.accent },
+          areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `${p.accent}55` }, { offset: 1, color: `${p.accent}00` }] } } },
         { name: 'SPY', type: 'line', data: points.map((pt) => num(pt.spy_return_pct)), showSymbol: false, connectNulls: true, lineStyle: { width: 1.4, type: 'dashed', color: p.spy }, itemStyle: { color: p.spy } },
         { name: 'QQQ', type: 'line', data: points.map((pt) => num(pt.qqq_return_pct)), showSymbol: false, connectNulls: true, lineStyle: { width: 1.4, type: 'dashed', color: p.qqq }, itemStyle: { color: p.qqq } },
       ];

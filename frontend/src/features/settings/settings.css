@@ -1,9 +1,9 @@
 /* Settings center. Shared pf-* primitives come from features/stocks/stocks.css. */
 
-.st-tabs { display: inline-flex; gap: .15rem; padding: .2rem; overflow-x: auto; border-radius: var(--radius-sm); background: var(--seg-track); scroll-snap-type: inline proximity; scrollbar-width: thin; justify-self: start; max-inline-size: 100%; }
-.st-tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: .45rem; padding: .45rem .95rem; font-size: .84rem; font-weight: 600; color: var(--quiet); scroll-snap-align: start; border-radius: .5rem; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.st-tabs { display: inline-flex; gap: .15rem; padding: .2rem; overflow-x: auto; border-radius: 999px; background: var(--seg-track); scroll-snap-type: inline proximity; scrollbar-width: thin; justify-self: start; max-inline-size: 100%; }
+.st-tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: .45rem; padding: .45rem .95rem; font-size: .84rem; font-weight: 600; color: var(--quiet); scroll-snap-align: start; border-radius: 999px; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
 .st-tabs [role="tab"]:hover { color: var(--text); }
-.st-tabs [role="tab"][aria-selected="true"] { color: var(--accent); background: var(--seg-on); box-shadow: var(--seg-shadow); }
+.st-tabs [role="tab"][aria-selected="true"] { color: var(--on-seg); background: var(--seg-on); box-shadow: var(--seg-shadow); }
 .st-panel { display: grid; gap: 1rem; min-inline-size: 0; }
 
 .st-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem 1rem; padding: .8rem 0; border-block-end: 1px solid var(--border); }
@@ -42,6 +42,19 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
 .st-image-drop:focus-within, .st-image-drop:hover { outline-color: var(--accent-line); }
 .st-image-drop img { max-block-size: 12rem; inline-size: auto; max-inline-size: 100%; border-radius: .4rem; justify-self: start; }
 
+/* Local engine telemetry: ascii.rest uptime-bar glyphs over the real /health probe. */
+.st-engine { display: grid; gap: .45rem; margin-block-end: .8rem; padding: .75rem 1rem; border-radius: var(--radius-sm); background: var(--sunken); font-family: var(--font-mono); font-size: .72rem; color: var(--quiet); }
+.st-engine-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.1rem; }
+.st-engine-state { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; letter-spacing: .05em; color: var(--muted); }
+.st-engine-state i { inline-size: .45rem; block-size: .45rem; border-radius: 50%; background: currentColor; }
+.st-engine-state.is-online { color: var(--positive); }
+.st-engine-state.is-offline { color: var(--negative); }
+.st-engine-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+.st-engine-strip > span { font-family: var(--font-art); font-size: 1rem; line-height: 1; letter-spacing: 0; white-space: pre; }
+.st-engine-strip .is-ok { color: var(--positive); }
+.st-engine-strip .is-bad { color: var(--negative); }
+.st-engine-strip .is-empty { color: var(--border-strong); }
+.st-engine-strip small { font-size: .7rem; }
 .st-tree { font-family: var(--font-mono); font-size: .78rem; line-height: 1.7; color: var(--muted); background: var(--sunken); border-radius: var(--radius-sm); padding: .8rem 1rem; white-space: pre; overflow-x: auto; }
 .st-steps { display: grid; gap: .4rem; padding-inline-start: 1.1rem; font-size: .82rem; color: var(--muted); list-style: decimal; }
 .st-steps strong { color: var(--text); }

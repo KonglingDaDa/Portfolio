@@ -115,12 +115,12 @@ func TestPrefsRoundTripAndExplicitFailures(t *testing.T) {
 	srv := newLedgerServer(t)
 	const path = c.APIPrefix + "/settings/app-prefs"
 	read := func() c.AppPrefs { return decode[c.AppPrefs](t, exchange(t, srv, http.MethodGet, path, "", nil, 200)) }
-	want := c.AppPrefs{Theme: c.ThemeDark, Unit: c.UnitUSD, ShowStocksSection: true}
+	want := c.AppPrefs{Theme: c.ThemeLight, Unit: c.UnitUSD, ShowStocksSection: true}
 	if got := read(); got != want {
 		t.Fatalf("initial prefs: %+v", got)
 	}
-	want = c.AppPrefs{Theme: c.ThemeLight, Unit: c.UnitR, ZenMode: true}
-	body := exchange(t, srv, http.MethodPatch, path, `{"theme":"light","unit":"R","show_stocks_section":false,"zen_mode":true}`, map[string]string{"Origin": srv.URL, "Sec-Fetch-Site": "same-origin"}, 200)
+	want = c.AppPrefs{Theme: c.ThemeDark, Unit: c.UnitR, ZenMode: true}
+	body := exchange(t, srv, http.MethodPatch, path, `{"theme":"dark","unit":"R","show_stocks_section":false,"zen_mode":true}`, map[string]string{"Origin": srv.URL, "Sec-Fetch-Site": "same-origin"}, 200)
 	if got := decode[c.AppPrefs](t, body); got != want {
 		t.Fatalf("patched prefs: %+v", got)
 	}

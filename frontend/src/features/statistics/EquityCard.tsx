@@ -58,7 +58,10 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) 
 
     const common = { priceLineVisible: false, lastValueVisible: !hidden };
     if (mode === 'cumulative') {
-      const actual = chart.addSeries(LineSeries, { ...common, color: colors.positive, lineWidth: 2, title: '' });
+      // Hero card: the realised curve is a matrix-green area fading into the obsidian ground.
+      const actual = chart.addSeries(AreaSeries, {
+        ...common, lineColor: colors.positive, lineWidth: 2, topColor: alpha(colors.positive, 0.34), bottomColor: alpha(colors.positive, 0.01), title: '',
+      });
       const filtered = chart.addSeries(LineSeries, { ...common, color: colors.violet, lineWidth: 2, lineStyle: LineStyle.Dashed });
       actual.setData(equity.map((p, i) => ({ time: t(i), value: num(p.actual) ?? 0 })));
       filtered.setData(equity.map((p, i) => ({ time: t(i), value: num(p.filtered) ?? 0 })));
@@ -111,7 +114,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) 
 
   const isEmpty = mode === 'daily' ? daily.length === 0 : equity.length === 0;
   return (
-    <section className="ix-card ix-equity" aria-labelledby="ix-equity-title">
+    <section className="ix-card ix-equity hero-scope" aria-labelledby="ix-equity-title">
       <div className="ix-card-head">
         <div>
           <h2 id="ix-equity-title"><Activity size={17} aria-hidden="true" />收益曲线</h2>
@@ -132,7 +135,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) 
         {summary.diff && <span className={`ix-diff ${toneClass(summary.diff)}`}>差额 {fmtUnit(summary.diff, unit, zen)}</span>}
       </div>}
       <div className="ix-chart-host" ref={host}>
-        {isEmpty && <Empty title="暂无可绘制的交易序列">{unit === 'R' ? '当前筛选下没有有效 R 单；可切换到 $ 或补填初始止损。' : '当前筛选下还没有已平仓交易。'}</Empty>}
+        {isEmpty && <Empty art title="暂无可绘制的交易序列">{unit === 'R' ? '当前筛选下没有有效 R 单；可切换到 $ 或补填初始止损。' : '当前筛选下还没有已平仓交易。'}</Empty>}
         {hover && <div className="ix-tip" style={{ insetInlineStart: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 190), insetBlockStart: Math.max(hover.y - 40, 4) }} aria-hidden="true">
           <strong>{hover.title}</strong>
           {hover.rows.map(([k, v, cls]) => <span key={k}><em>{k}</em><b className={cls}>{v}</b></span>)}

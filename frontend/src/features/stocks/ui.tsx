@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Inbox, X, XCircle } from 'lucide-react';
+import { AsciiStandby } from '../../components/ascii/AsciiStandby';
 import './stocks.css';
 
 // Shared feature primitives for the stock section and the settings center.
@@ -52,10 +53,12 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({ title, children, art }: { title: string; children?: ReactNode;
+  /** An empty chart: ascii.rest standby candles instead of the inbox icon. */
+  art?: boolean }) {
   return (
     <div className="pf-empty">
-      <Inbox size={26} aria-hidden="true" />
+      {art ? <AsciiStandby caption="ASCII · NAV SERIES STANDBY" seed={9} slots={16} height={10} /> : <Inbox size={26} aria-hidden="true" />}
       <strong>{title}</strong>
       {children}
     </div>

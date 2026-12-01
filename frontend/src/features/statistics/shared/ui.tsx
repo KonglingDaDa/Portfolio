@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Inbox, Loader2, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { AsciiStandby } from '../../../components/ascii/AsciiStandby';
 import type { Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
 import { adherenceLabel, directionLabel } from './labels';
 
@@ -43,10 +44,13 @@ export function Loading({ label = '正在读取…' }: { label?: string }) {
   return <p className="ix-loading" role="status"><Loader2 size={16} aria-hidden="true" className="ix-spin" />{label}</p>;
 }
 
-export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+export function Empty({ title, children, action, art }: { title: string; children?: ReactNode; action?: ReactNode;
+  /** An empty chart: show the ascii.rest standby candles instead of the inbox icon. */
+  art?: boolean }) {
   return (
-    <div className="ix-empty">
-      <span className="ix-empty-icon"><Inbox size={20} aria-hidden="true" /></span>
+    <div className={`ix-empty${art ? ' ix-empty-art' : ''}`}>
+      {art ? <AsciiStandby caption="ASCII · NO SERIES IN RANGE · STANDBY" seed={5} slots={16} height={10} />
+        : <span className="ix-empty-icon"><Inbox size={20} aria-hidden="true" /></span>}
       <strong>{title}</strong>
       {children && <p>{children}</p>}
       {action}

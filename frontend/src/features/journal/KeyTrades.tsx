@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpenText, ChevronDown, ChevronUp, ExternalLink, ImagePlus, Languages, Loader2, Maximize2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { AsciiStandby } from '../../components/ascii/AsciiStandby';
 import { api, attachmentURL } from '../../contracts/api';
 import type { RedLineResult, ReferenceReview, TradeDetail } from '../../contracts/types';
 import { addDecimals, durationText, etClock, minutesBetween, money, numText, rText, toneClass } from './format';
@@ -41,8 +42,11 @@ function ChartSlot({ label, attachmentId, onChange, onZoom, compact = false }: C
           <button type="button" className="jr-chip-btn" onClick={() => onChange(null)}><Trash2 size={14} aria-hidden="true" />移除</button>
         </div>
       </>
-      : <button type="button" className="jr-dropzone" onClick={() => input.current?.click()} disabled={busy}>
-        {busy ? <><Loader2 className="jr-spin" size={18} aria-hidden="true" />上传中…</> : <><ImagePlus size={20} aria-hidden="true" />点击上传，或选中此框后 Ctrl+V / ⌘V 粘贴{label}</>}
+      : <button type="button" className="jr-dropzone jr-dropzone-ascii" onClick={() => input.current?.click()} disabled={busy}>
+        {busy ? <span className="jr-dropzone-text"><Loader2 className="jr-spin" size={18} aria-hidden="true" />上传中…</span> : <>
+          <AsciiStandby decorative caption="ASCII · 5M PA FEED STANDBY · NO CHART" />
+          <span className="jr-dropzone-text"><ImagePlus size={18} aria-hidden="true" />点击上传，或选中此框后 Ctrl+V / ⌘V 粘贴{label}</span>
+        </>}
       </button>}
     <input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void attach(file); }} />
@@ -135,7 +139,7 @@ export function ReferenceCharts({ reference, onChange, day, onZoom }: {
 }) {
   const [readerOpen, setReaderOpen] = useState(false);
   const hasExternal = Boolean(reference.ref_chart_attachment_id || reference.ref_english_text.trim() || reference.ref_chinese_translation.trim());
-  return <div className={`jr-charts${hasExternal ? '' : ' is-solo'}`}>
+  return <div className="jr-charts">
     <figure className="jr-chart-card">
       <figcaption><strong>My Review</strong><span className="jr-muted">我的复盘主图</span></figcaption>
       <ChartSlot label="My Review 复盘主图" attachmentId={reference.my_chart_attachment_id}
@@ -152,12 +156,19 @@ export function ReferenceCharts({ reference, onChange, day, onZoom }: {
             <img src={attachmentURL(reference.ref_chart_attachment_id)} alt="外部参考复盘图" loading="lazy" decoding="async" />
             <span className="jr-zoom-hint"><BookOpenText size={14} aria-hidden="true" />图文对照</span>
           </button>
-          : <button type="button" className="jr-dropzone" onClick={() => setReaderOpen(true)}>已有解说文本，点此补参考图或阅读</button>}
+          : <button type="button" className="jr-dropzone jr-dropzone-ascii" onClick={() => setReaderOpen(true)}>
+            <AsciiStandby decorative seed={11} caption="ASCII · BTC REVIEW CHART MISSING" />
+            <span className="jr-dropzone-text"><BookOpenText size={16} aria-hidden="true" />已有解说文本，点此补参考图或阅读</span>
+          </button>}
         {reference.ref_chinese_translation && <p className="jr-ref-excerpt">{paragraphs(reference.ref_chinese_translation)[0]}</p>}
       </figure>
-      : <button type="button" className="jr-ref-add" onClick={() => setReaderOpen(true)}>
-        <Plus size={15} aria-hidden="true" />添加外部参考复盘（BTC 标注图 / 英文解说 → AI 双语对照）
-      </button>}
+      : <figure className="jr-chart-card">
+        <figcaption><strong>External Review</strong><span className="jr-muted">BTC 参考复盘 · 本日未添加</span></figcaption>
+        <button type="button" className="jr-dropzone jr-dropzone-ascii" onClick={() => setReaderOpen(true)}>
+          <AsciiStandby decorative seed={11} caption="ASCII · BTC REVIEW FEED STANDBY" />
+          <span className="jr-dropzone-text"><Plus size={15} aria-hidden="true" />添加外部参考复盘（BTC 标注图 / 英文解说 → AI 双语对照）</span>
+        </button>
+      </figure>}
     <BilingualReader open={readerOpen} onClose={() => setReaderOpen(false)} reference={reference} onChange={onChange} day={day} onZoom={onZoom} />
   </div>;
 }

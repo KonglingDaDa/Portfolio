@@ -6,6 +6,7 @@ import type {
 } from '../../contracts/types';
 import { decimalSign, magnitude, money, numText, pctText, rText, toneClass } from './format';
 import { describeError, isAbort, RED_LINE_META } from './labels';
+import { meter } from '../../components/ascii/glyphs';
 import { NoteEditor } from './NoteEditor';
 import { GradeSeal, Notice } from './ui';
 
@@ -131,7 +132,8 @@ export function OverviewSection({ overview, onChange, review, zen }: {
           <header><Gauge size={15} aria-hidden="true" /><span className="jr-diag-tag">EXECUTION</span><span>执行质量</span></header>
           <p className="jr-diag-line"><GradeSeal grade={overview.daily_grade === 'NONE' ? review.discipline.suggested_grade : overview.daily_grade} />
             <span>A {dist.a} · B {dist.b} · C {dist.c} · F {dist.f}{dist.none ? ` · 未评 ${dist.none}` : ''}</span></p>
-          <p className="jr-diag-line"><span>红线合规率 {pctText(review.discipline.compliance_rate, 0)}</span></p>
+          <p className="jr-diag-line"><span>红线合规率 {pctText(review.discipline.compliance_rate, 0)}</span>
+            <span className="jr-term-meter" aria-hidden="true">{meter(complianceRatio(review.discipline.compliance_rate), 14)}</span></p>
         </article>
       </div>
     </div>
@@ -147,6 +149,17 @@ export function OverviewSection({ overview, onChange, review, zen }: {
         onChange={(next) => onChange({ ...overview, market_phases: overview.market_phases.map((entry, i) => i === index ? next : entry) })}
         onRemove={() => onChange({ ...overview, market_phases: overview.market_phases.filter((_, i) => i !== index) })} />)}</ol>}
   </>;
+}
+
+const complianceRatio = (rate: string | null) => rate == null ? 0 : Math.min(100, Math.max(0, Number.parseFloat(rate))) / 100;
+
+/** One uptime-bar cell per trade in entry order (ascii.rest uptime-bar look): green kept every red line, red touched one. */
+function TradeLineStrip({ trades, violated }: { trades: TradeDetail[]; violated: Set<string> }) {
+  const bad = trades.filter((trade) => violated.has(trade.id)).length;
+  return <p className="jr-uptime" role="img" aria-label={`逐笔红线状态：${trades.length - bad} 笔合规，${bad} 笔触线`}>
+    <span className="jr-uptime-cells" aria-hidden="true">{trades.map((trade) => <span key={trade.id} className={violated.has(trade.id) ? 'is-bad' : 'is-ok'}>█</span>)}</span>
+    <small aria-hidden="true">逐笔红线 · 按入场顺序</small>
+  </p>;
 }
 
 /* ---------------- 03 EXECUTION ---------------- */
@@ -178,6 +191,7 @@ export function ExecutionSection({ execution, onChange, review, onFocusTrade }: 
         <b>{pctText(rate, 0)}</b>
       </div>
       <p className="jr-muted">{review.trades.length - violatedCount} / {review.trades.length} 笔未触碰硬性红线</p>
+      {review.trades.length > 0 && <TradeLineStrip trades={review.trades} violated={new Set(review.discipline.red_lines.flatMap((line) => line.trade_i_ds))} />}
     </div>
     <div className="jr-exec-right">
       <div className="jr-subhead">

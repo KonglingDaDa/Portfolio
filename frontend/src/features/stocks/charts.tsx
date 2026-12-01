@@ -18,24 +18,37 @@ function subscribeTheme(listener: () => void) {
 }
 const readTheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 
-/** Chart colors follow the global CSS tokens and update when the theme attribute flips. */
-export function usePalette(): Palette {
+/**
+ * Chart colors follow the global CSS tokens and update when the theme attribute flips.
+ * `hero` reads the obsidian hero-card tokens (--hero-*) for the one dark focal chart.
+ */
+export function usePalette(hero = false): Palette {
   const theme = useSyncExternalStore(subscribeTheme, readTheme);
   return useMemo(() => {
     const css = getComputedStyle(document.documentElement);
     const v = (name: string) => css.getPropertyValue(name).trim();
     const dark = theme === 'dark';
+    if (hero) {
+      return {
+        theme: 'dark',
+        text: v('--hero-text'), muted: v('--hero-muted'), quiet: v('--hero-quiet'), border: v('--hero-border'), surface: v('--hero-bg'), raised: v('--hero-raised'),
+        accent: v('--hero-line'), positive: v('--hero-line'), negative: v('--hero-negative'), warning: v('--hero-warning'),
+        spy: v('--hero-compare'), qqq: '#e3c26b',
+        series: ['#18c964', '#7c8bff', '#e3c26b', '#5fd4e6', '#ff6b5e', '#c3a5ff', '#a9b4c4'],
+      };
+    }
     return {
       theme,
       text: v('--text'), muted: v('--muted'), quiet: v('--quiet'), border: v('--border'), surface: v('--surface'), raised: v('--raised'),
       accent: v('--accent'), positive: v('--positive'), negative: v('--negative'), warning: v('--warning'),
-      spy: dark ? '#8fb8f0' : '#2f5ea8',
-      qqq: dark ? '#bda9f5' : '#6447b8',
+      spy: dark ? '#8b9bff' : '#3d52d5',
+      qqq: dark ? '#e8b65a' : '#8a5a00',
+      // Allocation series: obsidian/cobalt/emerald family first, then distinct cool and warm hues.
       series: dark
-        ? ['#6cca99', '#8fb8f0', '#e3bc72', '#bda9f5', '#ef9283', '#7fd0d6', '#c3cf7d', '#eaa7c4', '#a8b6ad']
-        : ['#1e7a4e', '#2f5ea8', '#8a5a10', '#6447b8', '#a8321f', '#1d6f7a', '#5c6b16', '#9b3d6a', '#5c6a62'],
+        ? ['#1ed760', '#6e82ff', '#e8b65a', '#5fd4e6', '#f2645a', '#a99bff', '#c3cf7d', '#f28b98', '#a3aebf']
+        : ['#11151c', '#3d52d5', '#0b9d55', '#0e7c8c', '#c62f25', '#8a5a00', '#5b47c9', '#a3263a', '#8792a6'],
     };
-  }, [theme]);
+  }, [theme, hero]);
 }
 
 /** Shared tooltip chrome so tooltips match the active theme. */

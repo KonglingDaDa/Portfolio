@@ -1,11 +1,11 @@
 /* Entry page */
-.ix-tabs { display: inline-flex; gap: .15rem; padding: .2rem; border-radius: var(--radius-sm); background: var(--seg-track); overflow-x: auto; justify-self: start; max-inline-size: 100%; }
+.ix-tabs { display: inline-flex; gap: .15rem; padding: .2rem; border-radius: 999px; background: var(--seg-track); overflow-x: auto; justify-self: start; max-inline-size: 100%; }
 .ix-tabs [role="tab"] {
-  display: inline-flex; align-items: center; gap: .45rem; padding: .45rem 1rem; flex: none; border-radius: .5rem;
+  display: inline-flex; align-items: center; gap: .45rem; padding: .45rem 1rem; flex: none; border-radius: 999px;
   color: var(--quiet); font-size: .86rem; font-weight: 600; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 .ix-tabs [role="tab"]:hover { color: var(--text); }
-.ix-tabs [role="tab"][aria-selected="true"] { color: var(--accent); background: var(--seg-on); box-shadow: var(--seg-shadow); }
+.ix-tabs [role="tab"][aria-selected="true"] { color: var(--on-seg); background: var(--seg-on); box-shadow: var(--seg-shadow); }
 
 .ix-entry { display: grid; gap: 1rem; }
 .ix-edit-banner { justify-content: space-between; }
@@ -25,7 +25,7 @@
 .ix-instbar div { display: grid; gap: .1rem; }
 .ix-instbar dt { font-size: .72rem; color: color-mix(in oklab, var(--accent) 70%, var(--text)); font-weight: 550; }
 .ix-instbar dd { font-size: .88rem; font-weight: 600; display: flex; align-items: baseline; gap: .35rem; }
-.ix-instbar dd small { font-size: .74rem; color: var(--muted); font-weight: 500; }
+.ix-instbar dd small { font-size: .74rem; color: color-mix(in oklab, var(--accent) 45%, var(--text)); font-weight: 500; }
 .ix-instbar.is-unknown { background: var(--ix-warn-bg); color: var(--warning); font-size: .84rem; }
 
 .ix-switch { display: inline-flex; align-items: center; gap: .5rem; font-size: .82rem; font-weight: 600; color: var(--text); cursor: pointer; }
@@ -58,6 +58,8 @@
 .ix-drop.is-over { outline-color: var(--accent); background: var(--accent-bg); }
 .ix-drop-empty { inline-size: 100%; display: grid; justify-items: center; gap: .25rem; padding: 1.2rem .8rem; color: var(--muted); font-size: .8rem; }
 .ix-drop-empty svg { color: var(--accent); }
+.ix-drop-empty .ascii-standby { margin-block-end: .55rem; }
+.ix-drop:hover .ascii-art { color: var(--muted); }
 .ix-drop-empty b { color: var(--text); font-weight: 680; }
 .ix-drop-empty small { color: var(--quiet); font-size: .75rem; }
 .ix-shot { margin: 0; padding: .45rem; display: grid; gap: .35rem; }

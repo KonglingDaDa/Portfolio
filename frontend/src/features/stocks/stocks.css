@@ -41,6 +41,9 @@ input[type="checkbox"] { accent-color: var(--accent); inline-size: 1rem; block-s
 .pf-kpi strong { display: block; font-size: clamp(1.3rem, 2vw, 1.65rem); font-weight: 650; letter-spacing: -.015em; line-height: 1.2; margin-block: .5rem .3rem; overflow-wrap: anywhere; }
 .pf-kpi small { display: block; font-size: .76rem; color: var(--quiet); }
 .pf-grid-main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; }
+/* Obsidian hero card: the chart grows to the row height set by its white neighbour. */
+.pf-hero { display: flex; flex-direction: column; padding: 1.35rem 1.45rem 1.25rem; }
+.pf-hero > .pf-chart { flex: 1 1 auto; min-block-size: 22rem; }
 .pf-stack { display: grid; gap: .6rem; }
 .pf-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 @container (width < 60rem) { .pf-grid-main, .pf-grid-2 { grid-template-columns: minmax(0, 1fr); } }
@@ -68,10 +71,10 @@ input[type="checkbox"] { accent-color: var(--accent); inline-size: 1rem; block-s
 .pf-notice--info svg { color: var(--accent); }
 
 /* Segmented control (aria-pressed buttons) */
-.pf-seg { display: inline-flex; padding: .2rem; gap: .15rem; border-radius: var(--radius-sm); background: var(--seg-track); }
-.pf-seg button { padding: .32rem .75rem; border-radius: .5rem; font-size: .8rem; font-weight: 600; color: var(--quiet); white-space: nowrap; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.pf-seg { display: inline-flex; padding: .2rem; gap: .15rem; border-radius: 999px; background: var(--seg-track); }
+.pf-seg button { padding: .32rem .8rem; border-radius: 999px; font-size: .8rem; font-weight: 600; color: var(--quiet); white-space: nowrap; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
 .pf-seg button:hover { color: var(--text); }
-.pf-seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--accent); box-shadow: var(--seg-shadow); }
+.pf-seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--on-seg); box-shadow: var(--seg-shadow); }
 
 /* Tables: a standalone region is a card; inside a card or dialog it goes flat. */
 .pf-table-wrap { overflow: auto; max-inline-size: 100%; max-block-size: min(70vh, 44rem); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }

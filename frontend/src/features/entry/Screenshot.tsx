@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import { ImagePlus, Loader2, X } from 'lucide-react';
+import { AsciiStandby } from '../../components/ascii/AsciiStandby';
 import { api } from '../../contracts/api';
 import type { Attachment } from '../../contracts/types';
 import { errorText } from '../statistics/shared/hooks';
@@ -78,6 +79,7 @@ export function ScreenshotDrop({ shot, onFile, onClear }: { shot: ShotState; onF
             <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" onClick={onClear} aria-label="移除截图"><X size={14} aria-hidden="true" /></button>
           </figcaption>
         </figure> : <button type="button" className="ix-drop-empty" onClick={() => input.current?.click()}>
+          <AsciiStandby decorative seed={7} slots={13} height={9} caption="ASCII · 5M PA FEED · AWAITING CHART" />
           <ImagePlus size={20} aria-hidden="true" /><b>粘贴或拖入 K 线截图</b><small>支持 PNG / JPG / WebP</small>
         </button>}
         <input ref={input} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />

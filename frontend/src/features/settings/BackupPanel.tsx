@@ -5,6 +5,7 @@ import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
 import type { BackupRestoreResult } from '../../contracts/types';
 import { dateTime, errorText } from '../stocks/lib/format';
+import { EngineStatus } from './EngineStatus';
 import { reloadStockAccounts } from '../stocks/lib/hooks';
 import { Modal, Notice, saveBlob } from '../stocks/ui';
 
@@ -76,6 +77,7 @@ export function BackupPanel() {
     <>
       <article className="pf-card">
         <div className="pf-card-head"><div><h2>本地单真源数据目录</h2><p>所有数据只存在本机这一个目录里，没有云端副本。</p></div></div>
+        <EngineStatus />
         <figure aria-label="数据目录结构"><pre className="st-tree">{tree}</pre></figure>
         <div style={{ marginBlockStart: '.9rem', display: 'grid', gap: '.5rem' }}>
           <h3 className="pf-section-title">Windows ↔ Mac 迁移与网盘同步</h3>

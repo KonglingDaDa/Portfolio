@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun } from 'lucide-react';
 import { useAppShell } from './AppShellContext';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
+import { QuantPulse } from './QuantPulse';
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { page, prefs, prefsReady, savingPrefs, updatePrefs, workbooks, workbookId, setWorkbookId,
@@ -50,6 +51,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <p>股票投资</p>
             <ul>{stockPages.map(renderLink)}</ul>
           </div>}
+        </nav>
+        <QuantPulse />
+        <nav className="main-navigation nav-foot" aria-label="设置入口">
           <ul className="nav-bottom">{renderLink(settingsPage)}</ul>
         </nav>
       </aside>
