@@ -792,6 +792,7 @@ export interface StockFilter {
   account_id?: string;
   date_from?: string;
   date_to?: string;
+  benchmark?: string;
 }
 
 export interface StockLotUse {

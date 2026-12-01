@@ -2,15 +2,87 @@ package stocks
 
 import (
 	"math"
+	"time"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
 )
 
-const (
-	tradingDaysPerYear = 252
-	maxSessionGapDays  = 5 // covers weekends and exchange holiday long weekends
-)
+const tradingDaysPerYear = 252
+
+func easterSunday(year int) time.Time {
+	a := year % 19
+	b, cRem := year/100, year%100
+	d, e := b/4, b%4
+	f := (b + 8) / 25
+	g := (b - f + 1) / 3
+	h := (19*a + b - d - g + 15) % 30
+	i, k := cRem/4, cRem%4
+	l := (32 + 2*e + 2*i - h - k) % 7
+	m := (a + 11*h + 22*l) / 451
+	month := (h + l - 7*m + 114) / 31
+	day := ((h + l - 7*m + 114) % 31) + 1
+	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+}
+
+func observedHoliday(year int, month time.Month, day int) time.Time {
+	d := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	switch d.Weekday() {
+	case time.Saturday:
+		return d.AddDate(0, 0, -1)
+	case time.Sunday:
+		return d.AddDate(0, 0, 1)
+	default:
+		return d
+	}
+}
+
+func isNYSEMarketOpen(d time.Time) bool {
+	wd := d.Weekday()
+	if wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	y, m, day := d.Date()
+	// New Year's Day (NYSE does not close Dec 31 when Jan 1 is Saturday; Sunday Jan 1 is observed Jan 2)
+	if m == time.January && (day == 1 || (day == 2 && wd == time.Monday)) {
+		return false
+	}
+	if (m == time.January || m == time.February) && wd == time.Monday && day >= 15 && day <= 21 {
+		return false // MLK Jr. Day & Presidents' Day
+	}
+	if m == time.May && wd == time.Monday && day >= 25 {
+		return false // Memorial Day
+	}
+	if y >= 2022 && d.Equal(observedHoliday(y, time.June, 19)) {
+		return false // Juneteenth
+	}
+	if d.Equal(observedHoliday(y, time.July, 4)) {
+		return false // Independence Day
+	}
+	if m == time.September && wd == time.Monday && day <= 7 {
+		return false // Labor Day
+	}
+	if m == time.November && wd == time.Thursday && day >= 22 && day <= 28 {
+		return false // Thanksgiving Day
+	}
+	if d.Equal(observedHoliday(y, time.December, 25)) {
+		return false // Christmas Day
+	}
+	goodFriday := easterSunday(y).AddDate(0, 0, -2)
+	return !d.Equal(goodFriday)
+}
+
+func consecutiveSessions(d0, d1 time.Time) bool {
+	if !d1.After(d0) || d1.Sub(d0) > 6*24*time.Hour {
+		return false
+	}
+	for mid := d0.AddDate(0, 0, 1); mid.Before(d1); mid = mid.AddDate(0, 0, 1) {
+		if isNYSEMarketOpen(mid) {
+			return false
+		}
+	}
+	return true
+}
 
 type riskPoint struct {
 	date  string
@@ -46,8 +118,7 @@ func (s riskSeries) dailyReturns() (out []riskReturn, complete bool) {
 			complete = false
 			continue
 		}
-		gapDays := int(math.Round(d1.Sub(d0).Hours() / 24))
-		if gapDays < 1 || gapDays > maxSessionGapDays {
+		if !consecutiveSessions(d0, d1) {
 			complete = false
 			continue
 		}

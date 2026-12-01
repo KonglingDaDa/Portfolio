@@ -184,6 +184,7 @@ type StockFilter struct {
 	AccountID *string `json:"account_id,omitempty"`
 	DateFrom  *string `json:"date_from,omitempty"`
 	DateTo    *string `json:"date_to,omitempty"`
+	Benchmark *string `json:"benchmark,omitempty"`
 }
 
 type StockEquityPoint struct {

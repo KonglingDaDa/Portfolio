@@ -270,6 +270,19 @@ func TestRiskAndAssetClassThresholdsFollowStockPrefs(t *testing.T) {
 	if sparse.Risk[0].VolatilityPct != nil || sparse.Risk[0].Sharpe != nil || sparse.Risk[0].Beta != nil {
 		t.Fatalf("sparse quotes must not fabricate daily vol/sharpe/beta: %+v", sparse.Risk[0])
 	}
+
+	// 1b. Every-other-weekday quotes (Mon/Wed/Fri 100/110/99, skipping open Tue/Thu):
+	// gapDays is 2, yet open sessions were missed, so daily dispersion/BestDay must stay nil.
+	mwfAPI := stockAPI(t, nil, at("2026-06-08"))
+	add(t, mwfAPI, testActivity("DEPOSIT", "2026-06-01", "2000"))
+	add(t, mwfAPI, trade("BUY", "2026-06-01", "SPY", "10", "100", "-1000", "0"))
+	for i, day := range []string{"2026-06-01", "2026-06-03", "2026-06-05"} {
+		putPrice(t, mwfAPI, "SPY", day, []string{"100", "110", "99"}[i])
+	}
+	mwf := req[c.StockPerformance](t, mwfAPI, "GET", "/performance", nil, 200)
+	if mwf.Risk[0].ObservedDays != 0 || mwf.Risk[0].VolatilityPct != nil || mwf.Risk[0].BestDayPct != nil {
+		t.Fatalf("Mon/Wed/Fri skipped open Tue/Thu but fabricated daily risk: %+v", mwf.Risk[0])
+	}
 	if sparse.Risk[1].DrawdownRecovery == nil || *sparse.Risk[1].DrawdownRecovery != "2026-04-02" {
 		t.Fatalf("expected drawdown recovery on 2026-04-02: %+v", sparse.Risk[1])
 	}
@@ -305,6 +318,11 @@ func TestRiskAndAssetClassThresholdsFollowStockPrefs(t *testing.T) {
 	if normal.Risk[0].CAGRPct == nil || normal.Risk[0].Calmar == nil || normal.Risk[0].VolatilityPct == nil || normal.Risk[0].Sharpe == nil || normal.Risk[0].Beta == nil {
 		t.Fatalf("complete daily risk = %+v", normal.Risk[0])
 	}
+	qqqOverride := req[c.StockPerformance](t, m, "GET", "/performance?benchmark=QQQ", nil, 200)
+	if qqqOverride.Risk[0].Beta == nil || normal.Risk[0].Beta.Equal(qqqOverride.Risk[0].Beta.Decimal) {
+		t.Fatalf("query benchmark=QQQ did not recompute relative beta: spy=%v qqq=%v", normal.Risk[0].Beta, qqqOverride.Risk[0].Beta)
+	}
+	req[c.ErrorResponse](t, m, "GET", "/performance?benchmark=DIA", nil, 400)
 	const payload = `{"concentration_pct":"18","etf_concentration_pct":null,"stop_alert_pct":"5","target_alert_pct":"3","cash_band_low_pct":"10","cash_band_high_pct":"25","benchmark":"QQQ","risk_free_pct":"5"}`
 	addr := c.APIPrefix + "/settings/stock-prefs"
 	r := httptest.NewRequest("PUT", addr, strings.NewReader(payload))

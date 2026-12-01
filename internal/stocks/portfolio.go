@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -407,9 +408,17 @@ func (s service) overview(w http.ResponseWriter, r *http.Request) {
 	c.WriteJSON(w, 200, v)
 }
 func (s service) performance(w http.ResponseWriter, r *http.Request) {
+	bench := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("benchmark")))
+	if bench != "" && bench != "SPY" && bench != "QQQ" {
+		fail(w, r, invalid("benchmark must be SPY or QQQ"))
+		return
+	}
 	snap, f, ok := s.analytics(w, r)
 	if !ok {
 		return
+	}
+	if bench != "" {
+		snap.prefs.Benchmark = bench
 	}
 	report, err := evaluate(snap, f)
 	if err != nil {
