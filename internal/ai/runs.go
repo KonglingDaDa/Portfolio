@@ -154,7 +154,7 @@ func (s service) saveDayRun(ctx context.Context, in c.DiagnoseDayRequest, sectio
 	}
 	if section != c.DiagnoseSectionAll {
 		var raw, previousHash string
-		err = tx.QueryRowContext(ctx, `SELECT output_json,evidence_hash FROM ai_runs WHERE workbook_id=? AND trading_day=? AND scope='DAY' AND zen_redacted=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, in.WorkbookID, in.TradingDay, out.ZenRedacted).Scan(&raw, &previousHash)
+		err = tx.QueryRowContext(ctx, `SELECT output_json,evidence_hash FROM ai_runs WHERE workbook_id=? AND trading_day=? AND scope='DAY_DIAGNOSIS' AND zen_redacted=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, in.WorkbookID, in.TradingDay, out.ZenRedacted).Scan(&raw, &previousHash)
 		var previous c.DiagnoseDayResponse
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -184,7 +184,7 @@ func (s service) saveDayRun(ctx context.Context, in c.DiagnoseDayRequest, sectio
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,model,prompt_version,evidence_hash,zen_redacted,output_json) VALUES (?,'DAY',?,?,?,'v2',?,?,?)`, out.RunID, in.WorkbookID, in.TradingDay, model, hash, out.ZenRedacted, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,model,prompt_version,evidence_hash,zen_redacted,output_json) VALUES (?,'DAY_DIAGNOSIS',?,?,?,'v2',?,?,?)`, out.RunID, in.WorkbookID, in.TradingDay, model, hash, out.ZenRedacted, string(raw))
 	if err != nil {
 		return err
 	}
