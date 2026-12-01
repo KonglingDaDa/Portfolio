@@ -87,6 +87,34 @@ func percentage(n, d int) *c.Decimal {
 // All evidence is strictly before tradingDay. Empty workbookID selects only
 // LIVE workbooks explicitly included in statistics; SIM/DRILL never leak in.
 func BuildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, workbookID, tradingDay string, symbols []string, queryHint string) (DayHistoryContext, error) {
+	e, err := New("")
+	if err != nil {
+		return DayHistoryContext{}, err
+	}
+	defer e.Close()
+	out, _, _, _, err := e.BuildDayHistoryContextWithMeta(ctx, ledgerDB, workbookID, tradingDay, symbols, queryHint)
+	return out, err
+}
+
+// BuildDayHistoryContextWithMeta uses the same configured search engine as the
+// memory routes; metadata describes actual retrieval, never index capability.
+func (e *Engine) BuildDayHistoryContextWithMeta(ctx context.Context, ledgerDB *sql.DB, workbookID, tradingDay string, symbols []string, queryHint string) (DayHistoryContext, string, bool, string, error) {
+	meta := c.MemorySearchResponse{RetrievalMode: "SQL_TRENDS"}
+	out, err := e.buildDayHistoryContext(ctx, ledgerDB, workbookID, tradingDay, symbols, queryHint, &meta)
+	return out, meta.RetrievalMode, meta.JevUsed, meta.JevDegradedReason, err
+}
+
+func mergeHistorySearchMeta(dst *c.MemorySearchResponse, src c.MemorySearchResponse) {
+	if dst.RetrievalMode != "HYBRID_RRF" {
+		dst.RetrievalMode = src.RetrievalMode
+	}
+	dst.JevUsed = dst.JevUsed || src.JevUsed
+	if src.JevDegradedReason != "" && !strings.Contains(dst.JevDegradedReason, src.JevDegradedReason) {
+		dst.JevDegradedReason = strings.TrimSpace(dst.JevDegradedReason + " " + src.JevDegradedReason)
+	}
+}
+
+func (e *Engine) buildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, workbookID, tradingDay string, symbols []string, queryHint string, meta *c.MemorySearchResponse) (DayHistoryContext, error) {
 	out := DayHistoryContext{WorkbookID: workbookID, BeforeDay: tradingDay, RedLineBreaches: map[string]int{}}
 	if !validDay(tradingDay) {
 		return out, invalid("invalid trading day")
@@ -216,11 +244,6 @@ func BuildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, workbookID, t
 	if query == "" {
 		return out, nil
 	}
-	e, err := New("")
-	if err != nil {
-		return out, err
-	}
-	defer e.Close()
 	previous, _ := time.Parse(time.DateOnly, tradingDay)
 	to := previous.AddDate(0, 0, -1).Format(time.DateOnly)
 	limit := 100
@@ -238,6 +261,7 @@ func BuildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, workbookID, t
 	for offset := 0; ; offset += limit {
 		q.Offset = &offset
 		hits, err := e.Search(ctx, ledgerDB, q)
+		mergeHistorySearchMeta(meta, hits)
 		if err != nil {
 			return out, err
 		}
@@ -259,6 +283,7 @@ func BuildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, workbookID, t
 	five := 5
 	q.Limit = &five
 	hits, err := e.Search(ctx, ledgerDB, q)
+	mergeHistorySearchMeta(meta, hits)
 	if err != nil {
 		return out, err
 	}

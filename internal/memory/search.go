@@ -116,6 +116,10 @@ func eligible(e c.MemoryEntry, q c.MemorySearchQuery, workbooks map[string]bool)
 
 // Search combines lexical and, when compatible vectors exist, exact cosine
 // ranks. External adapters receive only already scoped candidates.
+// ErrRerankerDisabled distinguishes an optional disabled provider from an
+// applied rerank and from a provider failure.
+var ErrRerankerDisabled = errors.New("reranker disabled")
+
 func (e *Engine) Search(ctx context.Context, db *sql.DB, q c.MemorySearchQuery) (c.MemorySearchResponse, error) {
 	out := c.MemorySearchResponse{RetrievalMode: "FTS5_LEXICAL"}
 	if err := validateQuery(q); err != nil {
@@ -212,6 +216,8 @@ func (e *Engine) Search(ctx context.Context, db *sql.DB, q c.MemorySearchQuery) 
 		input := cloneHits(hits[:n])
 		reranked, reason, err := e.rerank(ctx, query, input)
 		switch {
+		case errors.Is(err, ErrRerankerDisabled):
+			// Explicitly disabled: keep lexical/vector order without claiming use.
 		case err != nil:
 			out.JevDegradedReason = "reranker failed: " + err.Error()
 		case reason != "":

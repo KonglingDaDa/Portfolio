@@ -11,7 +11,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-var currencyText = regexp.MustCompile(`(?i)(?:⟦\$:[+-]?[0-9][0-9,]*(?:\.[0-9]+)?⟧|(?:\$|USD\s*)[+-]?[0-9][0-9,]*(?:\.[0-9]+)?|[+-]?[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:美元|美金))`)
+var currencyText = regexp.MustCompile(`(?i)(?:⟦\$:[+-]?[0-9][0-9,]*(?:\.[0-9]+)?⟧|(?:US\$\s*|\$\s*|USD\s*)[+-]?[0-9][0-9,]*(?:\.[0-9]+)?|[+-]?[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:USD\b|美元|美金))`)
+var currencyNumber = regexp.MustCompile(`[+-]?[0-9][0-9,]*(?:\.[0-9]+)?`)
 var rText = regexp.MustCompile(`(?i)[+-]?[0-9]+(?:\.[0-9]+)?\s*R\b`)
 var freeNumber = regexp.MustCompile(`[+-]?[0-9]+(?:\.[0-9]+)?(?:\s*[Rr%％])?`)
 
@@ -180,7 +181,7 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 				if zen {
 					return "[金额已隐藏]"
 				}
-				n := strings.NewReplacer("⟦$:", "", "⟧", "", "$", "", "USD", "", "usd", "", ",", "", "美元", "", "美金", "").Replace(token)
+				n := strings.ReplaceAll(currencyNumber.FindString(token), ",", "")
 				d, e := decimal.NewFromString(strings.TrimSpace(n))
 				if e != nil || !money[d.String()] {
 					invalid = true

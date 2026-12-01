@@ -242,7 +242,7 @@ func ConfirmedLessons(lessons []c.Lesson, provenance map[string]c.AIProvenanceEn
 func Unconfirmed(provenance map[string]c.AIProvenanceEntry, parts ...string) bool {
 	target := strings.Join(parts, ".")
 	for key, p := range provenance {
-		if p.Origin != "ai" || p.Accepted {
+		if !strings.HasPrefix(strings.ToLower(p.Origin), "ai") || p.Accepted {
 			continue
 		}
 		key = strings.Trim(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(key, "/", "."), "[", "."), "]", ""), ".")
@@ -256,17 +256,20 @@ func Unconfirmed(provenance map[string]c.AIProvenanceEntry, parts ...string) boo
 // SyncConfirmedDay is called after a human save commits. Existing source rows
 // are replaced atomically, including deletion when all lessons become drafts.
 func SyncConfirmedDay(ctx context.Context, db *sql.DB, workbookID, tradingDay string) error {
+	return SyncConfirmedDayWithGate(ctx, db, workbookID, tradingDay, nil)
+}
+
+// SyncConfirmedDayWithGate evaluates only confirmed text outside the write
+// transaction, then verifies the source snapshot under SQLite's write lock.
+// A rejected replacement removes the old episode instead of leaving stale text.
+func SyncConfirmedDayWithGate(ctx context.Context, db *sql.DB, workbookID, tradingDay string, gate func(context.Context, string) (bool, error)) error {
 	if !validDay(tradingDay) {
 		return invalid("invalid trading day")
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	const snapshotSQL = `SELECT d.lessons_json,COALESCE(m.ai_provenance_json,'{}'),COALESCE(m.revision,0) FROM daily_reviews d LEFT JOIN daily_review_meta m USING(workbook_id,trading_day) WHERE d.workbook_id=? AND d.trading_day=?`
 	var lessonsJSON, provenanceJSON string
 	var revision int
-	err = tx.QueryRowContext(ctx, `SELECT d.lessons_json,COALESCE(m.ai_provenance_json,'{}'),COALESCE(m.revision,0) FROM daily_reviews d LEFT JOIN daily_review_meta m USING(workbook_id,trading_day) WHERE d.workbook_id=? AND d.trading_day=?`, workbookID, tradingDay).Scan(&lessonsJSON, &provenanceJSON, &revision)
+	err := db.QueryRowContext(ctx, snapshotSQL, workbookID, tradingDay).Scan(&lessonsJSON, &provenanceJSON, &revision)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -286,6 +289,32 @@ func SyncConfirmedDay(ctx context.Context, db *sql.DB, workbookID, tradingDay st
 		if strings.TrimSpace(l.Title+l.Action) != "" {
 			fmt.Fprintf(&body, "### %s\n\n%s\n\n", l.Title, l.Action)
 		}
+	}
+	if body.Len() > 0 && gate != nil {
+		keep, err := gate(ctx, strings.TrimSpace(body.String()))
+		if err != nil {
+			return err
+		}
+		if !keep {
+			body.Reset()
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "UPDATE daily_reviews SET lessons_json=lessons_json WHERE workbook_id=? AND trading_day=?", workbookID, tradingDay); err != nil {
+		return err
+	}
+	var currentLessons, currentProvenance string
+	var currentRevision int
+	err = tx.QueryRowContext(ctx, snapshotSQL, workbookID, tradingDay).Scan(&currentLessons, &currentProvenance, &currentRevision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if currentLessons != lessonsJSON || currentProvenance != provenanceJSON || currentRevision != revision {
+		return errors.New("review changed during memory evaluation; stale verdict discarded")
 	}
 	id := "episode_" + hash(sourceID)
 	// Keep the stable ID, but invalidate vectors when their source text changes.

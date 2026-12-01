@@ -138,7 +138,14 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		c.InternalError(w, r, err)
 		return
 	}
-	judgment, jevUsed, degraded := s.jev(r.Context(), json.RawMessage(input), map[string]JevQuestion{"sufficient": {Type: "noul", Instructions: "是否有明确记录的执行行为证据可用于复盘？不能仅凭盈亏判断。"}})
+	var taggingInput struct {
+		Trades []map[string]any `json:"trades"`
+	}
+	if err = json.Unmarshal(input, &taggingInput); err != nil {
+		aiError(w, r, err)
+		return
+	}
+	judgment, jevUsed, degraded := s.tradeTagJudgments(r.Context(), taggingInput.Trades)
 	if jevUsed {
 		var enriched map[string]any
 		if err = json.Unmarshal(input, &enriched); err != nil {
