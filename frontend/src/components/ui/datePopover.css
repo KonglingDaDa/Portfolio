@@ -1,0 +1,236 @@
+.dd-date-group {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+
+.dd-date-group.has-clear .dd-date-trigger {
+  padding-inline-end: 1.85rem;
+}
+
+.dd-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-block-size: 2.15rem;
+  padding: .28rem .68rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: .82rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: border-color 130ms ease, background-color 130ms ease;
+}
+
+.dd-date-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--sunken);
+}
+
+.dd-date-trigger.is-pill {
+  border-radius: 999px;
+  min-block-size: 1.95rem;
+  padding-inline: .72rem;
+}
+
+.dd-date-trigger .is-placeholder {
+  color: var(--quiet);
+}
+
+.dd-date-clear {
+  position: absolute;
+  inset-inline-end: .4rem;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.2rem;
+  block-size: 1.2rem;
+  border-radius: 999px;
+  color: var(--quiet);
+}
+
+.dd-date-clear:hover {
+  color: var(--negative);
+  background: var(--raised);
+}
+
+.dd-date-pop {
+  position: fixed;
+  z-index: 85;
+  inline-size: min(17.5rem, calc(100vw - 16px));
+  padding: .75rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  display: grid;
+  gap: .55rem;
+}
+
+.dd-date-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+}
+
+.dd-date-nav strong {
+  font-size: .84rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-date-step {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.dd-date-step:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.dd-date-weekdays,
+.dd-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+
+.dd-date-weekdays span {
+  font-size: .69rem;
+  color: var(--quiet);
+  font-weight: 600;
+  padding-block: .15rem;
+}
+
+.dd-date-grid {
+  row-gap: 2px;
+}
+
+.dd-date-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  block-size: 2.1rem;
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  border-radius: 8px;
+}
+
+.dd-date-cell.is-outside {
+  color: var(--quiet);
+  opacity: .55;
+}
+
+.dd-date-cell:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.dd-date-cell.in-band {
+  background: var(--accent-bg);
+  border-radius: 0;
+}
+
+.dd-date-cell.is-band-start {
+  background: linear-gradient(90deg, transparent 50%, var(--accent-bg) 50%);
+}
+
+.dd-date-cell.is-band-end {
+  background: linear-gradient(90deg, var(--accent-bg) 50%, transparent 50%);
+}
+
+.dd-date-cell > span {
+  display: grid;
+  place-items: center;
+  inline-size: 1.9rem;
+  block-size: 1.9rem;
+  border-radius: 999px;
+  position: relative;
+}
+
+.dd-date-cell.is-selected > span,
+.dd-date-cell.is-cap > span {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+.dd-date-cell.is-today > span::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 3px;
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dd-month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .35rem;
+}
+
+.dd-month-btn {
+  block-size: 2.15rem;
+  border-radius: 8px;
+  font-size: .8rem;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.dd-month-btn:hover {
+  background: var(--sunken);
+}
+
+.dd-month-btn.is-selected {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+.dd-date-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding-block-start: .35rem;
+  border-block-start: 1px solid var(--border);
+  font-size: .74rem;
+  color: var(--quiet);
+}
+
+.dd-date-link {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--accent);
+  padding: .2rem .45rem;
+  border-radius: 6px;
+}
+
+.dd-date-link:hover {
+  background: var(--sunken);
+}
+
+.dd-date-apply {
+  padding: .26rem .7rem;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: .76rem;
+  font-weight: 600;
+}
+
+.dd-date-apply:disabled {
+  background: var(--raised);
+  color: var(--quiet);
+}

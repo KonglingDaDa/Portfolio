@@ -363,6 +363,7 @@ export interface HistoryFilter {
   hold_duration?: string;
   tilt?: string;
   excursion?: string;
+  stats_only?: boolean;
   missing_r?: boolean;
   workbook_id?: string;
   date_from?: string;
@@ -385,6 +386,19 @@ export interface HistoryResult {
   trades: List<Trade>;
   total: number;
   summary?: DayPerformance;
+  history_summary?: HistorySummary;
+}
+
+export interface HistorySummary {
+  net_pnl: Decimal;
+  realized_r: Decimal | null;
+  trade_count: number;
+  valid_r_count: number;
+  wins: number;
+  losses: number;
+  break_even: number;
+  missing_r_count: number;
+  screenshot_count: number;
 }
 
 export interface HoldingFilter {
@@ -424,6 +438,7 @@ export interface HoldingPosition {
   realized_pnl: Decimal;
   realized_pct: Decimal | null;
   net_dividends: Decimal;
+  tax_withheld: Decimal;
   weight_pct: Decimal | null;
   stop_distance_pct: Decimal | null;
   target_distance_pct: Decimal | null;
@@ -776,6 +791,7 @@ export interface StockContribution {
   realized_pnl: Decimal;
   unrealized_pnl: Decimal | null;
   net_dividends: Decimal;
+  tax_withheld: Decimal;
 }
 
 export interface StockEquityPoint {

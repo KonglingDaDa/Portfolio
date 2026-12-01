@@ -210,6 +210,7 @@ type HistoryFilter struct {
 	HoldDuration  *string        `json:"hold_duration,omitempty"`
 	Tilt          *string        `json:"tilt,omitempty"`
 	Excursion     *string        `json:"excursion,omitempty"`
+	StatsOnly     *bool          `json:"stats_only,omitempty"`
 	MissingR      *bool          `json:"missing_r,omitempty"`
 	WorkbookID    *string        `json:"workbook_id,omitempty"`
 	DateFrom      *string        `json:"date_from,omitempty"`
@@ -228,10 +229,23 @@ type HistoryFilter struct {
 	Offset        *int           `json:"offset,omitempty"`
 }
 
+type HistorySummary struct {
+	NetPnL          Decimal  `json:"net_pnl"`
+	RealizedR       *Decimal `json:"realized_r"`
+	TradeCount      int      `json:"trade_count"`
+	ValidRCount     int      `json:"valid_r_count"`
+	Wins            int      `json:"wins"`
+	Losses          int      `json:"losses"`
+	BreakEven       int      `json:"break_even"`
+	MissingRCount   int      `json:"missing_r_count"`
+	ScreenshotCount int      `json:"screenshot_count"`
+}
+
 type HistoryResult struct {
-	Trades  List[Trade]     `json:"trades"`
-	Total   int             `json:"total"`
-	Summary *DayPerformance `json:"summary,omitempty"`
+	Trades         List[Trade]     `json:"trades"`
+	Total          int             `json:"total"`
+	Summary        *DayPerformance `json:"summary,omitempty"`
+	HistorySummary *HistorySummary `json:"history_summary,omitempty"`
 }
 
 type ImportBatch struct {

@@ -173,6 +173,7 @@ type HoldingPosition struct {
 	RealizedPnL        Decimal            `json:"realized_pnl"`
 	RealizedPct        *Decimal           `json:"realized_pct"`
 	NetDividends       Decimal            `json:"net_dividends"`
+	TaxWithheld        Decimal            `json:"tax_withheld"`
 	WeightPct          *Decimal           `json:"weight_pct"`
 	StopDistancePct    *Decimal           `json:"stop_distance_pct"`
 	TargetDistancePct  *Decimal           `json:"target_distance_pct"`
@@ -274,6 +275,7 @@ type StockContribution struct {
 	RealizedPnL   Decimal  `json:"realized_pnl"`
 	UnrealizedPnL *Decimal `json:"unrealized_pnl"`
 	NetDividends  Decimal  `json:"net_dividends"`
+	TaxWithheld   Decimal  `json:"tax_withheld"`
 }
 
 // StockPerformance: TWR, IRR, and monthly returns are percentages, not 0–1 fractions.

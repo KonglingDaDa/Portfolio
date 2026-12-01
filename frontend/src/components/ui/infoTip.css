@@ -1,0 +1,58 @@
+.dd-infotip-wrap {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.dd-infotip-btn {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.2rem;
+  block-size: 1.2rem;
+  border-radius: 999px;
+  color: var(--quiet);
+  background: transparent;
+  transition: color 120ms ease, background-color 120ms ease;
+  flex: none;
+}
+
+.dd-infotip-btn:hover,
+.dd-infotip-btn:focus-visible {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.hero-scope .dd-infotip-btn {
+  color: var(--hero-quiet);
+}
+
+.hero-scope .dd-infotip-btn:hover,
+.hero-scope .dd-infotip-btn:focus-visible {
+  color: var(--hero-text);
+  background: var(--hero-raised);
+}
+
+.dd-infotip-bubble {
+  position: fixed;
+  z-index: 90;
+  padding: .5rem .68rem;
+  border-radius: 9px;
+  border: 1px solid var(--hero-border);
+  background: var(--hero-bg);
+  color: var(--hero-text);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-sans);
+  font-size: .75rem;
+  font-weight: 450;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  pointer-events: none;
+}
+
+.dd-infotip-bubble strong,
+.dd-infotip-bubble b {
+  color: #ffffff;
+  font-weight: 600;
+}
