@@ -23,6 +23,7 @@ func balances(l *ledger, a appraisal) balance {
 		row.Symbol = key.symbol
 		row.RealizedPnL = dec(row.RealizedPnL.Add(p.realized))
 		row.NetDividends = dec(row.NetDividends.Add(p.dividends))
+		row.TaxWithheld = dec(row.TaxWithheld.Add(p.taxWithheld))
 		b.contributions[key.symbol] = row
 	}
 	for sym, row := range b.contributions {
@@ -198,7 +199,12 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 		hadClose := out.observeCloses(s.quotes[firstClose:j], mark, endMark, &base, &month, s.benchmarkSplits)
 		mark = endMark
 		global.mark(mark.net)
-		month.chain.mark(mark.net)
+		// Carrying a prior close to the range endpoint is a valuation, not a
+		// new monthly observation. Benchmark-only closes also do not count.
+		if hadActivity || hadClose {
+			month.observed = true
+			month.chain.mark(mark.net)
+		}
 		if hadClose && !global.invalid && mark.net != nil && (global.observed || mark.net.IsPositive()) {
 			out.riskSamples[0].add(day, global.factor)
 		}
@@ -265,6 +271,7 @@ func benchmark(q, base *c.StockQuote, splits []closeSplit) *c.Decimal {
 }
 
 type monthBalance struct {
+	observed                     bool
 	key                          string
 	chain                        returnChain
 	startNet                     *c.Decimal
@@ -300,9 +307,12 @@ func (p *performanceReport) observeCloses(closes []c.StockQuote, before, after a
 }
 
 func (p *performanceReport) addMonth(m monthBalance, l *ledger, net *c.Decimal, quotes map[string]*c.StockQuote, first, last string, splits map[string][]closeSplit) {
-	row := c.StockMonthlyReturn{Month: m.key, ReturnPct: m.chain.value(), Partial: partialMonth(m.key, first, last)}
-	if m.startNet != nil && net != nil {
-		row.PnL = ptr(net.Sub(m.startNet.Decimal).Sub(l.external.Sub(m.external)))
+	row := c.StockMonthlyReturn{Month: m.key, Partial: partialMonth(m.key, first, last)}
+	if m.observed {
+		row.ReturnPct = m.chain.value()
+		if m.startNet != nil && net != nil {
+			row.PnL = ptr(net.Sub(m.startNet.Decimal).Sub(l.external.Sub(m.external)))
+		}
 	}
 	// A stale carried-forward benchmark is not an observed return for this month.
 	returns := [2]*c.Decimal{}
@@ -350,6 +360,7 @@ func (p performanceReport) performance(ctx context.Context, prefs c.StockPrefs) 
 		start, ok := a.contributions[sym]
 		end.RealizedPnL = dec(end.RealizedPnL.Sub(start.RealizedPnL.Decimal))
 		end.NetDividends = dec(end.NetDividends.Sub(start.NetDividends.Decimal))
+		end.TaxWithheld = dec(end.TaxWithheld.Sub(start.TaxWithheld.Decimal))
 		if ok && start.UnrealizedPnL == nil {
 			end.UnrealizedPnL = nil
 		} else if ok && end.UnrealizedPnL != nil {
