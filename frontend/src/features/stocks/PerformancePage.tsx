@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { InfoTip } from '../../components/ui/InfoTip';
@@ -37,37 +37,43 @@ export function StockPerformancePage() {
   const valuation = useLoader(`perf-valuation:${accounts.selected}:${range.raw}:${rev}`, (signal) => api.getStockOverview({ ...scope, ...filter }, signal));
   const data = perf.data;
   const matrixSource = range.preset === 'ALL' ? data : full.data;
+  const matrixStale = range.preset !== 'ALL' && Boolean(full.stale);
+  const closedData = !perf.loading && !closed.loading ? closed.data : null;
   const accountOf = useMemo(() => {
     const map = new Map<string, string>();
     for (const h of [...(closed.data ?? []), ...(open.data ?? [])]) map.set(h.symbol, h.account_id);
     return map;
   }, [closed.data, open.data]);
-  const focus = (symbol: string) => { const acc = accountOf.get(symbol); if (acc) navigate('stocks-holdings', { params: { focus: `${acc}:${symbol}` }, preserveParams: true }); };
+  const focus = (symbol: string) => {
+    if (perf.loading || open.loading || closed.loading || open.error || closed.error) return;
+    const acc = accountOf.get(symbol);
+    if (acc) navigate('stocks-holdings', { params: { focus: `${acc}:${symbol}` }, preserveParams: true });
+  };
 
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
       <header className="pf-head"><h1 id="page-title">收益分析 <InfoTip label="收益分析说明" content="机构级 Tear-Sheet：TWR 衡量选股能力、IRR 反映资金时点；月度矩阵、收益 / 资金双桥与风险指标告诉你钱从哪里来、是在冒险还是能力强。" /></h1></header>
-      <StockCommandBar holdings={open.data} onRecord={record} />
+      <StockCommandBar holdings={open.loading ? null : open.data} onRecord={record} />
       {perf.error && <Notice tone="error" title="收益分析加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={perf.reload}>重试</button>}>{perf.error}</Notice>}
       {valuation.error && <Notice tone="error" title="收盘估值基准加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={valuation.reload}>重试</button>}>{valuation.error}</Notice>}
       {!data && !perf.error && <div className="pf-kpis kpi-band pf-kpi-band-6">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} />)}</div>}
-      {data && <div className={`pf-page${perf.loading && Boolean(data) ? ' pf-stale' : ''}`} aria-busy={perf.loading}>
-        <KpiBand data={data} closed={closed.data} bench={benchmark} />
+      {data && <div className={`pf-page${perf.loading && Boolean(data) ? ' pf-stale' : ''}`} aria-busy={perf.loading} inert={perf.loading}>
+        <KpiBand data={data} closed={closedData} bench={benchmark} />
         <TearSheetHero data={data} zen={zen} bench={benchmark} onBench={setBench} rangeLabel={range.label} quoteAsOf={valuation.loading || valuation.error ? null : valuation.data?.quote_as_of ?? null} />
-        <article className="pf-card">
+        <article className={`pf-card${matrixStale ? ' pf-stale' : ''}`} aria-busy={matrixStale} inert={matrixStale}>
           <div className="pf-card-head">
             <div><h2>月度收益矩阵 <InfoTip label="月度收益矩阵说明" content={`年份 × 月份 · 每年下方小字为 ${benchmark} 月收益 · 悬停看 $ 盈亏与超额 · 点击某月把区间设为该月。尚无收益观测的月份显示 —。`} /></h2></div>
             {range.preset === null && <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setRange(null)}>恢复全部区间</button>}
           </div>
-          {matrixSource ? <MonthlyMatrix perf={matrixSource} zen={zen} bench={benchmark} activeMonth={range.preset === null ? range.label : null}
+          {range.preset !== 'ALL' && full.error ? <Notice tone="error" title="月度矩阵加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={full.reload}>重试</button>}>{full.error}</Notice> : matrixSource ? <MonthlyMatrix perf={matrixSource} zen={zen} bench={benchmark} activeMonth={range.preset === null ? range.label : null}
             onPick={(month) => setRange(`${month}-01~${monthEnd(month)}`)} /> : <Skeleton />}
         </article>
         <div className="pf-grid-2">
           <Bridges a={data.attribution} zen={zen} />
-          <ContributionCard items={data.contributions} closedSymbols={new Set((closed.data ?? []).map((h) => h.symbol))} zen={zen} onPick={focus} />
+          <ContributionCard items={data.contributions} closedSymbols={new Set((closedData ?? []).map((h) => h.symbol))} zen={zen} onPick={focus} />
         </div>
         <div className="pf-grid-2">
-          <IncomeCard months={data.monthly_dividends} equity={data.equity} zen={zen} accountScope={accounts.selected} filter={filter} rangeKey={range.raw} rev={rev} />
+          <IncomeCard sourceKey={perf.dataBaseKey} sourcePending={perf.loading} months={data.monthly_dividends} equity={data.equity} zen={zen} accountScope={accounts.selected} filter={filter} rangeKey={range.raw} rev={rev} />
           <RiskTable risk={data.risk} riskFree={data.risk_free_pct} bench={benchmark} pending={perf.riskPending} />
         </div>
       </div>}
@@ -382,14 +388,17 @@ function ContributionCard({ items, closedSymbols, zen, onPick }: { items: StockC
   );
 }
 
-function IncomeCard({ months, equity, zen, accountScope, filter, rangeKey, rev }: {
-  months: StockMonthlyDividend[]; equity: StockEquityPoint[]; zen: boolean; accountScope: string; filter: { date_from?: string; date_to?: string }; rangeKey: string; rev: number;
+function IncomeCard({ sourceKey, sourcePending, months, equity, zen, accountScope, filter, rangeKey, rev }: {
+  sourceKey: string | null; sourcePending: boolean; months: StockMonthlyDividend[]; equity: StockEquityPoint[]; zen: boolean; accountScope: string; filter: { date_from?: string; date_to?: string }; rangeKey: string; rev: number;
 }) {
   const p = usePalette();
   const [mode, setMode] = useState<'type' | 'symbol'>('type');
-  const acts = useLoader(mode === 'symbol' ? `inc:${accountScope}:${rangeKey}:${rev}` : 'inc:off', (signal) => mode === 'symbol'
+  const targetKey = `${accountScope}:${rangeKey}:${rev}`;
+  const acts = useLoader(mode === 'symbol' ? `inc:${targetKey}` : 'inc:off', (signal) => mode === 'symbol'
     ? api.listStockActivities({ ...(accountScope ? { account_id: accountScope } : {}), ...filter, activity_types: 'DIVIDEND,DRIP,TAX', limit: 0 }, signal)
     : Promise.resolve(null));
+  // Both response orders must wait for one account/range/revision before combining bars and TTM.
+  const aligned = !sourcePending && sourceKey === targetKey && !acts.loading && acts.dataKey === `inc:${targetKey}`;
   const ttm = useMemo(() => months.map((_, i) => sum(months.slice(Math.max(0, i - 11), i + 1).map((m) => add(m.net_dividends, m.interest)))), [months]);
   const ttmTotal = ttm.at(-1) ?? '0';
   const avgNav = useMemo(() => {
@@ -398,7 +407,7 @@ function IncomeCard({ months, equity, zen, accountScope, filter, rangeKey, rev }
   }, [equity]);
   const yieldPct = avgNav ? ((num(ttmTotal) ?? 0) / avgNav) * 100 : null;
   const bySymbol = useMemo(() => {
-    const list: StockActivity[] = acts.data?.activities ?? [];
+    const list: StockActivity[] = aligned ? acts.data?.activities ?? [] : [];
     const symbols = new Map<string, Map<string, { gross: string; tax: string }>>();
     for (const a of list) {
       if (!a.symbol) continue;
@@ -416,7 +425,7 @@ function IncomeCard({ months, equity, zen, accountScope, filter, rangeKey, rev }
     }
     return [...symbols.entries()].map(([symbol, values]) => ({ symbol, values, total: sum([...values.values()].map((v) => v.gross)) }))
       .sort((a, b) => compare(b.total, a.total) || a.symbol.localeCompare(b.symbol));
-  }, [acts.data]);
+  }, [acts.data, aligned]);
   const plottedSymbols = useMemo(() => {
     const leaders = bySymbol.slice(0, 6);
     if (bySymbol.length <= 6) return leaders;
@@ -469,7 +478,7 @@ function IncomeCard({ months, equity, zen, accountScope, filter, rangeKey, rev }
         <Segmented label="收入拆分" value={mode} onChange={setMode} size="sm" options={[{ value: 'type', label: '股息 / 利息' }, { value: 'symbol', label: '按标的' }]} />
       </div>
       {mode === 'symbol' && acts.error && <Notice tone="error" title="标的收入加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={acts.reload}>重试</button>}>{acts.error}</Notice>}
-      {months.length === 0 ? <Empty title="暂无股息与利息" /> : mode === 'symbol' && acts.error ? null : mode === 'symbol' && acts.loading && !acts.data ? <Skeleton />
+      {months.length === 0 ? <Empty title="暂无股息与利息" /> : mode === 'symbol' && acts.error ? null : mode === 'symbol' && !aligned ? <Skeleton />
         : <EChart option={option} label={`月度被动收入柱状图，TTM 收益率 ${fpct(yieldPct, 2)}`} />}
     </article>
   );
@@ -528,10 +537,7 @@ function RiskTable({ risk, riskFree, bench, pending }: { risk: StockRiskMetrics[
 function useBenchPerformance(filter: StockFilter, baseKey: string, benchmark: Bench, ready: boolean) {
   const perf = useLoader(ready ? `perf:${baseKey}:${benchmark}` : 'perf:wait-benchmark',
     (signal) => ready ? api.getStockPerformance({ ...filter, benchmark }, signal) : Promise.resolve(null));
-  const [settled, setSettled] = useState<{ baseKey: string; data: StockPerformance } | null>(null);
-  useEffect(() => {
-    if (perf.data && !perf.loading) setSettled({ baseKey, data: perf.data });
-  }, [perf.data, perf.loading, baseKey]);
-  const fallback = !perf.data && !perf.error && settled?.baseKey === baseKey ? settled.data : null;
-  return { data: perf.data ?? fallback, loading: perf.loading, riskPending: perf.loading && Boolean(perf.data ?? fallback), error: perf.error, reload: perf.reload };
+  // useLoader owns the retained payload and its key; do not relabel it with current props.
+  const dataBaseKey = perf.dataKey?.startsWith('perf:') ? perf.dataKey.slice(5, perf.dataKey.lastIndexOf(':')) : null;
+  return { ...perf, dataBaseKey, riskPending: perf.loading && Boolean(perf.data) };
 }

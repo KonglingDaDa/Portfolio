@@ -9,29 +9,32 @@ export interface Loaded<T> {
   loading: boolean;
   /** Previous successful payload remains visible while the next request is pending. */
   stale?: boolean;
+  /** Key of the successful payload; retained unchanged while a replacement is pending. */
+  dataKey: string | null;
   reload: () => void;
 }
 
 /** Loads `fetcher` whenever `key` changes; aborts stale requests so results never race. */
 export function useLoader<T>(key: string, fetcher: (signal: AbortSignal) => Promise<T>): Loaded<T> {
-  const [state, setState] = useState<{ key: string; data: T | null; error: string | null; loading: boolean }>({ key, data: null, error: null, loading: true });
+  const [state, setState] = useState<{ key: string; revision: number; dataKey: string | null; data: T | null; error: string | null; loading: boolean }>({ key, revision: 0, dataKey: null, data: null, error: null, loading: true });
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setState((prev) => ({ key, data: prev.data, error: null, loading: true }));
+    setState((prev) => ({ key, revision, dataKey: prev.dataKey, data: prev.data, error: null, loading: true }));
     fetcher(controller.signal).then(
-      (data) => { if (!controller.signal.aborted) setState({ key, data, error: null, loading: false }); },
+      (data) => { if (!controller.signal.aborted) setState({ key, revision, dataKey: data === null ? null : key, data, error: null, loading: false }); },
       (error: unknown) => {
         if (controller.signal.aborted || isAbort(error)) return;
-        setState({ key, data: null, error: errorText(error), loading: false });
+        setState({ key, revision, dataKey: null, data: null, error: errorText(error), loading: false });
       },
     );
     return () => controller.abort();
     // The key captures every input of fetcher; fetcher identity changes each render by design.
   }, [key, revision]);
   const reload = useCallback(() => setRevision((v) => v + 1), []);
-  if (state.key !== key) return { data: state.data, error: null, loading: true, stale: state.data !== null, reload };
-  return { data: state.data, error: state.error, loading: state.loading, stale: state.loading && state.data !== null, reload };
+  const pending = state.key !== key || state.revision !== revision;
+  const loading = pending || state.loading;
+  return { data: state.data, dataKey: state.dataKey, error: pending ? null : state.error, loading, stale: loading && state.data !== null, reload };
 }
 
 // ---- Shared stock account store (survives page switches inside the stock section) ----

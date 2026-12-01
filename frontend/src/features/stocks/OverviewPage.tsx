@@ -45,7 +45,7 @@ export function StockOverviewPage() {
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
       <PageHead title="股票总览" info="30 秒晨检：资产多少、今天靠什么涨跌、是否跑赢大盘、哪些仓位临近止损或目标。所有金额以 USD 计价。" />
-      <StockCommandBar holdings={holdings.data} onRecord={record} />
+      <StockCommandBar holdings={holdings.loading ? null : holdings.data} onRecord={record} />
       {overview.error && <Notice tone="error" title="总览加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={overview.reload}>重试</button>}>{overview.error}</Notice>}
       {!data && !overview.error && <div className="pf-kpis kpi-band pf-kpi-band-6">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} />)}</div>}
       {holdings.error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={holdings.reload}>重试</button>}>{holdings.error}</Notice>}
@@ -59,7 +59,7 @@ export function StockOverviewPage() {
         </div>
       </>}
       <div className="pf-grid-3">
-        <MoversCard exposures={exp} zen={zen} netWorth={data?.net_worth ?? null} accountScope={accounts.selected} rangeFilter={filter} rangeKey={range.raw} rev={rev}
+        <MoversCard exposures={exp} zen={zen} overviewKey={overview.dataKey} overviewPending={overview.loading} netWorth={data?.net_worth ?? null} accountScope={accounts.selected} rangeFilter={filter} rangeKey={range.raw} rev={rev}
           onPick={(symbol) => { const e = exp.find((x) => x.symbol === symbol); if (e) focus(e.accountId, e.symbol); }} />
         {holdings.data && data ? <SignalsCard holdings={holdings.data} exposures={exp} overview={data} limits={limits} onPick={focus}
           onRecord={record} zen={zen} merged={!accounts.selected && accounts.accounts.length > 1}
@@ -381,17 +381,19 @@ function ClassBars({ allocations, items, zen, onPick }: { allocations: StockAllo
   );
 }
 
-function MoversCard({ exposures: items, zen, netWorth, accountScope, rangeFilter, rangeKey, rev, onPick }: {
-  exposures: SymbolExposure[]; zen: boolean; netWorth: string | null; accountScope: string; rangeFilter: { date_from?: string; date_to?: string }; rangeKey: string; rev: number; onPick: (symbol: string) => void;
+function MoversCard({ exposures: items, zen, overviewKey, overviewPending, netWorth, accountScope, rangeFilter, rangeKey, rev, onPick }: {
+  overviewKey: string | null; overviewPending: boolean; exposures: SymbolExposure[]; zen: boolean; netWorth: string | null; accountScope: string; rangeFilter: { date_from?: string; date_to?: string }; rangeKey: string; rev: number; onPick: (symbol: string) => void;
 }) {
   const p = usePalette();
   const [mode, setMode] = useState<'day' | 'range'>('day');
-  const perf = useLoader(mode === 'range' ? `ov-perf:${accountScope}:${rangeKey}:${rev}` : 'ov-perf:off', (signal) => mode === 'range'
+  const targetKey = `${accountScope}:${rangeKey}:${rev}`;
+  const perf = useLoader(mode === 'range' ? `ov-perf:${targetKey}` : 'ov-perf:off', (signal) => mode === 'range'
     ? api.getStockPerformance({ ...(accountScope ? { account_id: accountScope } : {}), ...rangeFilter }, signal) : Promise.resolve(null));
+  const aligned = !overviewPending && overviewKey === `ov:${targetKey}` && !perf.loading && perf.dataKey === `ov-perf:${targetKey}`;
   const rows = useMemo(() => {
     const list = mode === 'day'
       ? items.map((e) => ({ symbol: e.symbol, value: e.dayPnl, pctOf: e.dayPct }))
-      : (perf.data?.contributions ?? []).map((c) => {
+      : (aligned ? perf.data?.contributions ?? [] : []).map((c) => {
         const total = add(add(c.realized_pnl, c.unrealized_pnl ?? '0'), c.net_dividends);
         return { symbol: c.symbol, value: total, pctOf: netWorth ? ((num(total) ?? 0) / (num(netWorth) ?? 1)) * 100 : null };
       });
@@ -399,7 +401,7 @@ function MoversCard({ exposures: items, zen, netWorth, accountScope, rangeFilter
     const pos = valued.filter((r) => sign(r.value) > 0).sort((a, b) => (num(b.value) ?? 0) - (num(a.value) ?? 0)).slice(0, 5);
     const neg = valued.filter((r) => sign(r.value) < 0).sort((a, b) => (num(a.value) ?? 0) - (num(b.value) ?? 0)).slice(0, 5).reverse();
     return [...pos, ...neg];
-  }, [mode, items, perf.data, netWorth]);
+  }, [mode, items, perf.data, netWorth, aligned]);
   const option = useMemo(() => {
     const max = Math.max(...rows.map((r) => Math.abs(num(r.value) ?? 0)), 1) * 1.35;
     const axis = axisBase(p);
@@ -430,8 +432,9 @@ function MoversCard({ exposures: items, zen, netWorth, accountScope, rangeFilter
         <div><h2>涨跌贡献榜 <InfoTip label="贡献口径说明" content="今日视图显示今日盈亏 Top / Bottom 5；区间总贡献 = 已实现 + 未实现 + 股息。点击标的直达持仓档案。" /></h2><p>{mode === 'day' ? '今日 · Top / Bottom 5' : '区间 · 总贡献'}</p></div>
         <Segmented label="贡献口径" value={mode} onChange={setMode} size="sm" options={[{ value: 'day', label: '今日' }, { value: 'range', label: '区间' }]} />
       </div>
-      {mode === 'range' && perf.loading && !perf.data ? <Skeleton />
-        : perf.error && mode === 'range' ? <Notice tone="error">{perf.error}</Notice>
+      {perf.error && mode === 'range' ? <Notice tone="error" action={<button type="button" className="pf-btn pf-btn--sm" onClick={perf.reload}>重试</button>}>{perf.error}</Notice>
+        : mode === 'range' && (perf.loading || overviewPending) ? <Skeleton />
+          : mode === 'range' && !aligned ? <Empty title="暂无可用的区间估值" />
           : rows.length === 0 ? <Empty title={mode === 'day' ? '今日暂无涨跌数据' : '区间内暂无贡献'}>需要至少两个交易日的收盘价。</Empty>
             : <EChart option={option} size="sm" onEvents={onEvents} label={`涨跌贡献：${rows.map((r) => `${r.symbol} ${fpct(r.pctOf, 1, true)}`).join('，')}`} />}
     </article>
