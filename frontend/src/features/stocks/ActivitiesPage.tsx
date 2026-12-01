@@ -2,24 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { ChevronLeft, ChevronRight, Copy, FileUp, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { api } from '../../contracts/api';
 import type { StockAccount, StockActivity, StockActivityFilter, StockActivityPage, StockActivityType } from '../../contracts/types';
 import { Markdown } from '../journal/Markdown';
 import { ActivityEditor } from './ActivityEditor';
 import { BatchList, ImportWizard } from './ImportWizard';
 import { StockCommandBar } from './StockCommandBar';
-import { activityLabels, presetFromActivity } from './useActivityDraft';
+import { activityLabels, activityTypes, presetFromActivity } from './useActivityDraft';
 import { add, sum } from './lib/decimal';
 import { compactMoney, dateTime, errorText, money, price, price2, quantity, signedMoney, tone } from './lib/format';
 import { bumpStockRevision, selectStockAccount, useLoader, useStockAccounts, useStockRevision, writableAccount } from './lib/hooks';
 import { useStockRange } from './lib/range';
-import { Empty, Notice, PageHead, Reveal, Skeleton, TableRegion } from './ui';
+import { Empty, Notice, Reveal, Skeleton, TableRegion } from './ui';
 
 const pageSize = 50;
 
 const groups = [
   { id: 'all', label: '全部', types: [] as StockActivityType[] },
-  { id: 'trade', label: '买卖', types: ['BUY', 'SELL'] as StockActivityType[] },
+  { id: 'buy', label: '买入', types: ['BUY', 'DRIP'] as StockActivityType[] },
+  { id: 'sell', label: '卖出', types: ['SELL'] as StockActivityType[] },
   { id: 'dividend', label: '股息·DRIP', types: ['DIVIDEND', 'DRIP'] as StockActivityType[] },
   { id: 'cash', label: '出入金', types: ['DEPOSIT', 'WITHDRAWAL'] as StockActivityType[] },
   { id: 'interest', label: '利息', types: ['INTEREST'] as StockActivityType[] },
@@ -40,6 +42,7 @@ export function StockActivitiesPage() {
   const [query, setQuery] = useState('');
   const [q, setQ] = useState('');
   const [entryOpen, setEntryOpen] = useState(false);
+  const [entryDraft, setEntryDraft] = useState<{ type: StockActivityType; revision: number }>({ type: 'BUY', revision: 0 });
   const [importOpen, setImportOpen] = useState(false);
   const [rows, setRows] = useState<Map<string, RowMode>>(new Map());
   const [flash, setFlash] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -47,6 +50,7 @@ export function StockActivitiesPage() {
   const params = new URLSearchParams(search);
   const focusId = params.get('focus');
   const entryParam = params.get('entry');
+  const entryTypeParam = params.get('entry_type');
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQ(query.trim()), 250);
@@ -54,9 +58,11 @@ export function StockActivitiesPage() {
   }, [query]);
   useEffect(() => {
     if (entryParam !== 'new') return;
+    const type = activityTypes.find((candidate) => candidate === entryTypeParam) ?? 'BUY';
+    setEntryDraft((prev) => ({ type, revision: prev.revision + 1 }));
     setEntryOpen(true);
-    updateSearchParams({ entry: null });
-  }, [entryParam, updateSearchParams]);
+    updateSearchParams({ entry: null, entry_type: null });
+  }, [entryParam, entryTypeParam, updateSearchParams]);
 
   const types = groups.find((g) => g.id === group)?.types ?? [];
   const base: StockActivityFilter = {
@@ -120,19 +126,21 @@ export function StockActivitiesPage() {
 
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
-      <PageHead title="交易数据" description="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。录入、编辑、导入都在行内完成，提交前先预演对现金、股数与 FIFO 的影响。"
-        actions={<>
+      <header className="pf-head">
+        <h1 id="page-title">交易数据 <InfoTip label="交易数据说明" content="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。录入、编辑、导入都在行内完成，提交前先预演对现金、股数与 FIFO 的影响。" /></h1>
+        <div className="pf-actions">
           <button type="button" className="pf-btn" aria-expanded={importOpen} aria-controls="pf-import-panel" onClick={() => setImportOpen((v) => !v)} disabled={zen || !target}>
             <FileUp size={14} aria-hidden="true" />导入 CSV</button>
-          <button type="button" className="pf-btn pf-btn--primary" aria-expanded={entryOpen} aria-controls="pf-entry-panel" onClick={() => setEntryOpen((v) => !v)} disabled={zen || !target}>
+          <button type="button" className="pf-btn pf-btn--primary" aria-expanded={entryOpen} aria-controls="pf-entry-panel" onClick={() => { if (!entryOpen) setEntryDraft((prev) => ({ type: 'BUY', revision: prev.revision + 1 })); setEntryOpen((v) => !v); }} disabled={zen || !target}>
             <Plus size={14} aria-hidden="true" />记一笔</button>
-        </>} />
+        </div>
+      </header>
       <StockCommandBar />
       {zen && <Notice tone="info" title="隐私模式已开启">金额已隐藏；录入、编辑与导入需先关闭隐私模式。</Notice>}
       {accounts.loaded && !target && <Notice tone="warn" title="还没有可用的股票账户">请先到「设置与数据中心 → 股票组合」新建账户。</Notice>}
       {flash && <Notice tone={flash.tone} action={<button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setFlash(null)}>知道了</button>}>{flash.text}</Notice>}
       <Reveal open={entryOpen && target !== undefined} id="pf-entry-panel">
-        {target && <ActivityEditor activity={null} accounts={accounts.accounts} defaultAccount={target.id} zen={zen} variant="bar" regionLabel="录入新流水"
+        {target && <ActivityEditor key={entryDraft.revision} activity={null} preset={{ type: entryDraft.type }} accounts={accounts.accounts} defaultAccount={target.id} zen={zen} variant="bar" regionLabel="录入新流水"
           onSaved={(saved) => { setFlash({ tone: 'ok', text: `已记入 ${activityLabels[saved.activity_type]} ${saved.symbol ?? ''}` }); setEntryOpen(false); }}
           onCancel={() => setEntryOpen(false)} />}
       </Reveal>
@@ -140,13 +148,13 @@ export function StockActivitiesPage() {
         {target && (zen ? <Notice tone="info">隐私模式下不显示导入内容。</Notice>
           : <ImportWizard accounts={accounts.accounts} defaultAccount={target.id} zen={zen} onClose={() => setImportOpen(false)} />)}
       </Reveal>
-      <CashBand data={list.data} zen={zen} active={group} onPick={setGroup} />
+      <CashBand data={list.data} zen={zen} active={group} onPick={setGroup} loading={list.loading} />
       <div className="pf-card pf-ledger-card">
         <div className="pf-toolbar pf-toolbar--wrap" role="search" aria-label="筛选流水">
           <div className="pf-seg pf-seg--sm" role="group" aria-label="类型分组">
             {groups.map((g) => {
               const count = g.types.length === 0 ? sumCounts(list.data, null) : sumCounts(list.data, g.types);
-              return <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label} <span className="pf-count">{count}</span></button>;
+              return <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(group === g.id ? 'all' : g.id)}>{g.label} <span className="pf-count">{count}</span></button>;
             })}
           </div>
           <label className="pf-search"><Search size={14} aria-hidden="true" />
@@ -162,20 +170,25 @@ export function StockActivitiesPage() {
         {list.error && <Notice tone="error" title="流水加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={list.reload}>重试</button>}>{list.error}</Notice>}
         {list.loading && !list.data && <Skeleton />}
         {list.data && list.data.activities.length === 0 && <Empty title="没有符合条件的流水">从「入金」开始记录，再录入买入、分红与拆股。</Empty>}
-        {list.data && list.data.activities.length > 0 && <LedgerTable items={list.data.activities} zen={zen} merged={merged} accountName={accountName}
-          rows={rows} setMode={setMode} pulse={pulse} accounts={accounts.accounts} defaultAccount={target?.id ?? ''}
-          onFlash={(text, ok = true) => setFlash({ tone: ok ? 'ok' : 'error', text })} />}
+        {list.data && list.data.activities.length > 0 && <div className={list.loading && Boolean(list.data) ? 'pf-stale' : undefined} aria-busy={list.loading}>
+          <LedgerTable items={list.data.activities} zen={zen} merged={merged} accountName={accountName}
+            rows={rows} setMode={setMode} pulse={pulse} accounts={accounts.accounts} defaultAccount={target?.id ?? ''}
+            onFlash={(text, ok = true) => setFlash({ tone: ok ? 'ok' : 'error', text })} />
+        </div>}
         {pages > 1 && <nav className="pf-pager" aria-label="流水分页">
           <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
           <span className="pf-muted">第 {page + 1} / {pages} 页 · 每页 {pageSize} 条</span>
           <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
         </nav>}
       </div>
-      <details className="pf-card pf-batches">
-        <summary><span><strong>导入批次</strong> <span className="pf-muted">按批次一键回滚整份 CSV，持仓与现金自动重放</span></span><span className="pf-badge">{batches.data?.length ?? 0}</span></summary>
-        {batches.error ? <Notice tone="error">{batches.error}</Notice>
-          : <BatchList batches={batches.data ?? []} accounts={accounts.accounts} onRolledBack={(text) => setFlash({ tone: 'ok', text })} />}
-      </details>
+      <article className="pf-card">
+        <div className="pf-card-head"><h2>导入批次 <InfoTip label="导入批次说明" content="按批次一键回滚整份 CSV，持仓与现金自动重放。" /></h2><span className="pf-badge">{batches.data?.length ?? 0}</span></div>
+        <details>
+          <summary>查看导入批次</summary>
+          {batches.error ? <Notice tone="error">{batches.error}</Notice>
+            : <BatchList batches={batches.data ?? []} accounts={accounts.accounts} onRolledBack={(text) => setFlash({ tone: 'ok', text })} />}
+        </details>
+      </article>
     </section>
   );
 }
@@ -185,21 +198,21 @@ function sumCounts(data: StockActivityPage | null, types: StockActivityType[] | 
   return data.type_totals.filter((t) => !types || types.includes(t.activity_type)).reduce((n, t) => n + t.count, 0);
 }
 
-function CashBand({ data, zen, active, onPick }: { data: StockActivityPage | null; zen: boolean; active: GroupID; onPick: (g: GroupID) => void }) {
+function CashBand({ data, zen, active, onPick, loading }: { data: StockActivityPage | null; zen: boolean; active: GroupID; onPick: (g: GroupID) => void; loading: boolean }) {
   const pick = (types: StockActivityType[]) => {
     const items = (data?.type_totals ?? []).filter((t) => types.includes(t.activity_type));
     return { net: sum(items.map((t) => t.net_amount)), count: items.reduce((n, t) => n + t.count, 0) };
   };
   const cells: { id: GroupID; label: string; value: ReturnType<typeof pick> }[] = [
-    { id: 'trade', label: '买入', value: pick(['BUY']) },
-    { id: 'trade', label: '卖出', value: pick(['SELL']) },
+    { id: 'buy', label: '买入', value: pick(['BUY', 'DRIP']) },
+    { id: 'sell', label: '卖出', value: pick(['SELL']) },
     { id: 'dividend', label: '股息 / DRIP / 利息', value: pick(['DIVIDEND', 'DRIP', 'INTEREST']) },
     { id: 'cash', label: '净出入金', value: pick(['DEPOSIT', 'WITHDRAWAL']) },
     { id: 'other', label: '费用 + 税', value: pick(['FEE', 'TAX']) },
   ];
   const all = sum((data?.type_totals ?? []).map((t) => t.net_amount));
   return (
-    <div className="pf-cashband" role="group" aria-label="现金流汇总（随筛选变化，点击筛选）">
+    <div className={`pf-cashband${loading && Boolean(data) ? ' pf-stale' : ''}`} role="group" aria-label="现金流汇总（随筛选变化，点击筛选）" aria-busy={loading}>
       {cells.map((c) => (
         <button key={c.label} type="button" aria-pressed={active === c.id} onClick={() => onPick(active === c.id ? 'all' : c.id)}>
           <span>{c.label} <small>{c.value.count} 笔</small></span>

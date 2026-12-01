@@ -94,9 +94,8 @@ export function alphaHex(hex: string, opacity: number): string {
 export function divergingColor(value: number | null, maxAbs: number, p: Palette): string {
   if (value == null || !Number.isFinite(value)) return p.diverge.mid;
   const t = Math.min(Math.abs(value) / Math.max(maxAbs, 1e-9), 1);
-  // Perceptual easing so small moves are still visible.
-  const eased = Math.sqrt(t);
-  return mixHex(p.diverge.mid, value >= 0 ? p.diverge.pos : p.diverge.neg, eased);
+  // Keep everyday small moves close to neutral; reserve saturation for large changes.
+  return mixHex(p.diverge.mid, value >= 0 ? p.diverge.pos : p.diverge.neg, t);
 }
 
 function luminance(hex: string): number {
@@ -116,11 +115,11 @@ export function labelOn(background: string, p: Palette): string {
   return onWhite >= onDark ? '#ffffff' : dark;
 }
 
-/** Shared tooltip chrome so tooltips match the active theme. */
+/** Shared high-contrast dark tooltip chrome in both themes. */
 export function tooltipBase(p: Palette) {
   return {
-    backgroundColor: p.surface, borderColor: p.border, borderWidth: 1, padding: [7, 10],
-    textStyle: { color: p.text, fontSize: 12 }, extraCssText: 'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.22);',
+    backgroundColor: '#0d0e18', borderColor: '#23263b', borderWidth: 1, padding: [7, 10],
+    textStyle: { color: '#f3f4fa', fontSize: 12, fontFamily: p.mono }, extraCssText: 'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.22);',
   };
 }
 
