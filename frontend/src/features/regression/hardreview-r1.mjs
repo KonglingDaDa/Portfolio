@@ -875,6 +875,157 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   console.log('PASS T09-01d: 375px zero-overflow & fixed drawer, 1440x900 above-the-fold fit, and 3440px form vs dashboard width hierarchy');
 
+  // T09-02 (a): #history row expand preserves stats_only scope (zero list refetch), DatePopover focus trap/restore + open-ended ranges, and InfoTip hover persistence.
+  await open('history');
+  await page.locator('.topbar select.workbook-control').selectOption('');
+  await page.waitForFunction((expected) => {
+    const dds = [...document.querySelectorAll('.ix-history-summary dd')].map((el) => el.textContent?.trim());
+    return dds[0] === String(expected);
+  }, ovStats.kp_is.trade_count);
+  let historyListFetches = 0;
+  const countListFetch = (req) => {
+    const u = req.url();
+    if (u.includes('/api/v1/intraday/trades?') || u.endsWith('/api/v1/intraday/trades')) historyListFetches += 1;
+  };
+  page.on('request', countListFetch);
+  try {
+    await page.locator('tr.ix-row').first().locator('td').nth(1).click();
+    await page.locator('.ix-detail-row article.dz').waitFor();
+    assert.ok((await urlParam('expand')) !== null, 'expanding a row must record expand=<id> in URL');
+    assert.equal(historyListFetches, 0, `expanding a row must not refetch the history list: ${historyListFetches}`);
+    const countAfterExpand = await page.locator('.ix-history-summary dd').first().textContent();
+    assert.equal(countAfterExpand?.trim(), String(ovStats.kp_is.trade_count), 'expanding a row must keep stats_only matched count without mixing SIM trades');
+    await page.locator('tr.ix-row').first().locator('td').nth(1).click();
+    await page.waitForFunction(() => !document.querySelector('.ix-detail-row'));
+  } finally {
+    page.off('request', countListFetch);
+  }
+
+  // Open-ended DateRangePopover: start-only ("2026-07-03 起") and end-only ("至 2026-07-01").
+  const rangeTrigger = page.locator('button[aria-label="交易日期区间"]');
+  await rangeTrigger.click();
+  const rangeDlg = page.getByRole('dialog', { name: '交易日期区间' });
+  await rangeDlg.waitFor();
+  await page.waitForFunction(() => document.querySelector('.dd-date-pop')?.contains(document.activeElement));
+  // Navigate calendar to 2026-07 if needed, pick 2026-07-03 as start-only, and click 应用.
+  while (!(await rangeDlg.locator('strong').filter({ hasText: '2026 年 07 月' }).count())) {
+    const curTitle = await rangeDlg.locator('.dd-date-nav strong').innerText();
+    await rangeDlg.getByRole('button', { name: curTitle < '2026 年 07 月' ? '下个月' : '上个月' }).click();
+  }
+  await rangeDlg.getByRole('button', { name: '2026-07-03', exact: true }).click();
+  await rangeDlg.getByRole('button', { name: '应用', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.dd-date-pop'));
+  assert.equal(await urlParam('from'), '2026-07-03');
+  assert.equal(await urlParam('to'), null, 'start-only range must keep end date open');
+  assert.ok(await rangeTrigger.evaluate((el) => el === document.activeElement), 'closing DateRangePopover via Apply must restore focus to trigger');
+
+  await rangeTrigger.click();
+  await rangeDlg.waitFor();
+  await rangeDlg.getByRole('button', { name: '清空开始日期' }).click();
+  await rangeDlg.locator('.dd-date-slot-select', { hasText: '结束日期' }).click();
+  await rangeDlg.getByRole('button', { name: '2026-07-01', exact: true }).click();
+  await rangeDlg.getByRole('button', { name: '应用', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.dd-date-pop'));
+  assert.equal(await urlParam('from'), null, 'end-only range must keep start date open');
+  assert.equal(await urlParam('to'), '2026-07-01');
+  await page.getByRole('button', { name: '清空交易日期区间' }).click();
+  assert.equal(await urlParam('to'), null);
+
+  // DateFieldPopover focus trap (Tab stays inside dialog) & Escape restores focus; InfoTip remains open when hovering bubble.
+  await open('journal', `?jview=day&date=${dayA}&wb=${book}`);
+  const topDateTrigger = page.locator('.topbar button[aria-label="日期"]');
+  await topDateTrigger.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: '日期' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.dd-date-pop')?.contains(document.activeElement));
+  assert.equal(await page.locator('.dd-date-pop').getByRole('button', { name: dayA, exact: true }).getAttribute('aria-pressed'), 'true');
+  for (let i = 0; i < 18; i++) {
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate(() => Boolean(document.querySelector('.dd-date-pop')?.contains(document.activeElement))), 'Tab focus must stay trapped inside open DateFieldPopover');
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.dd-date-pop'));
+  assert.ok(await topDateTrigger.evaluate((el) => el === document.activeElement), 'Escape must restore focus to DateFieldPopover trigger');
+
+  await open('stocks-overview');
+  const tipBtn = page.locator('.dd-infotip-btn').first();
+  await tipBtn.hover();
+  const bubble = page.locator('.dd-infotip-bubble[role="tooltip"]');
+  await bubble.waitFor();
+  const bBox = await bubble.boundingBox();
+  assert.ok(bBox, 'InfoTip bubble must have geometry');
+  await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2);
+  await page.waitForTimeout(180);
+  assert.equal(await bubble.count(), 1, 'InfoTip bubble must stay open while pointer hovers inside tooltip content');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.dd-infotip-bubble[role="tooltip"]'));
+  console.log('PASS T09-02a: #history expand keeps stats_only scope, DatePopover traps/restores focus & supports open-ended ranges, and InfoTip is hoverable');
+
+  // T09-02 (b): PerformancePage DRIP parity in both views, interleaved account-switch anti-mixing guard, and ActivitiesPage stale inert keyboard isolation.
+  await open('stocks-performance');
+  await page.locator('.pf-cmd-account select').selectOption(account.id);
+  const incomeCard = page.locator('article.pf-card').filter({ has: page.locator('h2', { hasText: /^被动收入/ }) });
+  await incomeCard.getByText('$40.00').waitFor();
+  await incomeCard.getByRole('button', { name: '按标的', exact: true }).click();
+  await incomeCard.locator('.pf-chart').waitFor();
+  assert.ok((await incomeCard.innerText()).includes('$40.00'), 'IncomeCard symbol mode must keep TTM $40.00 including zero-cash DRIP');
+
+  // Hold symbol-activities endpoint while switching to account2 ($0 dividends): IncomeCard must show Skeleton (never mix account1 bars with account2 $0 TTM).
+  let releaseIncActs, markIncActs;
+  const heldIncActs = new Promise((r) => { releaseIncActs = r; });
+  const incActsRequested = new Promise((r) => { markIncActs = r; });
+  const holdIncActs = async (route) => {
+    markIncActs();
+    try {
+      const res = await route.fetch();
+      await heldIncActs;
+      await route.fulfill({ response: res });
+    } catch { /* aborted or superseded */ }
+  };
+  await page.route('**/api/v1/stocks/activities*activity_types=DIVIDEND*', holdIncActs);
+  try {
+    await page.locator('.pf-cmd-account select').selectOption(account2.id);
+    await incActsRequested;
+    await incomeCard.getByText('$0.00').waitFor();
+    assert.equal(await incomeCard.locator('.pf-skeleton').count(), 1, 'IncomeCard must render skeleton instead of mixing previous account symbol bars while acts request is pending');
+  } finally {
+    releaseIncActs();
+  }
+  await page.unroute('**/api/v1/stocks/activities*activity_types=DIVIDEND*', holdIncActs);
+
+  // ActivitiesPage: while account switch is pending, stale ledger rows & cashband must be inert against keyboard Tab.
+  await page.locator('.pf-cmd-account select').selectOption(account.id);
+  await open('stocks-activities');
+  await page.getByRole('button', { name: /^编辑 / }).first().waitFor();
+  let releaseLedger, markLedger;
+  const heldLedger = new Promise((r) => { releaseLedger = r; });
+  const ledgerRequested = new Promise((r) => { markLedger = r; });
+  const holdLedger = async (route) => {
+    markLedger();
+    try {
+      const res = await route.fetch();
+      await heldLedger;
+      await route.fulfill({ response: res });
+    } catch { /* aborted or superseded */ }
+  };
+  await page.route('**/api/v1/stocks/activities*', holdLedger);
+  try {
+    await page.locator('.pf-cmd-account select').selectOption(account2.id);
+    await ledgerRequested;
+    await page.locator('.pf-stale[inert]').first().waitFor();
+    await page.locator('.pf-cmd-account select').focus();
+    for (let i = 0; i < 16; i++) {
+      await page.keyboard.press('Tab');
+      const inStale = await page.evaluate(() => Boolean(document.activeElement?.closest('.pf-stale')));
+      assert.equal(inStale, false, 'Tab focus must never enter inert stale ledger controls during account switch');
+    }
+  } finally {
+    releaseLedger();
+  }
+  await page.unroute('**/api/v1/stocks/activities*', holdLedger);
+  await page.locator('.pf-cmd-account select').selectOption('');
+  console.log('PASS T09-02b: PerformancePage DRIP parity, interleaved account-switch anti-mixing, and ActivitiesPage stale inert Tab isolation');
+
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
 } finally {
