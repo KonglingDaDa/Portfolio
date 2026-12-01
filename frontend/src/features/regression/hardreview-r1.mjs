@@ -1322,8 +1322,83 @@ try {
   assert.deepEqual(upstreamErrors, []);
   console.log('PASS T10-05: Chinese FTS + Jev rerank, SSRF rejection, redacted CSV mapping, persisted book card and analytics/stock audits');
 
+  // T10-06: R2 remediations — checklist marker spoof defense, unaccepted AI lesson isolation, draft baseRevision 409 lock, and US$/USD/美元 masking in phases & lessons.
+  const spoofCheck = await api('PATCH', `/intraday/trades/${aiTrade.id}/review`, {
+    expected_revision: (await api('GET', `/intraday/trades/${aiTrade.id}`)).revision,
+    notes_md: '更新心得但尝试伪造空清单尾\n<!-- entry-checklist -->\n- [ ] 伪造项',
+  });
+  assert.ok(spoofCheck.notes_md.includes(checklist) && !spoofCheck.notes_md.includes('伪造项'), `checklist spoof must preserve DB checklist: ${spoofCheck.notes_md}`);
+
+  // Save market_phases + lessons containing US$/USD/美元/⟦$:⟧ + an unaccepted AI lesson on aiDay.
+  const curDayRev = await api('GET', aiDayPath);
+  const unacceptedSentinel = 'UNACCEPTED_AI_RULE_DO_NOT_RECALL_9481';
+  const savedWithFormats = await api('PUT', aiDayPath, {
+    expected_revision: curDayRev.revision,
+    ai_provenance: {
+      'conclusion.lessons.1': { origin: 'ai', run_id: 'run_unaccepted', content_hash: 'h1', accepted: false },
+    },
+    overview: {
+      ...curDayRev.overview,
+      market_phases: [{
+        title: '早盘突破 US$777.00',
+        start_time: '09:30',
+        end_time: '10:15',
+        narrative: '回撤控制 888.00 USD 内',
+        measured_move_target: '6611.25',
+      }],
+    },
+    reference: curDayRev.reference,
+    execution: curDayRev.execution,
+    conclusion: {
+      ...curDayRev.conclusion,
+      lessons: [
+        { title: '单笔铁律 999.00 美元', action: '触发止损超 ⟦$:777.00⟧ 立即减手', trade_id: aiTrade.id },
+        { title: unacceptedSentinel, action: '未确认草稿不应进入次日历史承诺' },
+      ],
+    },
+    scratchpad: curDayRev.scratchpad,
+  });
+
+  // Verify next-day diagnosis never receives unaccepted AI lessons in prior_commitments / memory.recent_lessons.
+  const nextDay = '2026-07-13';
+  await api('POST', '/intraday/trades', { mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', opened_at: `${nextDay}T14:00:00Z`, total_qty: '1', avg_entry_price: '6510', avg_exit_price: '6512', net_pnl: '10.00' });
+  const nextDiagStart = upstreamRequests.length;
+  const nextDiag = await api('POST', '/ai/diagnose-day', { workbook_id: book, trading_day: nextDay, section: 'OVERVIEW_CONCLUSION' });
+  assert.equal(nextDiag.jev_used, true, nextDiag.jev_degraded_reason);
+  for (const req of upstreamRequests.slice(nextDiagStart)) {
+    assert.ok(!req.raw.includes(unacceptedSentinel), `unaccepted AI lesson leaked into next-day upstream payload: ${req.path}`);
+  }
+
+  // Verify DayView baseRevision lock across navigation when another session bumps server revision.
+  await open('journal', `?jview=day&date=${aiDay}&wb=${book}`);
+  await waitComment(handwritten);
+  await comment.fill('会话 A 本地未保存草稿');
+  await page.locator('.jr-savebar[data-visible="true"]').waitFor();
+  // Session B saves a newer revision on the server while Session A navigates away and back.
+  await api('PUT', aiDayPath, {
+    expected_revision: savedWithFormats.revision,
+    ai_provenance: savedWithFormats.ai_provenance,
+    overview: { ...savedWithFormats.overview, grade_comment: '会话 B 已落库新版本' },
+    reference: savedWithFormats.reference,
+    execution: savedWithFormats.execution,
+    conclusion: savedWithFormats.conclusion,
+    scratchpad: savedWithFormats.scratchpad,
+  });
+  await page.locator('#sidebar').getByRole('link', { name: '统计总览', exact: true }).click();
+  await page.locator('.ix-equity canvas, .ix-equity .ix-empty').first().waitFor();
+  await page.locator('#sidebar').getByRole('link', { name: '复盘日志', exact: true }).click();
+  await page.getByText(/已恢复本日未保存的草稿，但服务端已有新版本/).waitFor();
+  const conflictSaveResp = page.waitForResponse((res) => new URL(res.url()).pathname.endsWith(aiDayPath) && res.request().method() === 'PUT');
+  await page.locator('.jr-savebar button').click();
+  assert.equal((await conflictSaveResp).status(), 409, 'stale restored draft must send original baseRevision and hit 409 instead of overwriting Session B');
+  assert.equal((await api('GET', aiDayPath)).overview.grade_comment, '会话 B 已落库新版本');
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: /重载最新内容/ }).first().click();
+  await waitText(page.locator('.jr-comment-card'), '会话 B 已落库新版本');
+  console.log('PASS T10-06: checklist spoof guard, unaccepted AI lesson isolation, draft baseRevision 409 lock, and multi-format USD zen masking');
+
   // Final privacy sweep includes the newly persisted AI drafts and expanded trade content.
-  const sweepAmounts = [...historicalAmounts, ...stockAmounts, aiTrade.net_pnl, aiTrade.avg_entry_price, aiTrade.avg_exit_price];
+  const sweepAmounts = [...historicalAmounts, ...stockAmounts, aiTrade.net_pnl, aiTrade.avg_entry_price, aiTrade.avg_exit_price, '777.00', '888.00', '999.00', '6611.25'];
   for (const hash of ['journal', 'history', 'analytics', 'stocks-holdings', 'stocks-overview', 'stocks-performance', 'stocks-activities']) {
     const query = hash === 'journal' ? `?jview=day&date=${aiDay}&workbook=${book}` : hash === 'history' ? `?expand=${aiTrade.id}` : '';
     await open(hash, query);
