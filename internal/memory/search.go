@@ -223,8 +223,8 @@ func (e *Engine) Search(ctx context.Context, db *sql.DB, q c.MemorySearchQuery) 
 		case reason != "":
 			out.JevDegradedReason = reason
 		default:
-			// Adapters may filter candidates, but must never introduce IDs or overwrite
-			// ledger text. Only their order is accepted; canonical evidence is retained.
+			// Adapters may filter candidates and bound ContentMD to the screened prefix,
+			// but must never introduce IDs, rewrite ledger text, or leak unscreened tail items.
 			original := map[string]c.MemorySearchHit{}
 			for _, h := range hits[:n] {
 				original[h.Entry.ID] = h
@@ -238,13 +238,19 @@ func (e *Engine) Search(ctx context.Context, db *sql.DB, q c.MemorySearchQuery) 
 					valid = false
 					break
 				}
+				if h.Entry.ContentMD != "" && strings.HasPrefix(canonical.Entry.ContentMD, h.Entry.ContentMD) {
+					canonical.Entry.ContentMD = h.Entry.ContentMD
+				}
+				if h.Score.Decimal.IsPositive() || h.Score.Decimal.IsZero() {
+					canonical.Score = h.Score
+				}
 				seen[h.Entry.ID] = true
 				ordered = append(ordered, canonical)
 			}
 			if !valid {
 				out.JevDegradedReason = "reranker returned unknown or duplicate candidates"
 			} else {
-				hits = append(ordered, hits[n:]...)
+				hits = ordered
 				out.JevUsed = true
 			}
 		}

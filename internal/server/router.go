@@ -231,12 +231,18 @@ func rerankWithJev(ctx context.Context, database *sql.DB, stateDir, query string
 		Index   int    `json:"index"`
 		Kind    string `json:"kind"`
 		Title   string `json:"title"`
-		Snippet string `json:"snippet"`
+		Content string `json:"content"`
 	}
 	cands := make([]candidate, 0, len(hits))
 	questions := make(map[string]ai.JevQuestion, len(hits)*2)
-	for i, h := range hits {
-		cands = append(cands, candidate{Index: i, Kind: string(h.Entry.Kind), Title: h.Entry.Title, Snippet: h.Snippet})
+	for i := range hits {
+		runes := []rune(hits[i].Entry.ContentMD)
+		if len(runes) > 4000 {
+			runes = runes[:4000]
+		}
+		screened := string(runes)
+		hits[i].Entry.ContentMD = screened
+		cands = append(cands, candidate{Index: i, Kind: string(hits[i].Entry.Kind), Title: hits[i].Entry.Title, Content: screened})
 		questions[fmt.Sprintf("rel_%d", i)] = ai.JevQuestion{
 			Type:         "noul",
 			Instructions: fmt.Sprintf("Does `candidates[%d]` provide specific, directly relevant trading evidence or Price Action rules for `query`?", i),

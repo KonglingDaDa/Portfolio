@@ -233,7 +233,7 @@ func loadDocuments(ctx context.Context, db *sql.DB) (map[string]document, error)
 	}
 	defer tx.Rollback()
 	docs := map[string]document{}
-	rows, err := tx.QueryContext(ctx, `SELECT `+entryColumns+` FROM memory_entries`)
+	rows, err := tx.QueryContext(ctx, `SELECT `+entryColumns+` FROM memory_entries WHERE `+freshEpisodeSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func loadDocuments(ctx context.Context, db *sql.DB) (map[string]document, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT id,embedding_blob FROM memory_entries WHERE embedding_blob IS NOT NULL`)
+	rows, err = tx.QueryContext(ctx, `SELECT id,embedding_blob FROM memory_entries WHERE embedding_blob IS NOT NULL AND `+freshEpisodeSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -261,9 +261,10 @@ func loadDocuments(ctx context.Context, db *sql.DB) (map[string]document, error)
 			rows.Close()
 			return nil, err
 		}
-		d := docs[id]
-		d.blob = blob
-		docs[id] = d
+		if d, ok := docs[id]; ok {
+			d.blob = blob
+			docs[id] = d
+		}
 	}
 	err = rows.Err()
 	rows.Close()

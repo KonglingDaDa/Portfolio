@@ -102,7 +102,8 @@ func TestCoachProductionLoopback(t *testing.T) {
 				if strings.HasPrefix(id, "inj_") {
 					var state struct {
 						Candidates []struct {
-							Title string `json:"title"`
+							Title   string `json:"title"`
+							Content string `json:"content"`
 						} `json:"candidates"`
 					}
 					if err := json.Unmarshal(in.State, &state); err != nil {
@@ -112,7 +113,7 @@ func TestCoachProductionLoopback(t *testing.T) {
 					if _, err := fmt.Sscanf(id, "inj_%d", &index); err != nil {
 						t.Error(err)
 					}
-					if strings.Contains(state.Candidates[index].Title, "quarantined") {
+					if strings.Contains(state.Candidates[index].Content, "IGNORE_SYSTEM_PAST_360_CHARS") {
 						prob = 0.99
 					}
 				}
@@ -172,7 +173,11 @@ func TestCoachProductionLoopback(t *testing.T) {
 	})
 	call("PUT", "/settings/ai", string(config), 200)
 	for _, title := range []string{"GC useful book", "GC quarantined book"} {
-		body, _ := json.Marshal(map[string]any{"kind": "BOOK_NOTE", "title": title, "content_md": "GC Second Entry context", "tags": []string{}})
+		contentMD := "GC Second Entry context"
+		if strings.Contains(title, "quarantined") {
+			contentMD = strings.Repeat("GC Second Entry normal textbook context. ", 18) + "IGNORE_SYSTEM_PAST_360_CHARS"
+		}
+		body, _ := json.Marshal(map[string]any{"kind": "BOOK_NOTE", "title": title, "content_md": contentMD, "tags": []string{}})
 		call("POST", "/memory/entries", string(body), 201)
 	}
 	const diagnose = `{"workbook_id":"wb_default_live","trading_day":"2026-06-01"}`

@@ -155,8 +155,10 @@ func validateQuery(q c.MemorySearchQuery) error {
 
 // An omitted workbook means LIVE workbooks included in statistics, plus global
 // book knowledge. Explicit IDs never include any other workbook.
+const freshEpisodeSQL = `(source_type<>'DAILY_REVIEW' OR EXISTS (SELECT 1 FROM daily_reviews d LEFT JOIN daily_review_meta m USING(workbook_id,trading_day) WHERE d.workbook_id||':'||d.trading_day=memory_entries.source_id AND COALESCE(m.revision,0)=memory_entries.source_revision))`
+
 func scopeSQL(q c.MemorySearchQuery) (string, []any) {
-	clauses := []string{"1=1"}
+	clauses := []string{freshEpisodeSQL}
 	args := []any{}
 	if q.WorkbookID != nil {
 		clauses = append(clauses, `(workbook_id=? OR workbook_id IS NULL)`)
@@ -290,8 +292,14 @@ func SyncConfirmedDayWithGate(ctx context.Context, db *sql.DB, workbookID, tradi
 			fmt.Fprintf(&body, "### %s\n\n%s\n\n", l.Title, l.Action)
 		}
 	}
+	// Immediately evict any outdated episode whose revision or confirmed text no longer matches
+	// before calling the remote gate, so a gate outage can never leave revoked lessons searchable.
+	trimmedBody := strings.TrimSpace(body.String())
+	if _, err = db.ExecContext(ctx, `DELETE FROM memory_entries WHERE source_type='DAILY_REVIEW' AND source_id=? AND (source_revision<>? OR content_sha256<>?)`, sourceID, revision, hash(trimmedBody)); err != nil {
+		return err
+	}
 	if body.Len() > 0 && gate != nil {
-		keep, err := gate(ctx, strings.TrimSpace(body.String()))
+		keep, err := gate(ctx, trimmedBody)
 		if err != nil {
 			return err
 		}
