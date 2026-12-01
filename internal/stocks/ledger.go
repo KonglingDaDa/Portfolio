@@ -33,12 +33,12 @@ type fill struct {
 	price  decimal.Decimal
 }
 type position struct {
-	lots                                       []*lot
-	head                                       int
-	qty, basis, realized, soldBasis, dividends decimal.Decimal
-	splits                                     []split
-	traded                                     bool
-	firstOpened, lastActivity, lastSale        time.Time
+	lots                                                    []*lot
+	head                                                    int
+	qty, basis, realized, soldBasis, dividends, taxWithheld decimal.Decimal
+	splits                                                  []split
+	traded                                                  bool
+	firstOpened, lastActivity, lastSale                     time.Time
 }
 type ledger struct {
 	positions, open                                                            map[positionKey]*position
@@ -140,6 +140,9 @@ func (l *ledger) applyWithLots(a c.StockActivity, lots *c.List[c.StockLotUse]) e
 		l.otherFees = l.otherFees.Sub(net)
 	case c.StockActivityTypeTax:
 		l.taxes = l.taxes.Sub(net)
+		if p != nil {
+			p.taxWithheld = p.taxWithheld.Sub(net)
+		}
 	case c.StockActivityTypeInterest:
 		l.interest = l.interest.Add(net)
 	default:
@@ -211,7 +214,7 @@ func (p *position) price(cached *c.StockQuote, last fill) *c.Decimal {
 	return ptr(price)
 }
 func (p *position) holding(k positionKey, asset asset, quote *c.StockQuote, last fill, plan *c.StockPositionPlan) c.HoldingPosition {
-	out := c.HoldingPosition{AccountID: k.account, Symbol: k.symbol, Name: asset.name, Status: c.HoldingStatusClosed, Qty: dec(p.qty), CostBasis: dec(p.basis), RealizedPnL: dec(p.realized), RealizedPct: pct(p.realized, p.soldBasis), NetDividends: dec(p.dividends), Plan: plan}
+	out := c.HoldingPosition{AccountID: k.account, Symbol: k.symbol, Name: asset.name, Status: c.HoldingStatusClosed, Qty: dec(p.qty), CostBasis: dec(p.basis), RealizedPnL: dec(p.realized), RealizedPct: pct(p.realized, p.soldBasis), NetDividends: dec(p.dividends), TaxWithheld: dec(p.taxWithheld), Plan: plan}
 	out.FirstOpenedAt = &p.firstOpened
 	if p.qty.IsZero() {
 		out.LastActivityAt = &p.lastSale

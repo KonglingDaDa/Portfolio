@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/intraday/tradequery"
 )
 
 const historyFilter = ` FROM trades WHERE
 	(:workbook = '' OR workbook_id = :workbook)
+	AND (:stats_only = 0 OR workbook_id IN (
+		SELECT id FROM workbooks WHERE kind = 'LIVE' AND is_archived = 0 AND include_in_stats = 1))
 	AND trading_day BETWEEN :date_from AND :date_to
 	AND (:direction = '' OR direction = :direction)
 	AND (:style = '' OR trade_style = :style)
@@ -39,14 +42,23 @@ const historyFilter = ` FROM trades WHERE
 		OR EXISTS (SELECT 1 FROM json_each(mistake_tags_json) WHERE instr(lower(value), lower(:keyword)) > 0))`
 
 const (
-	historyCount  = `SELECT COUNT(*)` + historyFilter
-	historyRows   = `SELECT ` + tradeColumns + historyFilter
-	historyNewest = historyRows + ` ORDER BY trading_day DESC, opened_at DESC, id DESC`
-	historyOldest = historyRows + ` ORDER BY trading_day ASC, opened_at ASC, id ASC`
-	historyPage   = ` LIMIT :limit OFFSET :offset`
+	historySummaryRows = `SELECT net_pnl, realized_r, closed_at IS NOT NULL, ` + tradequery.AttachmentCount + historyFilter
+	historyRows        = `SELECT ` + tradeColumns + historyFilter
+	historyNewest      = historyRows + ` ORDER BY trading_day DESC, opened_at DESC, id DESC`
+	historyOldest      = historyRows + ` ORDER BY trading_day ASC, opened_at ASC, id ASC`
+	historyPage        = ` LIMIT :limit OFFSET :offset`
 )
 
 func historyArgs(q url.Values, drill tradequery.DrillFilter) ([]any, error) {
+	statsOnly := false
+	if raw := q.Get("stats_only"); raw != "" {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, invalidRequest("Expected a boolean stats_only")
+		}
+		// Explicit workbook, trade and batch links retain their exact scope.
+		statsOnly = value && q.Get("workbook_id") == "" && drill.TradeID == "" && q.Get("import_batch_id") == ""
+	}
 	from, to := q.Get("date_from"), q.Get("date_to")
 	for _, bound := range []struct{ name, value string }{{"date_from", from}, {"date_to", to}} {
 		if bound.value != "" {
@@ -69,6 +81,7 @@ func historyArgs(q url.Values, drill tradequery.DrillFilter) ([]any, error) {
 		keyword = strings.TrimSpace(q.Get("keyword"))
 	}
 	return []any{
+		sql.Named("stats_only", statsOnly),
 		sql.Named("workbook", q.Get("workbook_id")), sql.Named("date_from", from), sql.Named("date_to", to),
 		sql.Named("direction", q.Get("direction")), sql.Named("style", q.Get("trade_style")), sql.Named("grade", q.Get("grade")),
 		sql.Named("adherence", q.Get("plan_adherence")), sql.Named("batch", q.Get("import_batch_id")), sql.Named("symbol", upper(q.Get("symbol"))),
@@ -102,6 +115,50 @@ func readHistoryPage(rows *sql.Rows, drill tradequery.DrillFilter) (c.List[c.Tra
 		if drill.MatchExact(t) {
 			out = append(out, t)
 		}
+	}
+	return out, rows.Err()
+}
+
+// Count all matching trades and gallery images, but only closed trades enter
+// realized metrics. Decimal addition preserves precision beyond SQLite REAL.
+func addHistorySummary(out *c.HistorySummary, net c.Decimal, realizedR *c.Decimal, closed bool, attachments int) {
+	out.TradeCount++
+	out.ScreenshotCount += attachments
+	if !closed {
+		return
+	}
+	out.NetPnL = c.Decimal{Decimal: out.NetPnL.Add(net.Decimal)}
+	if realizedR == nil {
+		out.MissingRCount++
+	} else {
+		out.ValidRCount++
+		if out.RealizedR == nil {
+			out.RealizedR = &c.Decimal{Decimal: decimal.Zero}
+		}
+		out.RealizedR = &c.Decimal{Decimal: out.RealizedR.Add(realizedR.Decimal)}
+	}
+	switch net.Sign() {
+	case 1:
+		out.Wins++
+	case -1:
+		out.Losses++
+	default:
+		out.BreakEven++
+	}
+}
+
+func readHistorySummary(rows *sql.Rows) (*c.HistorySummary, error) {
+	defer rows.Close()
+	out := &c.HistorySummary{}
+	for rows.Next() {
+		var net c.Decimal
+		var realizedR *c.Decimal
+		var closed bool
+		var attachments int
+		if err := rows.Scan(&net, &realizedR, &closed, &attachments); err != nil {
+			return nil, err
+		}
+		addHistorySummary(out, net, realizedR, closed, attachments)
 	}
 	return out, rows.Err()
 }
@@ -177,7 +234,11 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return result, err
 			}
-			result.Total = len(matches)
+			result.HistorySummary = &c.HistorySummary{}
+			for _, t := range matches {
+				addHistorySummary(result.HistorySummary, t.NetPnL, t.RealizedR, t.ClosedAt != nil, t.AttachmentCount)
+			}
+			result.Total = result.HistorySummary.TradeCount
 			if byPnL {
 				sortHistoryPnL(matches, sort == "NET_PNL_DESC")
 			}
@@ -185,11 +246,19 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			result.Trades = matches[start : start+min(limit, result.Total-start)]
 			return result, nil
 		}
-		if err := tx.QueryRowContext(ctx, historyCount, args...).Scan(&result.Total); err != nil {
+		// Read only summary columns for the full set, then fetch the requested
+		// detail page in the same snapshot. No all-history detail allocation.
+		rows, err := tx.QueryContext(ctx, historySummaryRows, args...)
+		if err != nil {
 			return result, err
 		}
+		result.HistorySummary, err = readHistorySummary(rows)
+		if err != nil {
+			return result, err
+		}
+		result.Total = result.HistorySummary.TradeCount
 		pageArgs := append(args, sql.Named("limit", limit), sql.Named("offset", offset))
-		rows, err := tx.QueryContext(ctx, ordered+historyPage, pageArgs...)
+		rows, err = tx.QueryContext(ctx, ordered+historyPage, pageArgs...)
 		if err != nil {
 			return result, err
 		}
