@@ -1,297 +1,424 @@
-import { useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Layers3, Pencil, RefreshCw, Target } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { ArrowDownUp, ChevronRight, Pencil, Search } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
-import type { HoldingPosition, HoldingStatus } from '../../contracts/types';
-import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
-import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
-import { AccountBar } from './AccountBar';
-import { add, normalizeDecimal, sign, sum } from './lib/decimal';
-import { dateTime, dayET, errorText, money, pct, price, quantity, signedMoney, tone } from './lib/format';
-import { useLoader, useStockAccounts } from './lib/hooks';
-import { Empty, Modal, Notice, PageHead, Segmented, Skeleton, TableRegion } from './ui';
+import type { HoldingPosition, HoldingStatus, StockAccount } from '../../contracts/types';
+import { HoldingDossier } from './HoldingDossier';
+import type { QuickKind } from './HoldingDossier';
+import { StockCommandBar, useRecordAction } from './StockCommandBar';
+import { StockPriceRuler } from './StockPriceRuler';
+import { StockSparkline } from './StockSparkline';
+import { holdingKey } from './lib/aggregate';
+import { add, sign, sum } from './lib/decimal';
+import { compactMoney, dayET, fpct, money, pct, price, price2, quantity, signedMoney, tone } from './lib/format';
+import { selectStockAccount, thresholdsOf, useAssetClasses, useLoader, useStockAccounts, useStockPrefs, useStockRevision } from './lib/hooks';
+import { daysBetween, num } from './lib/series';
+import { Empty, Notice, PageHead, Reveal, Segmented, Skeleton, TableRegion } from './ui';
 
-const keyOf = (h: HoldingPosition) => `${h.account_id}:${h.symbol}`;
+type StatusView = HoldingStatus | 'ALL';
+type SortKey = 'symbol' | 'qty' | 'market' | 'pnl' | 'day' | 'weight' | 'stop';
+interface SortState { key: SortKey; dir: 'ascending' | 'descending' }
+
+const sortPills: { value: SortKey; label: string }[] = [
+  { value: 'market', label: '市值' }, { value: 'pnl', label: '浮盈%' }, { value: 'day', label: '今日' }, { value: 'weight', label: '权重' }, { value: 'stop', label: '距止损' },
+];
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+function sortValue(h: HoldingPosition, key: SortKey): number | string | null {
+  switch (key) {
+    case 'symbol': return h.symbol;
+    case 'qty': return num(h.qty);
+    case 'market': return num(h.market_value ?? h.cost_basis);
+    case 'pnl': return num(h.unrealized_pct);
+    case 'day': return num(h.day_pnl);
+    case 'weight': return num(h.portfolio_weight_pct);
+    case 'stop': return num(h.stop_distance_pct);
+  }
+}
+
+function sortRows(rows: HoldingPosition[], sort: SortState) {
+  const factor = sort.dir === 'ascending' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return factor * (typeof x === 'string' || typeof y === 'string' ? collator.compare(String(x), String(y)) : x - y);
+  });
+}
+
+function parseFocus(raw: string | null) {
+  if (!raw) return null;
+  const [account = '', symbol = '', zone] = raw.split(':');
+  return account && symbol ? { key: `${account}:${symbol.toUpperCase()}`, account, symbol: symbol.toUpperCase(), zone: zone ?? null } : null;
+}
 
 export function StockHoldingsPage() {
-  const { prefs } = useAppShell();
+  const { prefs, search } = useAppShell();
   const zen = prefs.zen_mode;
   const accounts = useStockAccounts();
-  const [status, setStatus] = useState<HoldingStatus>('OPEN');
-  const filter = accounts.selected ? { account_id: accounts.selected, status } : { status };
-  const holdings = useLoader(`holdings:${accounts.selected}:${status}`, (signal) => api.getHoldings(filter, signal));
-  const [detailKey, setDetailKey] = useState<string | null>(null);
-  const [quoteFor, setQuoteFor] = useState<HoldingPosition | null>(null);
-  const rows = holdings.data ?? [];
-  const detail = rows.find((h) => keyOf(h) === detailKey) ?? null;
+  const rev = useStockRevision();
+  const limits = thresholdsOf(useStockPrefs().data);
+  const classes = useAssetClasses();
+  const record = useRecordAction();
+  const scope = accounts.selected ? { account_id: accounts.selected } : {};
+  const openRows = useLoader(`hold:OPEN:${accounts.selected}:${rev}`, (signal) => api.getHoldings({ ...scope, status: 'OPEN' }, signal));
+  const closedRows = useLoader(`hold:CLOSED:${accounts.selected}:${rev}`, (signal) => api.getHoldings({ ...scope, status: 'CLOSED' }, signal));
+  const symbols = useMemo(() => [...new Set((openRows.data ?? []).map((h) => h.symbol))].sort().join(','), [openRows.data]);
+  const sparkFrom = useMemo(() => { const d = new Date(); d.setUTCDate(d.getUTCDate() - 50); return d.toISOString().slice(0, 10); }, []);
+  const quotes = useLoader(`spark:${symbols}:${rev}`, (signal) => symbols ? api.listQuotes({ symbols, date_from: sparkFrom, adjust: 'splits' }, signal) : Promise.resolve([]));
+  const sparks = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const q of quotes.data ?? []) map.set(q.symbol, [...(map.get(q.symbol) ?? []), num(q.adjusted_close) ?? 0]);
+    for (const [k, v] of map) map.set(k, v.slice(-30));
+    return map;
+  }, [quotes.data]);
+
+  const [status, setStatus] = useState<StatusView>('OPEN');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortState>({ key: 'market', dir: 'descending' });
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [action, setAction] = useState<{ key: string; kind: QuickKind } | null>(null);
+  const [pulse, setPulse] = useState<string | null>(null);
+  const [planFocus, setPlanFocus] = useState<string | null>(null);
   const merged = !accounts.selected && accounts.accounts.length > 1;
   const accountName = (id: string) => accounts.accounts.find((a) => a.id === id)?.name ?? id;
+  const focus = parseFocus(new URLSearchParams(search).get('focus'));
+  const handled = useRef<string | null>(null);
 
-  const totals = useMemo(() => {
-    const open = holdings.data ?? [];
-    const priced = open.every((h) => h.market_value != null);
-    return {
-      cost: sum(open.map((h) => h.cost_basis)),
-      market: priced ? sum(open.map((h) => h.market_value ?? '0')) : null,
-      unrealized: priced ? sum(open.map((h) => h.unrealized_pnl ?? '0')) : null,
-      realized: sum(open.map((h) => h.realized_pnl)),
-      dividends: sum(open.map((h) => h.net_dividends)),
-    };
-  }, [holdings.data]);
+  const matches = (h: HoldingPosition) => {
+    const q = query.trim().toLowerCase();
+    return !q || h.symbol.toLowerCase().includes(q) || h.name.toLowerCase().includes(q);
+  };
+  const open = useMemo(() => sortRows((openRows.data ?? []).filter(matches), sort), [openRows.data, sort, query]);
+  const closed = useMemo(() => sortRows((closedRows.data ?? []).filter(matches), sort.key === 'symbol' ? sort : { key: 'symbol', dir: 'ascending' }), [closedRows.data, sort, query]);
 
+  // ?focus=account:SYMBOL[:plan] — expand, scroll into view and pulse once per link.
+  useEffect(() => {
+    if (!focus || handled.current === `${focus.key}:${focus.zone}`) return;
+    if (accounts.selected && accounts.selected !== focus.account && accounts.accounts.some((a) => a.id === focus.account)) {
+      selectStockAccount(focus.account);
+      return;
+    }
+    const inOpen = openRows.data?.some((h) => holdingKey(h) === focus.key);
+    const inClosed = closedRows.data?.some((h) => holdingKey(h) === focus.key);
+    if (!openRows.data || !closedRows.data) return;
+    handled.current = `${focus.key}:${focus.zone}`;
+    if (!inOpen && !inClosed) return;
+    if (!inOpen && status === 'OPEN') setStatus('CLOSED');
+    setQuery('');
+    setExpanded(new Set([focus.key]));
+    setPlanFocus(focus.zone === 'plan' ? focus.key : null);
+    setPulse(focus.key);
+    window.setTimeout(() => setPulse(null), 900);
+    requestAnimationFrame(() => document.getElementById(rowId(focus.key))?.scrollIntoView({ block: 'center' }));
+  }, [focus?.key, focus?.zone, openRows.data, closedRows.data, accounts.selected]);
+
+  function toggle(key: string, multi: boolean) {
+    setPlanFocus(null);
+    setExpanded((prev) => {
+      const next = new Set(multi ? prev : prev.has(key) ? [key] : []);
+      if (prev.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+    if (action?.key === key) setAction(null);
+  }
+  function openWith(key: string, kind: QuickKind) {
+    setExpanded((prev) => (prev.has(key) ? prev : new Set([key])));
+    setAction({ key, kind });
+  }
+  function planWith(key: string) {
+    setExpanded((prev) => (prev.has(key) ? prev : new Set([key])));
+    setPlanFocus(key);
+  }
+  function sortBy(key: SortKey) {
+    setSort((prev) => ({ key, dir: prev.key === key ? (prev.dir === 'ascending' ? 'descending' : 'ascending') : key === 'symbol' ? 'ascending' : 'descending' }));
+  }
+
+  const counts = { OPEN: openRows.data?.length ?? 0, CLOSED: closedRows.data?.length ?? 0 };
+  const loading = (openRows.loading && !openRows.data) || (closedRows.loading && !closedRows.data);
+  const error = openRows.error ?? closedRows.error;
+
+  const dupSymbols = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const h of [...(openRows.data ?? []), ...(closedRows.data ?? [])]) seen.set(h.symbol, (seen.get(h.symbol) ?? 0) + 1);
+    return new Set([...seen.entries()].filter(([, n]) => n > 1).map(([s]) => s));
+  }, [openRows.data, closedRows.data]);
+  const rowProps = { zen, merged, dupSymbols, accountName, expanded, toggle, openWith, planWith, action, setAction, pulse, planFocus, limits, classes, sparks, accounts: accounts.accounts };
   return (
-    <section className="pf-page" aria-labelledby="page-title">
-      <PageHead title="持仓明细" description="FIFO 成本批次、计划止损/目标位与离线手动改价。点击任意持仓行查看税批与计划。"
-        actions={<button type="button" className="pf-btn" onClick={holdings.reload}><RefreshCw size={14} aria-hidden="true" />重新计算</button>} />
-      <AccountBar />
-      <div className="pf-card">
-        <div className="pf-card-head">
-          <Segmented label="持仓状态" value={status} onChange={(v) => { setStatus(v); setDetailKey(null); }}
-            options={[{ value: 'OPEN', label: '当前持仓 (OPEN)' }, { value: 'CLOSED', label: '已清仓历史 (CLOSED)' }]} />
-          <p>{status === 'OPEN' ? '最新价来源：STOOQ / YAHOO 公开收盘价，MANUAL 为手动改价；无行情时沿用最近成交价。' : '已全部卖出的标的，保留已实现盈亏与累计股息。'}</p>
+    <section className="pf-page pf-stocks" aria-labelledby="page-title">
+      <PageHead title="持仓明细" description="点击任意持仓在原地展开四宫格档案：FIFO 税批与卖出预演、止损 / 目标计划、价格买卖点、流水时间轴。加仓、减仓、记分红与改价都在行内完成。" />
+      <StockCommandBar valuation holdings={openRows.data} onRecord={record} />
+      {error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={() => { openRows.reload(); closedRows.reload(); }}>重试</button>}>{error}</Notice>}
+      {openRows.data && <SummaryBand rows={openRows.data} zen={zen} />}
+      <div className="pf-card pf-holdings-card">
+        <div className="pf-toolbar">
+          <Segmented label="持仓状态" value={status} onChange={(v) => { setStatus(v); setExpanded(new Set()); }} size="sm"
+            options={[{ value: 'OPEN', label: `持仓中 ${counts.OPEN}` }, { value: 'CLOSED', label: `已清仓 ${counts.CLOSED}` }, { value: 'ALL', label: `全部 ${counts.OPEN + counts.CLOSED}` }]} />
+          <label className="pf-search"><Search size={14} aria-hidden="true" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="代码 / 名称" aria-label="搜索持仓代码或名称" />
+          </label>
+          <span className="pf-toolbar-spacer" />
+          <span className="pf-sort-pills"><ArrowDownUp size={13} aria-hidden="true" />
+            <Segmented label="排序" value={sort.key} onChange={sortBy} size="sm" options={sortPills.map((s) => ({ ...s, label: <>{s.label}{sort.key === s.value ? (sort.dir === 'descending' ? ' ↓' : ' ↑') : ''}</> }))} />
+          </span>
         </div>
-        {holdings.error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={holdings.reload}>重试</button>}>{holdings.error}</Notice>}
-        {holdings.loading && !holdings.data && <Skeleton />}
-        {holdings.data && rows.length === 0 && <Empty title={status === 'OPEN' ? '暂无持仓' : '暂无已清仓标的'}>在「交易数据」录入买入流水后自动生成 FIFO 批次。</Empty>}
-        {rows.length > 0 && status === 'OPEN' && <TableRegion label="当前持仓表">
-          <table className="pf-table">
-            <thead><tr>
-              <th scope="col">代码 / 名称</th>
-              {merged && <th scope="col">账户</th>}
-              <th scope="col" className="num">股数</th>
-              <th scope="col" className="num">FIFO 均价</th>
-              <th scope="col" className="num">总成本</th>
-              <th scope="col" className="num">最新价</th>
-              <th scope="col" className="num">市值</th>
-              <th scope="col" className="num">权重</th>
-              <th scope="col" className="num">未实现盈亏</th>
-              <th scope="col" className="num">已实现</th>
-              <th scope="col" className="num">净分红</th>
-              <th scope="col" className="num">距止损 / 目标</th>
-            </tr></thead>
-            <tbody>
-              {rows.map((h) => (
-                <tr key={keyOf(h)} className="is-clickable" onClick={() => setDetailKey(keyOf(h))}>
-                  <th scope="row">
-                    <button type="button" className="pf-row-btn pf-sym" onClick={(e) => { e.stopPropagation(); setDetailKey(keyOf(h)); }}>
-                      {h.symbol}<small>{h.name}</small>
-                    </button>
-                  </th>
-                  {merged && <td className="pf-muted">{accountName(h.account_id)}</td>}
-                  <td className="num">{quantity(h.qty)}</td>
-                  <td className="num">{price(h.avg_cost, zen)}</td>
-                  <td className="num">{money(h.cost_basis, zen)}</td>
-                  <td className="num">
-                    <span className="pf-inline" style={{ justifyContent: 'flex-end' }}>
-                      <span>{price(h.latest_price, zen)}</span>
-                      <span className={`pf-badge${h.quote?.source === 'MANUAL' ? ' pf-badge--warn' : h.quote ? ' pf-badge--accent' : ''}`}
-                        title={h.quote ? `收盘日 ${h.quote.quote_date}` : '暂无行情，沿用最近成交价'}>{h.quote?.source ?? '成交价'}</span>
-                      <button type="button" className="pf-icon-btn" aria-label={`手动改价 ${h.symbol}`} title={zen ? '关闭隐私模式后可改价' : '离线手动改价'}
-                        disabled={zen} onClick={(e) => { e.stopPropagation(); setQuoteFor(h); }}><Pencil size={13} aria-hidden="true" /></button>
-                    </span>
-                  </td>
-                  <td className="num">{money(h.market_value, zen)}</td>
-                  <td className="num">{pct(h.weight_pct, 1)}</td>
-                  <td className={`num ${tone(h.unrealized_pnl)}`}>{signedMoney(h.unrealized_pnl, zen)}<br /><small>{pct(h.unrealized_pct, 2, true)}</small></td>
-                  <td className={`num ${tone(h.realized_pnl)}`}>{signedMoney(h.realized_pnl, zen)}</td>
-                  <td className="num">{money(h.net_dividends, zen)}</td>
-                  <td className="num"><Distance stop={h.stop_distance_pct} target={h.target_distance_pct} /></td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot><tr>
-              <td colSpan={merged ? 4 : 3}>合计 {rows.length} 个持仓</td>
-              <td className="num">{money(totals.cost, zen)}</td>
-              <td />
-              <td className="num">{money(totals.market, zen)}</td>
-              <td />
-              <td className={`num ${tone(totals.unrealized)}`}>{signedMoney(totals.unrealized, zen)}</td>
-              <td className={`num ${tone(totals.realized)}`}>{signedMoney(totals.realized, zen)}</td>
-              <td className="num">{money(totals.dividends, zen)}</td>
-              <td />
-            </tr></tfoot>
-          </table>
-        </TableRegion>}
-        {rows.length > 0 && status === 'CLOSED' && <TableRegion label="已清仓历史表">
-          <table className="pf-table">
-            <thead><tr>
-              <th scope="col">代码 / 名称</th>
-              {merged && <th scope="col">账户</th>}
-              <th scope="col" className="num">已实现盈亏</th>
-              <th scope="col" className="num">已实现收益率</th>
-              <th scope="col" className="num">累计净分红</th>
-              <th scope="col" className="num">合计收益</th>
-            </tr></thead>
-            <tbody>
-              {rows.map((h) => {
-                const total = add(h.realized_pnl, h.net_dividends);
-                return (
-                  <tr key={keyOf(h)} className="is-clickable" onClick={() => setDetailKey(keyOf(h))}>
-                    <th scope="row"><button type="button" className="pf-row-btn pf-sym" onClick={(e) => { e.stopPropagation(); setDetailKey(keyOf(h)); }}>{h.symbol}<small>{h.name}</small></button></th>
-                    {merged && <td className="pf-muted">{accountName(h.account_id)}</td>}
-                    <td className={`num ${tone(h.realized_pnl)}`}>{signedMoney(h.realized_pnl, zen)}</td>
-                    <td className={`num ${tone(h.realized_pct)}`}>{pct(h.realized_pct, 2, true)}</td>
-                    <td className="num">{money(h.net_dividends, zen)}</td>
-                    <td className={`num ${tone(total)}`}>{signedMoney(total, zen)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </TableRegion>}
+        {loading && <Skeleton />}
+        {!loading && status !== 'CLOSED' && (openRows.data?.length ?? 0) === 0 && <Empty title="暂无持仓">在「交易数据」录入买入流水后自动生成 FIFO 批次。</Empty>}
+        {status !== 'CLOSED' && open.length > 0 && <OpenTable rows={open} sort={sort} onSort={sortBy} {...rowProps} />}
+        {status === 'ALL' && closed.length > 0 && <h2 className="pf-subhead">已清仓</h2>}
+        {status !== 'OPEN' && closed.length > 0 && <ClosedTable rows={closed} {...rowProps} />}
+        {!loading && status === 'CLOSED' && closed.length === 0 && <Empty title="暂无已清仓标的">全部卖出的标的会保留已实现盈亏与复盘笔记。</Empty>}
       </div>
-      <HoldingDrawer key={`drawer:${detailKey ?? ''}`} holding={detail} accountName={detail ? accountName(detail.account_id) : ''} zen={zen}
-        onClose={() => setDetailKey(null)} onSaved={holdings.reload} onEditQuote={setQuoteFor} />
-      <QuoteDialog key={`quote:${quoteFor ? keyOf(quoteFor) : ''}`} holding={quoteFor} zen={zen} onClose={() => setQuoteFor(null)} onSaved={holdings.reload} />
     </section>
   );
 }
 
-function Distance({ stop, target }: { stop: string | null; target: string | null }) {
-  if (stop == null && target == null) return <span className="pf-muted">未设</span>;
-  return <span><span className="is-neg" title="距计划止损价"><ArrowDown size={12} aria-hidden="true" className="pf-dist-icon" />{pct(stop, 1)}</span> / <span className="is-pos" title="距目标价"><ArrowUp size={12} aria-hidden="true" className="pf-dist-icon" />{pct(target, 1)}</span></span>;
+const rowId = (key: string) => `holding-${key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
+interface RowCtx {
+  zen: boolean; merged: boolean; dupSymbols: Set<string>; accountName: (id: string) => string; expanded: Set<string>;
+  toggle: (key: string, multi: boolean) => void; openWith: (key: string, kind: QuickKind) => void; planWith: (key: string) => void;
+  action: { key: string; kind: QuickKind } | null; setAction: (a: { key: string; kind: QuickKind } | null) => void;
+  pulse: string | null; planFocus: string | null; limits: ReturnType<typeof thresholdsOf>; classes: ReadonlyMap<string, string>;
+  sparks: Map<string, number[]>; accounts: StockAccount[];
 }
 
-function QuoteDialog({ holding, zen, onClose, onSaved }: { holding: HoldingPosition | null; zen: boolean; onClose: () => void; onSaved: () => void }) {
-  const today = dayET();
-  const [date, setDate] = useState(today);
-  const [close, setClose] = useState(holding?.latest_price ?? '');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const lifetime = useEditorLifetime();
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const signal = lifetime.current;
-    if (!holding || zen || saving || !signal || signal.aborted) return;
-    const value = normalizeDecimal(close);
-    if (!value || sign(value) <= 0) { setError('收盘价必须是正数'); return; }
-    setSaving(true);
-    setError(null);
-    try {
-      await api.updateQuote(holding.symbol, { quote_date: date, close_price: value, currency: 'USD' });
-      if (!signal.aborted) { onSaved(); onClose(); }
-    } catch (e) {
-      if (!signal.aborted) setError(errorText(e));
-    } finally {
-      if (!signal.aborted) setSaving(false);
-    }
-  }
+function SummaryBand({ rows, zen }: { rows: HoldingPosition[]; zen: boolean }) {
+  const priced = rows.every((h) => h.market_value != null);
+  const market = priced ? sum(rows.map((h) => h.market_value ?? '0')) : null;
+  const cost = sum(rows.map((h) => h.cost_basis));
+  const unrealized = priced ? sum(rows.map((h) => h.unrealized_pnl ?? '0')) : null;
+  const day = rows.every((h) => h.day_pnl != null) ? sum(rows.map((h) => h.day_pnl ?? '0')) : null;
+  const realized = sum(rows.map((h) => h.realized_pnl));
+  const dividends = sum(rows.map((h) => h.net_dividends));
+  const bySymbol = new Map<string, number>();
+  for (const h of rows) bySymbol.set(h.symbol, (bySymbol.get(h.symbol) ?? 0) + (num(h.market_value) ?? 0));
+  const values = [...bySymbol.entries()].sort((a, b) => b[1] - a[1]);
+  const total = values.reduce((acc, [, v]) => acc + v, 0) || 1;
+  const shares = values.map(([, v]) => v / total);
+  const navWeights = new Map<string, number>();
+  for (const h of rows) navWeights.set(h.symbol, (navWeights.get(h.symbol) ?? 0) + (num(h.portfolio_weight_pct) ?? 0));
+  const top = [...navWeights.entries()].sort((a, b) => b[1] - a[1]);
+  const effective = shares.length ? 1 / shares.reduce((acc, s) => acc + s * s, 0) : null;
+  const pnlPct = unrealized && sign(cost) > 0 ? ((num(unrealized) ?? 0) / (num(cost) ?? 1)) * 100 : null;
+  const cells: [string, ReactNode, string?][] = [
+    ['持仓市值', money(market, zen)],
+    ['总成本', money(cost, zen)],
+    ['浮动盈亏', <>{signedMoney(unrealized, zen)} <small>{fpct(pnlPct, 1, true)}</small></>, tone(unrealized)],
+    ['今日盈亏', signedMoney(day, zen), tone(day)],
+    ['已实现（累计）', signedMoney(realized, zen), tone(realized)],
+    ['累计股息', money(dividends, zen)],
+  ];
   return (
-    <Modal open={holding !== null} title={`手动改价 · ${holding?.symbol ?? ''}`} subtitle="写入本地行情缓存（MANUAL），离线也可用；公开行情不会覆盖同日手动价。" onClose={onClose}>
-      {zen ? <PrivacyEditNotice className="pf-muted" /> : <form className="pf-form" onSubmit={submit}>
-        <div className="pf-form-grid">
-          <label className="pf-field">收盘日期
-            <input type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <label className="pf-field">收盘价（USD）
-            <input required inputMode="decimal" value={close} onChange={(e) => setClose(e.target.value)} placeholder="例如 182.35" />
-          </label>
-        </div>
-        {error && <Notice tone="error">{error}</Notice>}
-        <div className="pf-dialog-foot">
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose}>取消</button>
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={saving}>{saving ? '保存中…' : '保存价格'}</button>
-        </div>
-      </form>}
-    </Modal>
+    <div className="pf-sumband" role="group" aria-label="持仓汇总">
+      {cells.map(([label, value, cls]) => <div key={label}><span>{label}</span><b className={cls}>{value}</b></div>)}
+      <div className="pf-sumband-conc">
+        <span>集中度（占净值）</span>
+        <b>Top1 {top[0]?.[0] ?? '—'} {fpct(top[0]?.[1] ?? null, 1)} · Top3 {fpct(top.slice(0, 3).reduce((a, [, w]) => a + w, 0), 1)}</b>
+        <small>有效持仓数 {effective == null ? '—' : effective.toFixed(1)}</small>
+      </div>
+    </div>
   );
 }
 
-function HoldingDrawer({ holding, accountName, zen, onClose, onSaved, onEditQuote }: {
-  holding: HoldingPosition | null; accountName: string; zen: boolean; onClose: () => void; onSaved: () => void; onEditQuote: (h: HoldingPosition) => void;
-}) {
-  const [stop, setStop] = useState(holding?.plan?.stop_price ?? '');
-  const [target, setTarget] = useState(holding?.plan?.target_price ?? '');
-  const [notes, setNotes] = useState(holding?.plan?.notes_md ?? '');
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-
-  async function savePlan(event: FormEvent) {
-    event.preventDefault();
-    if (!holding || zen || saving) return;
-    const parse = (raw: string, label: string) => {
-      if (raw.trim() === '') return null;
-      const v = normalizeDecimal(raw);
-      if (!v || sign(v) <= 0) throw new Error(`${label}必须是正数或留空`);
-      return v;
-    };
-    setSaving(true);
-    setMessage(null);
-    try {
-      await api.updatePositionPlan(holding.account_id, holding.symbol, { stop_price: parse(stop, '止损价'), target_price: parse(target, '目标价'), notes_md: notes });
-      setMessage({ tone: 'ok', text: '持仓计划已保存，距离百分比已重新计算。' });
-      onSaved();
-    } catch (e) {
-      setMessage({ tone: 'error', text: errorText(e) });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const h = holding;
+function SortHeader({ label, k, sort, onSort, num: numeric = true, className }: { label: string; k: SortKey; sort: SortState; onSort: (k: SortKey) => void; num?: boolean; className?: string }) {
+  const cls = [numeric ? 'num' : '', className ?? ''].filter(Boolean).join(' ');
   return (
-    <Modal open={h !== null} drawer lightDismiss title={h ? `${h.symbol} · ${h.name}` : ''} subtitle={h ? `${accountName} · ${h.status === 'OPEN' ? '持仓中' : '已清仓'}` : undefined} onClose={onClose}>
-      {h && <>
-        <dl className="pf-dl">
-          <div><dt>持有股数</dt><dd>{quantity(h.qty)}</dd></div>
-          <div><dt>FIFO 均价</dt><dd>{price(h.avg_cost, zen)}</dd></div>
-          <div><dt>总成本</dt><dd>{money(h.cost_basis, zen)}</dd></div>
-          <div><dt>最新价 {h.quote && <span className="pf-badge">{h.quote.source}</span>}</dt><dd>{price(h.latest_price, zen)}</dd></div>
-          <div><dt>未实现盈亏</dt><dd className={tone(h.unrealized_pnl)}>{signedMoney(h.unrealized_pnl, zen)} <small>{pct(h.unrealized_pct, 2, true)}</small></dd></div>
-          <div><dt>已实现 + 净分红</dt><dd className={tone(add(h.realized_pnl, h.net_dividends))}>{signedMoney(add(h.realized_pnl, h.net_dividends), zen)}</dd></div>
-        </dl>
-        {h.status === 'OPEN' && <div className="pf-actions">
-          <button type="button" className="pf-btn pf-btn--sm" disabled={zen} onClick={() => onEditQuote(h)}><Pencil size={13} aria-hidden="true" />手动改价</button>
-          {h.quote && <span className="pf-muted">行情日 {h.quote.quote_date} · 更新于 {dateTime(h.quote.updated_at)}</span>}
-        </div>}
-        <section aria-labelledby="lots-title" style={{ display: 'grid', gap: '.5rem' }}>
-          <h2 id="lots-title" className="pf-section-title"><Layers3 size={15} aria-hidden="true" />FIFO 成本批次（Tax Lots）</h2>
-          {h.lots.length === 0 ? <p className="pf-muted">已无剩余批次（全部按 FIFO 卖出）。</p> : <TableRegion label="FIFO 成本批次">
-            <table className="pf-table">
-              <thead><tr>
-                <th scope="col">开仓时间（美东）</th>
-                <th scope="col" className="num">初始股数</th>
-                <th scope="col" className="num">剩余股数</th>
-                <th scope="col" className="num">批次成本</th>
-                <th scope="col" className="num">单位成本</th>
-              </tr></thead>
-              <tbody>{h.lots.map((lot) => (
-                <tr key={lot.id}>
-                  <td>{dateTime(lot.opened_at)}</td>
-                  <td className="num">{quantity(lot.original_qty)}</td>
-                  <td className="num">{quantity(lot.remaining_qty)}</td>
-                  <td className="num">{money(lot.cost_basis, zen)}</td>
-                  <td className="num">{price(lot.unit_cost, zen)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </TableRegion>}
-        </section>
-        <section aria-labelledby="plan-title" style={{ display: 'grid', gap: '.5rem' }}>
-          <h2 id="plan-title" className="pf-section-title"><Target size={15} aria-hidden="true" />持仓计划</h2>
-          {zen ? <PrivacyEditNotice className="pf-muted" /> : <form className="pf-form" onSubmit={savePlan}>
-            <div className="pf-form-grid">
-              <label className="pf-field">计划止损价（USD）
-                <input inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} placeholder="留空表示未设" />
-                <small>当前距离 {pct(h.stop_distance_pct, 2)}</small>
-              </label>
-              <label className="pf-field">目标价（USD）
-                <input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="留空表示未设" />
-                <small>当前距离 {pct(h.target_distance_pct, 2)}</small>
-              </label>
-              <label className="pf-field pf-field--wide">持仓计划笔记（Markdown）
-                <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="买入逻辑、加减仓条件、失效信号…" />
-              </label>
-            </div>
-            {message && <Notice tone={message.tone}>{message.text}</Notice>}
-            <div className="pf-dialog-foot">
-              {h.plan && <span className="pf-muted" style={{ marginInlineEnd: 'auto' }}>上次保存 {dateTime(h.plan.updated_at)}</span>}
-              <button type="submit" className="pf-btn pf-btn--primary" disabled={saving}>{saving ? '保存中…' : '保存计划'}</button>
-            </div>
-          </form>}
-        </section>
-      </>}
-    </Modal>
+    <th scope="col" className={cls || undefined} aria-sort={sort.key === k ? sort.dir : undefined}>
+      <button type="button" className="pf-th-sort" aria-description="可排序" onClick={() => onSort(k)}>{label}<i aria-hidden="true" /></button>
+    </th>
+  );
+}
+
+function rowKeyNav(event: KeyboardEvent<HTMLTableSectionElement>, ctx: RowCtx) {
+  const target = event.target as HTMLElement;
+  const button = target.closest<HTMLButtonElement>('button[data-row-toggle]');
+  if (!button) return;
+  const key = button.dataset.rowToggle ?? '';
+  const all = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-row-toggle]'));
+  const index = all.indexOf(button);
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    all[Math.min(Math.max(index + (event.key === 'ArrowDown' ? 1 : -1), 0), all.length - 1)]?.focus();
+  } else if (event.key === 'ArrowRight' && !ctx.expanded.has(key)) {
+    event.preventDefault();
+    ctx.toggle(key, false);
+  } else if ((event.key === 'ArrowLeft' || event.key === 'Escape') && ctx.expanded.has(key)) {
+    event.preventDefault();
+    ctx.toggle(key, true);
+  }
+}
+
+function useRowClick(ctx: RowCtx, key: string) {
+  return (event: MouseEvent<HTMLTableRowElement>) => {
+    if ((event.target as HTMLElement).closest('button, a, input, select, textarea, label')) return;
+    ctx.toggle(key, event.shiftKey);
+  };
+}
+
+function DossierRow({ h, ctx, colSpan }: { h: HoldingPosition; ctx: RowCtx; colSpan: number }) {
+  const key = holdingKey(h);
+  const isOpen = ctx.expanded.has(key);
+  return (
+    <tr className="pf-dossier-row" data-open={isOpen ? 'true' : 'false'}
+      onKeyDown={(e) => { if (e.key === 'Escape' && isOpen && !e.defaultPrevented) { ctx.toggle(key, true); document.querySelector<HTMLButtonElement>(`button[data-row-toggle="${CSS.escape(key)}"]`)?.focus(); } }}>
+      <td colSpan={colSpan}>
+        <Reveal open={isOpen} id={`dossier-${rowId(key)}`}>
+          <HoldingDossier holding={h} accounts={ctx.accounts} accountName={ctx.accountName(h.account_id)} labelSuffix={ctx.dupSymbols.has(h.symbol) ? `（${ctx.accountName(h.account_id)}）` : ''} zen={ctx.zen} stopAlert={ctx.limits.stopAlert}
+            action={ctx.action?.key === key ? ctx.action.kind : null} onAction={(kind) => ctx.setAction(kind ? { key, kind } : null)} focusPlan={ctx.planFocus === key} />
+        </Reveal>
+      </td>
+    </tr>
+  );
+}
+
+function SymbolCell({ h, ctx }: { h: HoldingPosition; ctx: RowCtx }) {
+  const key = holdingKey(h);
+  const isOpen = ctx.expanded.has(key);
+  return (
+    <th scope="row">
+      <div className="pf-symcell">
+        <button type="button" className="pf-expand" data-row-toggle={key} aria-expanded={isOpen} aria-controls={`dossier-${rowId(key)}`}
+          aria-label={`展开 ${h.symbol} 档案${ctx.dupSymbols.has(h.symbol) ? `（${ctx.accountName(h.account_id)}）` : ''}`} onClick={(e) => ctx.toggle(key, e.shiftKey)}>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+        <span className="pf-sym"><strong>{h.symbol}{ctx.merged && <span className="pf-acct-tag">{ctx.accountName(h.account_id)}</span>}</strong><small>{h.name}</small></span>
+        {h.status === 'OPEN' && <StockSparkline closes={ctx.sparks.get(h.symbol) ?? []} symbol={h.symbol} />}
+      </div>
+    </th>
+  );
+}
+
+function OpenTable({ rows, sort, onSort, ...ctx }: RowCtx & { rows: HoldingPosition[]; sort: SortState; onSort: (k: SortKey) => void }) {
+  const { zen, limits, classes } = ctx;
+  const totals = {
+    market: rows.every((h) => h.market_value != null) ? sum(rows.map((h) => h.market_value ?? '0')) : null,
+    unrealized: rows.every((h) => h.unrealized_pnl != null) ? sum(rows.map((h) => h.unrealized_pnl ?? '0')) : null,
+    day: rows.every((h) => h.day_pnl != null) ? sum(rows.map((h) => h.day_pnl ?? '0')) : null,
+    realized: sum(rows.map((h) => add(h.realized_pnl, h.net_dividends))),
+  };
+  const maxWeight = Math.max(...rows.map((h) => num(h.portfolio_weight_pct) ?? 0), (limits.concentration ?? 15) * 1.25, 1);
+  return (
+    <TableRegion label="当前持仓表" className="pf-table-wrap--flat pf-holdings-wrap">
+      <table className="pf-table pf-holdings">
+        <caption className="pf-sr">当前持仓，按{sortPills.find((s) => s.value === sort.key)?.label ?? '代码'}{sort.dir === 'descending' ? '降序' : '升序'}；点击行或按 → 展开档案，Shift 点击可同时展开多行</caption>
+        <thead><tr>
+          <SortHeader label="代码 / 名称 · 30 日" k="symbol" sort={sort} onSort={onSort} num={false} />
+          <SortHeader label="股数" k="qty" sort={sort} onSort={onSort} />
+          <th scope="col" className="num">均价</th>
+          <th scope="col" className="num">现价 · 今日</th>
+          <SortHeader label="市值 · 权重" k="weight" sort={sort} onSort={onSort} />
+          <SortHeader label="浮动盈亏" k="pnl" sort={sort} onSort={onSort} />
+          <SortHeader label="今日盈亏" k="day" sort={sort} onSort={onSort} className="col-day" />
+          <SortHeader label="止损 ─ 均价 ─ 现价 ─ 目标" k="stop" sort={sort} onSort={onSort} num={false} />
+          <th scope="col" className="num col-real">已实现 + 股息</th>
+        </tr></thead>
+        <tbody onKeyDown={(e) => rowKeyNav(e, ctx)}>
+          {rows.map((h) => {
+            const key = holdingKey(h);
+            const weight = num(h.portfolio_weight_pct);
+            const limit = classes.get(h.symbol) === 'ETF' ? limits.etfConcentration : limits.concentration;
+            const over = limit != null && weight != null && weight > limit;
+            const source = !h.quote ? 'none' : h.quote.source === 'MANUAL' ? 'manual' : 'live';
+            const realizedDiv = add(h.realized_pnl, h.net_dividends);
+            return (
+              <Fragment key={key}>
+                <RowShell h={h} ctx={ctx}>
+                  <SymbolCell h={h} ctx={ctx} />
+                  <td className="num">{quantity(h.qty)}</td>
+                  <td className="num" title={price(h.avg_cost, zen)}>{price2(h.avg_cost, zen)}</td>
+                  <td className="num">
+                    <span className="pf-pricecell">
+                      <span className={`pf-src is-${source}`} title={h.quote ? `收盘日 ${h.quote.quote_date} · ${h.quote.source}` : '暂无行情，沿用最近成交价'} aria-label={h.quote ? `行情来源 ${h.quote.source}` : '无行情'} role="img" />
+                      <span title={price(h.latest_price, zen)}>{price2(h.latest_price, zen)}</span>
+                      <button type="button" className="pf-icon-btn pf-icon-btn--xs" aria-label={`手动改价 ${h.symbol}`} title={zen ? '关闭隐私模式后可改价' : '行内手动改价'}
+                        disabled={zen} onClick={() => ctx.openWith(key, 'quote')}><Pencil size={12} aria-hidden="true" /></button>
+                    </span>
+                    <small className={tone(h.day_change_pct)}>{pct(h.day_change_pct, 2, true)}</small>
+                  </td>
+                  <td className="num">
+                    <span>{money(h.market_value, zen)}</span>
+                    <span className={`pf-wbar${over ? ' is-over' : ''}`} role="img" aria-label={`占净值 ${fpct(weight, 1)}${over ? `，超过 ${limit}% 上限` : ''}`}>
+                      <i style={{ inlineSize: `${Math.min(((weight ?? 0) / maxWeight) * 100, 100)}%` }} />
+                      {limit != null && <b style={{ insetInlineStart: `${Math.min((limit / maxWeight) * 100, 100)}%` }} />}
+                    </span>
+                    <small className={over ? 'is-warn' : undefined}>{fpct(weight, 1)}</small>
+                  </td>
+                  <td className={`num ${tone(h.unrealized_pnl)}`}>{signedMoney(h.unrealized_pnl, zen)}<small>{pct(h.unrealized_pct, 2, true)}</small></td>
+                  <td className={`num col-day ${tone(h.day_pnl)}`}>{signedMoney(h.day_pnl, zen)}</td>
+                  <td className="pf-ruler-cell">
+                    <StockPriceRuler symbol={h.symbol} alertPct={limits.stopAlert} onSetPlan={() => ctx.planWith(key)}
+                      input={{ stop: h.plan?.stop_price ?? null, avg: h.avg_cost, price: h.latest_price, target: h.plan?.target_price ?? null }} />
+                  </td>
+                  <td className={`num col-real ${tone(realizedDiv)}`}>{signedMoney(realizedDiv, zen)}<small>股息 {compactMoney(h.net_dividends, zen)}</small></td>
+                </RowShell>
+                <DossierRow h={h} ctx={ctx} colSpan={9} />
+              </Fragment>
+            );
+          })}
+        </tbody>
+        <tfoot><tr>
+          <td colSpan={4}>合计 {rows.length} 个持仓</td>
+          <td className="num">{money(totals.market, zen)}</td>
+          <td className={`num ${tone(totals.unrealized)}`}>{signedMoney(totals.unrealized, zen)}</td>
+          <td className={`num col-day ${tone(totals.day)}`}>{signedMoney(totals.day, zen)}</td>
+          <td />
+          <td className={`num col-real ${tone(totals.realized)}`}>{signedMoney(totals.realized, zen)}</td>
+        </tr></tfoot>
+      </table>
+    </TableRegion>
+  );
+}
+
+function RowShell({ h, ctx, children }: { h: HoldingPosition; ctx: RowCtx; children: ReactNode }) {
+  const key = holdingKey(h);
+  const onClick = useRowClick(ctx, key);
+  return (
+    <tr id={rowId(key)} className={`pf-hrow is-clickable${ctx.expanded.has(key) ? ' is-open' : ''}${ctx.pulse === key ? ' is-pulse' : ''}`} onClick={onClick}>
+      {children}
+    </tr>
+  );
+}
+
+function ClosedTable({ rows, ...ctx }: RowCtx & { rows: HoldingPosition[] }) {
+  const { zen } = ctx;
+  return (
+    <TableRegion label="已清仓历史表" className="pf-table-wrap--flat">
+      <table className="pf-table pf-holdings">
+        <thead><tr>
+          <th scope="col">代码 / 名称</th>
+          <th scope="col">首买 → 清仓</th>
+          <th scope="col" className="num">持有天数</th>
+          <th scope="col" className="num">已实现</th>
+          <th scope="col" className="num">收益率</th>
+          <th scope="col" className="num">股息</th>
+          <th scope="col" className="num">合计</th>
+        </tr></thead>
+        <tbody onKeyDown={(e) => rowKeyNav(e, ctx)}>
+          {rows.map((h) => {
+            const key = holdingKey(h);
+            const total = add(h.realized_pnl, h.net_dividends);
+            const first = h.first_opened_at ? dayET(h.first_opened_at) : null;
+            const last = h.last_activity_at ? dayET(h.last_activity_at) : null;
+            return (
+              <Fragment key={key}>
+                <RowShell h={h} ctx={ctx}>
+                  <SymbolCell h={h} ctx={ctx} />
+                  <td>{first ?? '—'} → {last ?? '—'}</td>
+                  <td className="num">{first && last ? daysBetween(first, last) : '—'}</td>
+                  <td className={`num ${tone(h.realized_pnl)}`}>{signedMoney(h.realized_pnl, zen)}</td>
+                  <td className={`num ${tone(h.realized_pct)}`}>{pct(h.realized_pct, 2, true)}</td>
+                  <td className="num">{money(h.net_dividends, zen)}</td>
+                  <td className={`num ${tone(total)}`}><strong>{signedMoney(total, zen)}</strong></td>
+                </RowShell>
+                <DossierRow h={h} ctx={ctx} colSpan={7} />
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableRegion>
   );
 }

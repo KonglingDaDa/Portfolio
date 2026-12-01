@@ -59,3 +59,38 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
 .st-steps { display: grid; gap: .4rem; padding-inline-start: 1.1rem; font-size: .82rem; color: var(--muted); list-style: decimal; }
 .st-steps strong { color: var(--text); }
 .st-key-preview { font-family: var(--font-mono); font-size: .78rem; padding: .15rem .45rem; border-radius: .35rem; background: var(--raised); color: var(--text); }
+
+/* Settings → 股票组合 */
+.st-stock { display: grid; gap: 1rem; }
+.st-rules { display: grid; gap: .45rem; font-size: .82rem; color: var(--muted); list-style: disc; padding-inline-start: 1.1rem; }
+.st-rules b { color: var(--text); }
+.st-accounts { display: grid; }
+.st-accounts > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem 1rem; padding: .7rem 0; border-block-end: 1px solid var(--border); }
+.st-accounts > li:last-child { border-block-end: 0; }
+.st-accounts > li.is-archived .st-account-name { opacity: .6; }
+.st-account-name { display: grid; gap: .1rem; min-inline-size: 0; }
+.st-account-name small { font-family: var(--font-mono); font-size: .7rem; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-inline-form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; padding: .6rem .7rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.st-inline-form .pf-field { flex: 1 1 16rem; }
+.st-inline-form input { min-block-size: 2.1rem; padding: .3rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .84rem; }
+.st-prefs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .9rem 1.1rem; }
+.st-toggle-field { display: grid; gap: .45rem; padding: .6rem .7rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.st-suffix { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.st-suffix:focus-within { border-color: var(--accent-line); }
+.st-suffix input { flex: 1; min-inline-size: 0; min-block-size: 2.1rem !important; border: 0 !important; background: transparent !important; text-align: end; font-family: var(--font-mono); }
+.st-suffix em { padding-inline: .55rem; font-style: normal; font-size: .78rem; color: var(--quiet); }
+.st-coverage th[scope="row"] { font-family: var(--font-mono); }
+.st-strip { display: flex; gap: 1px; inline-size: min(22rem, 40vw); block-size: .8rem; }
+.st-strip i { flex: 1 1 0; min-inline-size: 1px; border-radius: 1px; }
+.st-strip i.is-live { background: var(--positive); }
+.st-strip i.is-manual { background: var(--warning); }
+.st-strip i.is-gap { background: var(--raised); }
+.st-quote-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin-block-start: 1rem; }
+.st-tool { display: grid; gap: .6rem; align-content: start; padding: .9rem 1rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.st-tool h3 { display: flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 650; }
+.st-tool .pf-field input, .st-tool textarea { min-block-size: 2.1rem; padding: .3rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .82rem; inline-size: 100%; }
+.st-drop { padding: .7rem; background: var(--surface); }
+.st-results { display: grid; gap: .25rem; font-size: .76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.st-results b { font-family: var(--font-mono); margin-inline-end: .4rem; color: var(--text); }
+.st-prefs-grid { align-items: start; }
+.st-prefs-grid .pf-field, .st-tool .pf-field { align-content: start; }

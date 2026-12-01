@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Inbox, X, XCircle } from 'lucide-react';
 import { AsciiStandby } from '../../components/ascii/AsciiStandby';
@@ -32,9 +32,9 @@ export function Notice({ tone, title, children, action }: { tone: Tone; title?: 
   );
 }
 
-export function Kpi({ label, value, sub, valueClass }: { label: string; value: ReactNode; sub?: ReactNode; valueClass?: string }) {
+export function Kpi({ label, value, sub, valueClass, title }: { label: ReactNode; value: ReactNode; sub?: ReactNode; valueClass?: string; title?: string | undefined }) {
   return (
-    <article className="pf-kpi">
+    <article className="pf-kpi" title={title}>
       <h2>{label}</h2>
       <strong className={valueClass}>{value}</strong>
       {sub && <small>{sub}</small>}
@@ -42,12 +42,12 @@ export function Kpi({ label, value, sub, valueClass }: { label: string; value: R
   );
 }
 
-export function Segmented<T extends string>({ label, value, options, onChange }: {
-  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void;
+export function Segmented<T extends string>({ label, value, options, onChange, size }: {
+  label: string; value: T; options: readonly { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; size?: 'sm';
 }) {
   return (
-    <div className="pf-seg" role="group" aria-label={label}>
-      {options.map((o) => <button key={o.value} type="button" aria-pressed={o.value === value}
+    <div className={`pf-seg${size ? ` pf-seg--${size}` : ''}`} role="group" aria-label={label}>
+      {options.map((o) => <button key={o.value} type="button" aria-pressed={o.value === value} title={o.title}
         onClick={() => onChange(o.value)}>{o.label}</button>)}
     </div>
   );
@@ -76,7 +76,6 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   size?: 'md' | 'lg';
-  drawer?: boolean;
   /** Light dismiss (click on backdrop). Forms with unsaved input should keep the default (Esc only). */
   lightDismiss?: boolean;
 }
@@ -84,7 +83,7 @@ interface ModalProps {
 const supportsClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
 
 /** Native modal dialog: top layer, inert page, Esc, and focus return come from the browser. */
-export function Modal({ open, title, subtitle, onClose, children, size = 'md', drawer = false, lightDismiss = false }: ModalProps) {
+export function Modal({ open, title, subtitle, onClose, children, size = 'md', lightDismiss = false }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const closeRef = useRef(onClose);
@@ -121,7 +120,7 @@ export function Modal({ open, title, subtitle, onClose, children, size = 'md', d
     };
   }, [lightDismiss]);
 
-  const className = `pf-dialog${size === 'lg' ? ' pf-dialog--lg' : ''}${drawer ? ' pf-dialog--drawer' : ''}`;
+  const className = `pf-dialog${size === 'lg' ? ' pf-dialog--lg' : ''}`;
   return (
     <dialog ref={ref} className={className} aria-labelledby={titleId}
       {...({ closedby: lightDismiss ? 'any' : 'closerequest' } as Record<string, string>)}>
@@ -137,9 +136,43 @@ export function Modal({ open, title, subtitle, onClose, children, size = 'md', d
 }
 
 /** Keyboard-scrollable, labelled table region (sticky header lives in CSS). */
-export function TableRegion({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="pf-table-wrap" role="region" aria-label={label} tabIndex={0}>{children}</div>;
+export function TableRegion({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return <div className={`pf-table-wrap${className ? ` ${className}` : ''}`} role="region" aria-label={label} tabIndex={0}>{children}</div>;
 }
+
+const prefersReduced = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * In-place disclosure (D10): `grid-template-rows: 0fr → 1fr` over 220ms. Children mount on open
+ * and unmount after the collapse transition, so heavy dossier charts only exist while visible.
+ */
+export function Reveal({ open, id, className, children, onClosed }: {
+  open: boolean; id?: string; className?: string; children: ReactNode; onClosed?: () => void;
+}) {
+  const [mounted, setMounted] = useState(open);
+  const [expanded, setExpanded] = useState(open && prefersReduced());
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (prefersReduced()) { setExpanded(true); return; }
+      const frame = requestAnimationFrame(() => requestAnimationFrame(() => setExpanded(true)));
+      return () => cancelAnimationFrame(frame);
+    }
+    setExpanded(false);
+    if (prefersReduced()) { setMounted(false); closed.current?.(); return; }
+    const timer = window.setTimeout(() => { setMounted(false); closed.current?.(); }, 240);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  if (!mounted) return null;
+  return (
+    <div id={id} className={`pf-reveal${className ? ` ${className}` : ''}`} data-open={expanded ? 'true' : 'false'}>
+      <div className="pf-reveal-inner">{children}</div>
+    </div>
+  );
+}
+
 
 /** Triggers a browser download for a Blob without leaking object URLs. */
 export function saveBlob(blob: Blob, filename: string) {

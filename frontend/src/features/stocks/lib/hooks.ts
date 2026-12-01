@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { api } from '../../../contracts/api';
-import type { StockAccount } from '../../../contracts/types';
+import type { AssetClass, StockAccount, StockPrefs } from '../../../contracts/types';
 import { errorText, isAbort } from './format';
 
 export interface Loaded<T> {
@@ -83,4 +83,88 @@ export function useStockAccounts() {
 export function writableAccount(state: AccountState): StockAccount | undefined {
   const open = state.accounts.filter((a) => !a.is_archived);
   return open.find((a) => a.id === state.selected) ?? open[0];
+}
+
+/** Asset class per symbol from the instruments table (ETF vs STOCK grouping). */
+export function useAssetClasses(): Map<string, AssetClass> {
+  const instruments = useLoader('instruments', (signal) => api.listInstruments(signal));
+  return useMemo(() => new Map((instruments.data ?? []).map((i) => [i.symbol, i.asset_class])), [instruments.data]);
+}
+
+// ---- Ledger revision: every write bumps it, every stock loader keys on it ----
+
+let ledgerRevision = 0;
+const revisionListeners = new Set<() => void>();
+function subscribeRevision(listener: () => void) {
+  revisionListeners.add(listener);
+  return () => revisionListeners.delete(listener);
+}
+
+/** Call after any successful ledger, quote or plan write so all four stock pages refetch. */
+export function bumpStockRevision() {
+  ledgerRevision += 1;
+  for (const listener of revisionListeners) listener();
+}
+
+export function useStockRevision(): number {
+  return useSyncExternalStore(subscribeRevision, () => ledgerRevision);
+}
+
+// ---- Stock preferences (thresholds, benchmark) shared by pages and the settings tab ----
+
+interface PrefsState { data: StockPrefs | null; error: string | null; loaded: boolean }
+let prefsState: PrefsState = { data: null, error: null, loaded: false };
+const prefsListeners = new Set<() => void>();
+let prefsInflight: AbortController | null = null;
+function subscribePrefs(listener: () => void) {
+  prefsListeners.add(listener);
+  return () => prefsListeners.delete(listener);
+}
+function emitPrefs(next: PrefsState) {
+  prefsState = next;
+  for (const listener of prefsListeners) listener();
+}
+
+export function reloadStockPrefs() {
+  prefsInflight?.abort();
+  const controller = new AbortController();
+  prefsInflight = controller;
+  api.getStockPrefs(controller.signal).then((data) => {
+    if (!controller.signal.aborted) emitPrefs({ data, error: null, loaded: true });
+  }, (error: unknown) => {
+    if (!controller.signal.aborted && !isAbort(error)) emitPrefs({ data: prefsState.data, error: `无法读取股票组合偏好：${errorText(error)}`, loaded: true });
+  });
+}
+
+/** Publishes a saved value without a round trip (the settings tab calls this after PUT). */
+export function publishStockPrefs(data: StockPrefs) {
+  emitPrefs({ data, error: null, loaded: true });
+}
+
+export function useStockPrefs(): PrefsState {
+  const state = useSyncExternalStore(subscribePrefs, () => prefsState);
+  useEffect(() => {
+    if (!prefsState.loaded && !prefsInflight) reloadStockPrefs();
+  }, []);
+  return state;
+}
+
+export interface Thresholds {
+  concentration: number | null; etfConcentration: number | null; stopAlert: number; targetAlert: number;
+  cashLow: number; cashHigh: number; benchmark: 'SPY' | 'QQQ'; riskFree: number;
+}
+
+/** Numeric thresholds with the documented defaults while preferences are loading. */
+export function thresholdsOf(prefs: StockPrefs | null): Thresholds {
+  const n = (v: string | null | undefined, fallback: number | null) => (v == null ? fallback : Number.isFinite(Number(v)) ? Number(v) : fallback);
+  return {
+    concentration: prefs ? n(prefs.concentration_pct, null) : 15,
+    etfConcentration: prefs ? n(prefs.etf_concentration_pct, null) : 40,
+    stopAlert: n(prefs?.stop_alert_pct, 5) ?? 5,
+    targetAlert: n(prefs?.target_alert_pct, 3) ?? 3,
+    cashLow: n(prefs?.cash_band_low_pct, 10) ?? 10,
+    cashHigh: n(prefs?.cash_band_high_pct, 25) ?? 25,
+    benchmark: prefs?.benchmark === 'QQQ' ? 'QQQ' : 'SPY',
+    riskFree: n(prefs?.risk_free_pct, 4) ?? 4,
+  };
 }

@@ -1,190 +1,315 @@
-import { useState } from 'react';
-import { ChevronLeft, ChevronRight, FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import type { MouseEvent } from 'react';
+import { ChevronLeft, ChevronRight, Copy, FileUp, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
-import type { ImportBatch, StockActivity, StockActivityFilter, StockActivityType } from '../../contracts/types';
-import { AccountBar } from './AccountBar';
-import { ActivityForm, activityLabels, activityTypes } from './ActivityForm';
+import type { StockAccount, StockActivity, StockActivityFilter, StockActivityPage, StockActivityType } from '../../contracts/types';
+import { Markdown } from '../journal/Markdown';
+import { ActivityEditor } from './ActivityEditor';
 import { BatchList, ImportWizard } from './ImportWizard';
-import { dateTime, errorText, price, quantity, signedMoney, tone } from './lib/format';
-import { useLoader, useStockAccounts, writableAccount } from './lib/hooks';
-import { Empty, Modal, Notice, PageHead, Skeleton, TableRegion } from './ui';
+import { StockCommandBar } from './StockCommandBar';
+import { activityLabels, presetFromActivity } from './useActivityDraft';
+import { add, sum } from './lib/decimal';
+import { compactMoney, dateTime, errorText, money, price, price2, quantity, signedMoney, tone } from './lib/format';
+import { bumpStockRevision, selectStockAccount, useLoader, useStockAccounts, useStockRevision, writableAccount } from './lib/hooks';
+import { useStockRange } from './lib/range';
+import { Empty, Notice, PageHead, Reveal, Skeleton, TableRegion } from './ui';
 
 const pageSize = 50;
 
+const groups = [
+  { id: 'all', label: '全部', types: [] as StockActivityType[] },
+  { id: 'trade', label: '买卖', types: ['BUY', 'SELL'] as StockActivityType[] },
+  { id: 'dividend', label: '股息·DRIP', types: ['DIVIDEND', 'DRIP'] as StockActivityType[] },
+  { id: 'cash', label: '出入金', types: ['DEPOSIT', 'WITHDRAWAL'] as StockActivityType[] },
+  { id: 'interest', label: '利息', types: ['INTEREST'] as StockActivityType[] },
+  { id: 'other', label: '拆股·税费', types: ['SPLIT', 'FEE', 'TAX'] as StockActivityType[] },
+] as const;
+type GroupID = typeof groups[number]['id'];
+
+type RowMode = 'view' | 'edit' | 'copy' | 'delete';
+
 export function StockActivitiesPage() {
-  const { prefs } = useAppShell();
+  const { prefs, search, updateSearchParams } = useAppShell();
   const zen = prefs.zen_mode;
   const accounts = useStockAccounts();
-  const [type, setType] = useState<StockActivityType | ''>('');
+  const rev = useStockRevision();
+  const { range, filter: rangeFilter, setRange } = useStockRange();
+  const [group, setGroup] = useState<GroupID>('all');
   const [symbol, setSymbol] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [query, setQuery] = useState('');
+  const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
-  const [editing, setEditing] = useState<StockActivity | 'new' | null>(null);
-  const [deleting, setDeleting] = useState<StockActivity | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [rollback, setRollback] = useState<ImportBatch | null>(null);
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [rows, setRows] = useState<Map<string, RowMode>>(new Map());
   const [flash, setFlash] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [pulse, setPulse] = useState<string | null>(null);
+  const params = new URLSearchParams(search);
+  const focusId = params.get('focus');
+  const entryParam = params.get('entry');
 
-  const filter: StockActivityFilter = {
-    limit: pageSize, offset: page * pageSize,
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setQ(query.trim()); setPage(0); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  useEffect(() => {
+    if (entryParam !== 'new') return;
+    setEntryOpen(true);
+    updateSearchParams({ entry: null });
+  }, [entryParam, updateSearchParams]);
+
+  const types = groups.find((g) => g.id === group)?.types ?? [];
+  const base: StockActivityFilter = {
     ...(accounts.selected ? { account_id: accounts.selected } : {}),
-    ...(type ? { activity_type: type } : {}),
-    ...(symbol.trim() ? { symbol: symbol.trim().toUpperCase() } : {}),
-    ...(from ? { date_from: from } : {}),
-    ...(to ? { date_to: to } : {}),
+    ...rangeFilter,
+    ...(symbol ? { symbol } : {}),
+    ...(q ? { q } : {}),
+    ...(types.length ? { activity_types: types.join(',') } : {}),
   };
-  const list = useLoader(`activities:${JSON.stringify(filter)}`, (signal) => api.listStockActivities(filter, signal));
-  const batches = useLoader('stock-batches', (signal) => api.listStockImportBatches(signal));
+  const filter: StockActivityFilter = { ...base, limit: pageSize, offset: page * pageSize };
+  const list = useLoader(`acts:${JSON.stringify(filter)}:${rev}`, (signal) => api.listStockActivities(filter, signal));
+  const batches = useLoader(`stock-batches:${rev}`, (signal) => api.listStockImportBatches(signal));
   const target = writableAccount(accounts);
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
+  const merged = !accounts.selected;
   const accountName = (id: string) => accounts.accounts.find((a) => a.id === id)?.name ?? id;
-  const resetPage = () => setPage(0);
 
-  function afterWrite(text: string) {
-    setFlash({ tone: 'ok', text });
-    list.reload();
+  // ?focus=<activity_id>: locate the row under the current filters, widening them if needed.
+  const locate = useLoader(focusId ? `locate:${focusId}:${JSON.stringify(base)}:${rev}` : 'locate:none', (signal) => focusId
+    ? api.listStockActivities({ ...base, limit: 0 }, signal) : Promise.resolve(null));
+  useEffect(() => {
+    if (!focusId || !locate.data) return;
+    const index = locate.data.activities.findIndex((a) => a.id === focusId);
+    if (index < 0) {
+      if (group !== 'all' || symbol || q) { setGroup('all'); setSymbol(''); setQuery(''); setQ(''); return; }
+      if (range.preset !== 'ALL') { setRange(null); return; }
+      if (accounts.selected) { selectStockAccount(''); return; }
+      updateSearchParams({ focus: null });
+      setFlash({ tone: 'error', text: '没有找到要定位的流水，可能已被删除。' });
+      return;
+    }
+    setPage(Math.floor(index / pageSize));
+    setRows(new Map([[focusId, 'view']]));
+    setPulse(focusId);
+    updateSearchParams({ focus: null });
+    window.setTimeout(() => setPulse(null), 900);
+    window.setTimeout(() => document.getElementById(`act-${focusId}`)?.scrollIntoView({ block: 'center' }), 60);
+  }, [focusId, locate.data]);
+
+  function setMode(id: string, mode: RowMode | null) {
+    setRows((prev) => {
+      const next = new Map(prev);
+      if (mode) next.set(id, mode); else next.delete(id);
+      return next;
+    });
   }
+  function changeFilter(apply: () => void) { apply(); setPage(0); }
 
   return (
-    <section className="pf-page" aria-labelledby="page-title">
-      <PageHead title="交易数据" description="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。所有持仓与收益都由这里重放计算。"
+    <section className="pf-page pf-stocks" aria-labelledby="page-title">
+      <PageHead title="交易数据" description="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。录入、编辑、导入都在行内完成，提交前先预演对现金、股数与 FIFO 的影响。"
         actions={<>
-          <button type="button" className="pf-btn" onClick={() => setImporting(true)} disabled={zen || !target}><FileUp size={14} aria-hidden="true" />CSV 批量导入</button>
-          <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')} disabled={zen || !target}><Plus size={14} aria-hidden="true" />手工录入股票流水</button>
+          <button type="button" className="pf-btn" aria-expanded={importOpen} aria-controls="pf-import-panel" onClick={() => setImportOpen((v) => !v)} disabled={zen || !target}>
+            <FileUp size={14} aria-hidden="true" />导入 CSV</button>
+          <button type="button" className="pf-btn pf-btn--primary" aria-expanded={entryOpen} aria-controls="pf-entry-panel" onClick={() => setEntryOpen((v) => !v)} disabled={zen || !target}>
+            <Plus size={14} aria-hidden="true" />记一笔</button>
         </>} />
-      <AccountBar />
+      <StockCommandBar />
       {zen && <Notice tone="info" title="隐私模式已开启">金额已隐藏；录入、编辑与导入需先关闭隐私模式。</Notice>}
-      {accounts.loaded && !target && <Notice tone="warn" title="还没有可用的股票账户">请先点击上方「新建账户」。</Notice>}
+      {accounts.loaded && !target && <Notice tone="warn" title="还没有可用的股票账户">请先到「设置与数据中心 → 股票组合」新建账户。</Notice>}
       {flash && <Notice tone={flash.tone} action={<button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setFlash(null)}>知道了</button>}>{flash.text}</Notice>}
-      <div className="pf-card">
-        <div className="pf-filters" role="search" aria-label="筛选流水">
-          <label className="pf-field">活动类型
-            <select value={type} onChange={(e) => { setType(e.target.value as StockActivityType | ''); resetPage(); }}>
-              <option value="">全部类型</option>
-              {activityTypes.map((t) => <option key={t} value={t}>{activityLabels[t]}（{t}）</option>)}
-            </select>
+      <Reveal open={entryOpen && target !== undefined} id="pf-entry-panel">
+        {target && <ActivityEditor activity={null} accounts={accounts.accounts} defaultAccount={target.id} zen={zen} variant="bar" regionLabel="录入新流水"
+          onSaved={(saved) => { setFlash({ tone: 'ok', text: `已记入 ${activityLabels[saved.activity_type]} ${saved.symbol ?? ''}` }); setEntryOpen(false); }}
+          onCancel={() => setEntryOpen(false)} />}
+      </Reveal>
+      <Reveal open={importOpen && target !== undefined} id="pf-import-panel">
+        {target && (zen ? <Notice tone="info">隐私模式下不显示导入内容。</Notice>
+          : <ImportWizard accounts={accounts.accounts} defaultAccount={target.id} zen={zen} onClose={() => setImportOpen(false)} />)}
+      </Reveal>
+      <CashBand data={list.data} zen={zen} active={group} onPick={(g) => changeFilter(() => setGroup(g))} />
+      <div className="pf-card pf-ledger-card">
+        <div className="pf-toolbar pf-toolbar--wrap" role="search" aria-label="筛选流水">
+          <div className="pf-seg pf-seg--sm" role="group" aria-label="类型分组">
+            {groups.map((g) => {
+              const count = g.types.length === 0 ? sumCounts(list.data, null) : sumCounts(list.data, g.types);
+              return <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => changeFilter(() => setGroup(g.id))}>{g.label} <span className="pf-count">{count}</span></button>;
+            })}
+          </div>
+          <label className="pf-search"><Search size={14} aria-hidden="true" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="备注 / 代码" aria-label="搜索流水备注或代码" />
           </label>
-          <label className="pf-field">代码
-            <input value={symbol} placeholder="AAPL" spellCheck={false} onChange={(e) => { setSymbol(e.target.value); resetPage(); }} />
-          </label>
-          <label className="pf-field">起始日期
-            <input type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); resetPage(); }} />
-          </label>
-          <label className="pf-field">结束日期
-            <input type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); resetPage(); }} />
-          </label>
-          {(type || symbol || from || to) && <button type="button" className="pf-btn pf-btn--ghost" onClick={() => { setType(''); setSymbol(''); setFrom(''); setTo(''); resetPage(); }}>清除筛选</button>}
-          <span className="pf-muted" style={{ marginInlineStart: 'auto' }}>共 {total} 条</span>
+          <span className="pf-toolbar-spacer" />
+          <span className="pf-muted">共 {total} 条 · {range.label}</span>
         </div>
+        {(list.data?.symbol_counts.length ?? 0) > 0 && <div className="pf-symchips" role="group" aria-label="标的快筛">
+          {list.data?.symbol_counts.map((s) => <button key={s.symbol} type="button" className="pf-chip" aria-pressed={symbol === s.symbol}
+            onClick={() => changeFilter(() => setSymbol(symbol === s.symbol ? '' : s.symbol))}>{s.symbol} <span className="pf-count">{s.count}</span></button>)}
+        </div>}
+        {list.error && <Notice tone="error" title="流水加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={list.reload}>重试</button>}>{list.error}</Notice>}
+        {list.loading && !list.data && <Skeleton />}
+        {list.data && list.data.activities.length === 0 && <Empty title="没有符合条件的流水">从「入金」开始记录，再录入买入、分红与拆股。</Empty>}
+        {list.data && list.data.activities.length > 0 && <LedgerTable items={list.data.activities} zen={zen} merged={merged} accountName={accountName}
+          rows={rows} setMode={setMode} pulse={pulse} accounts={accounts.accounts} defaultAccount={target?.id ?? ''}
+          onFlash={(text, ok = true) => setFlash({ tone: ok ? 'ok' : 'error', text })} />}
+        {pages > 1 && <nav className="pf-pager" aria-label="流水分页">
+          <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
+          <span className="pf-muted">第 {page + 1} / {pages} 页 · 每页 {pageSize} 条</span>
+          <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
+        </nav>}
       </div>
-      {list.error && <Notice tone="error" title="流水加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={list.reload}>重试</button>}>{list.error}</Notice>}
-      {list.loading && !list.data && <Skeleton />}
-      {list.data && list.data.activities.length === 0 && <div className="pf-card"><Empty title="没有符合条件的流水">从「入金」开始记录，再录入买入、分红与拆股。</Empty></div>}
-      {list.data && list.data.activities.length > 0 && <TableRegion label="股票流水表">
-        <table className="pf-table">
-          <thead><tr>
-            <th scope="col">时间（美东）</th>
-            {!accounts.selected && <th scope="col">账户</th>}
-            <th scope="col">类型</th>
-            <th scope="col">代码</th>
-            <th scope="col" className="num">股数 / 比例</th>
-            <th scope="col" className="num">价格</th>
-            <th scope="col" className="num">手续费</th>
-            <th scope="col" className="num">现金净额</th>
-            <th scope="col">备注</th>
-            <th scope="col"><span className="pf-muted">操作</span></th>
-          </tr></thead>
-          <tbody>{list.data.activities.map((a) => (
-            <tr key={a.id}>
-              <td className="num" style={{ textAlign: 'start' }}>{dateTime(a.occurred_at)}</td>
-              {!accounts.selected && <td className="pf-muted">{accountName(a.account_id)}</td>}
-              <td><span className="pf-badge">{activityLabels[a.activity_type]}</span>{a.import_batch_id && <span className="pf-badge" title={`导入批次 ${a.import_batch_id}`} style={{ marginInlineStart: '.25rem' }}>CSV</span>}</td>
-              <td><strong>{a.symbol ?? '—'}</strong></td>
-              <td className="num">{a.activity_type === 'SPLIT' ? `×${a.split_ratio ?? '—'}` : quantity(a.qty)}</td>
-              <td className="num">{price(a.price, zen)}</td>
-              <td className="num">{a.activity_type === 'SPLIT' || !a.qty ? '—' : price(a.fee, zen)}</td>
-              <td className={`num ${tone(a.net_amount)}`}>{a.activity_type === 'SPLIT' ? '—' : signedMoney(a.net_amount, zen)}</td>
-              <td className="pf-muted" style={{ maxInlineSize: '16rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.notes_md}>{a.notes_md}</td>
-              <td>
-                <span className="pf-inline">
-                  <button type="button" className="pf-icon-btn" aria-label={`编辑 ${dateTime(a.occurred_at)} ${activityLabels[a.activity_type]}`} disabled={zen} onClick={() => setEditing(a)}><Pencil size={14} aria-hidden="true" /></button>
-                  <button type="button" className="pf-icon-btn" aria-label={`删除 ${dateTime(a.occurred_at)} ${activityLabels[a.activity_type]}`} onClick={() => setDeleting(a)}><Trash2 size={14} aria-hidden="true" /></button>
-                </span>
-              </td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </TableRegion>}
-      {pages > 1 && <nav className="pf-actions" aria-label="流水分页" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
-        <span className="pf-muted">第 {page + 1} / {pages} 页</span>
-        <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
-      </nav>}
-      <article className="pf-card">
-        <div className="pf-card-head"><div><h2>导入批次</h2><p>按批次一键回滚整份 CSV，回滚后持仓与现金自动重放</p></div></div>
-        {batches.error ? <Notice tone="error">{batches.error}</Notice> : <BatchList batches={batches.data ?? []} accounts={accounts.accounts} onRollback={setRollback} />}
-      </article>
-
-      <Modal open={editing !== null} size="lg" title={editing && editing !== 'new' ? '编辑股票流水' : '手工录入股票流水'}
-        subtitle="字段随活动类型自动显隐；买卖净额自动计算并可按对账单微调" onClose={() => setEditing(null)}>
-        {editing !== null && <ActivityForm key={editing === 'new' ? 'new' : editing.id} activity={editing === 'new' ? null : editing}
-          accounts={accounts.accounts} defaultAccount={target?.id ?? ''} zen={zen}
-          onCancel={() => setEditing(null)}
-          onSaved={(saved) => { setEditing(null); afterWrite(`已${editing === 'new' ? '记入' : '更新'}：${activityLabels[saved.activity_type]} ${saved.symbol ?? ''}`); }} />}
-      </Modal>
-      <Modal open={importing} size="lg" title="CSV 批量导入股票流水" subtitle="预览校验通过后整批原子入账；同一文件重复导入会被识别" onClose={() => setImporting(false)}>
-        {importing && <ImportWizard accounts={accounts.accounts} defaultAccount={target?.id ?? ''} zen={zen} onCommitted={() => { list.reload(); batches.reload(); }} />}
-      </Modal>
-      <ConfirmDelete activity={deleting} zen={zen} onClose={() => setDeleting(null)} onDone={(text) => { setDeleting(null); afterWrite(text); }} />
-      <ConfirmRollback batch={rollback} onClose={() => setRollback(null)} onDone={(text) => { setRollback(null); afterWrite(text); batches.reload(); }} />
+      <details className="pf-card pf-batches">
+        <summary><span><strong>导入批次</strong> <span className="pf-muted">按批次一键回滚整份 CSV，持仓与现金自动重放</span></span><span className="pf-badge">{batches.data?.length ?? 0}</span></summary>
+        {batches.error ? <Notice tone="error">{batches.error}</Notice>
+          : <BatchList batches={batches.data ?? []} accounts={accounts.accounts} onRolledBack={(text) => setFlash({ tone: 'ok', text })} />}
+      </details>
     </section>
   );
 }
 
-function ConfirmDelete({ activity, zen, onClose, onDone }: { activity: StockActivity | null; zen: boolean; onClose: () => void; onDone: (text: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function run() {
-    if (!activity) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteStockActivity(activity.id);
-      onDone(`已删除 ${activityLabels[activity.activity_type]} ${activity.symbol ?? ''}`);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+function sumCounts(data: StockActivityPage | null, types: StockActivityType[] | null) {
+  if (!data) return 0;
+  return data.type_totals.filter((t) => !types || types.includes(t.activity_type)).reduce((n, t) => n + t.count, 0);
+}
+
+function CashBand({ data, zen, active, onPick }: { data: StockActivityPage | null; zen: boolean; active: GroupID; onPick: (g: GroupID) => void }) {
+  const pick = (types: StockActivityType[]) => {
+    const items = (data?.type_totals ?? []).filter((t) => types.includes(t.activity_type));
+    return { net: sum(items.map((t) => t.net_amount)), count: items.reduce((n, t) => n + t.count, 0) };
+  };
+  const cells: { id: GroupID; label: string; value: ReturnType<typeof pick> }[] = [
+    { id: 'trade', label: '买入', value: pick(['BUY']) },
+    { id: 'trade', label: '卖出', value: pick(['SELL']) },
+    { id: 'dividend', label: '股息 / DRIP / 利息', value: pick(['DIVIDEND', 'DRIP', 'INTEREST']) },
+    { id: 'cash', label: '净出入金', value: pick(['DEPOSIT', 'WITHDRAWAL']) },
+    { id: 'other', label: '费用 + 税', value: pick(['FEE', 'TAX']) },
+  ];
+  const all = sum((data?.type_totals ?? []).map((t) => t.net_amount));
   return (
-    <Modal open={activity !== null} title="删除这条流水？" onClose={() => { setError(null); onClose(); }}>
-      {activity && <>
-        <p>{dateTime(activity.occurred_at)} · {activityLabels[activity.activity_type]} {activity.symbol ?? ''} · 净额 {signedMoney(activity.net_amount, zen)}</p>
-        <p className="pf-muted">删除后整本账会重放校验；若会导致卖出股数超过持仓等矛盾，系统会拒绝删除。</p>
-        {error && <Notice tone="error" title="无法删除">{error}</Notice>}
-        <div className="pf-dialog-foot">
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose}>保留</button>
-          <button type="button" className="pf-btn pf-btn--danger" disabled={busy} onClick={() => void run()}>{busy ? '删除中…' : '确认删除'}</button>
-        </div>
-      </>}
-    </Modal>
+    <div className="pf-cashband" role="group" aria-label="现金流汇总（随筛选变化，点击筛选）">
+      {cells.map((c) => (
+        <button key={c.label} type="button" aria-pressed={active === c.id} onClick={() => onPick(active === c.id ? 'all' : c.id)}>
+          <span>{c.label} <small>{c.value.count} 笔</small></span>
+          <b className={tone(c.value.net)}>{data ? compactMoney(c.value.net, zen, true) : '—'}</b>
+        </button>
+      ))}
+      <div className="pf-cashband-total">
+        <span>区间现金净变动</span>
+        <b className={tone(all)}>{data ? signedMoney(all, zen) : '—'}</b>
+      </div>
+    </div>
   );
 }
 
-function ConfirmRollback({ batch, onClose, onDone }: { batch: ImportBatch | null; onClose: () => void; onDone: (text: string) => void }) {
+function monthOf(ts: string) {
+  return dateTime(ts).slice(0, 7);
+}
+
+function LedgerTable({ items, zen, merged, accountName, rows, setMode, pulse, accounts, defaultAccount, onFlash }: {
+  items: StockActivity[]; zen: boolean; merged: boolean; accountName: (id: string) => string;
+  rows: Map<string, RowMode>; setMode: (id: string, mode: RowMode | null) => void; pulse: string | null;
+  accounts: StockAccount[]; defaultAccount: string; onFlash: (text: string, ok?: boolean) => void;
+}) {
+  const months = useMemo(() => {
+    const out: { month: string; items: StockActivity[]; net: string }[] = [];
+    for (const a of items) {
+      const month = monthOf(a.occurred_at);
+      const last = out.at(-1);
+      if (last && last.month === month) { last.items.push(a); last.net = add(last.net, a.net_amount); }
+      else out.push({ month, items: [a], net: a.net_amount });
+    }
+    return out;
+  }, [items]);
+  const cols = merged ? 11 : 10;
+  return (
+    <TableRegion label="股票流水表" className="pf-table-wrap--flat pf-ledger-wrap">
+      <table className="pf-table pf-ledger">
+        <thead><tr>
+          <th scope="col">时间（美东）</th>
+          {merged && <th scope="col">账户</th>}
+          <th scope="col">类型</th>
+          <th scope="col">代码</th>
+          <th scope="col" className="num">股数 / 比例</th>
+          <th scope="col" className="num">价格</th>
+          <th scope="col" className="num">费用</th>
+          <th scope="col" className="num">现金净额</th>
+          <th scope="col">备注</th>
+          <th scope="col">来源</th>
+          <th scope="col"><span className="pf-sr">操作</span></th>
+        </tr></thead>
+        {months.map((m) => (
+          <tbody key={m.month}>
+            <tr className="pf-month-row"><th colSpan={cols} scope="colgroup">
+              <span>{m.month}</span><span className="pf-muted">本页 {m.items.length} 笔 · 现金净变动 <b className={tone(m.net)}>{signedMoney(m.net, zen)}</b></span>
+            </th></tr>
+            {m.items.map((a) => <LedgerRow key={a.id} a={a} zen={zen} merged={merged} accountName={accountName} mode={rows.get(a.id) ?? null}
+              setMode={(mode) => setMode(a.id, mode)} pulse={pulse === a.id} cols={cols} accounts={accounts} defaultAccount={defaultAccount} onFlash={onFlash} />)}
+          </tbody>
+        ))}
+      </table>
+    </TableRegion>
+  );
+}
+
+function LedgerRow({ a, zen, merged, accountName, mode, setMode, pulse, cols, accounts, defaultAccount, onFlash }: {
+  a: StockActivity; zen: boolean; merged: boolean; accountName: (id: string) => string; mode: RowMode | null; setMode: (m: RowMode | null) => void;
+  pulse: boolean; cols: number; accounts: StockAccount[]; defaultAccount: string; onFlash: (text: string, ok?: boolean) => void;
+}) {
+  const when = dateTime(a.occurred_at);
+  const label = activityLabels[a.activity_type];
+  const open = mode !== null;
+  const onClick = (event: MouseEvent<HTMLTableRowElement>) => {
+    if ((event.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+    setMode(open ? null : 'view');
+  };
+  return (
+    <>
+      <tr id={`act-${a.id}`} className={`pf-lrow is-clickable${open ? ' is-open' : ''}${pulse ? ' is-pulse' : ''}`} onClick={onClick}>
+        <td className="pf-when"><time dateTime={a.occurred_at}>{when}</time></td>
+        {merged && <td className="pf-muted">{accountName(a.account_id)}</td>}
+        <td><span className="pf-typetag" data-kind={a.activity_type}><i aria-hidden="true" />{label}</span></td>
+        <td><strong>{a.symbol ?? '—'}</strong></td>
+        <td className="num">{a.activity_type === 'SPLIT' ? `×${a.split_ratio ?? '—'}` : quantity(a.qty)}</td>
+        <td className="num" title={price(a.price, zen)}>{price2(a.price, zen)}</td>
+        <td className="num">{a.activity_type === 'SPLIT' || !a.qty ? '—' : money(a.fee, zen)}</td>
+        <td className={`num ${tone(a.net_amount)}`}>{a.activity_type === 'SPLIT' ? '—' : signedMoney(a.net_amount, zen)}</td>
+        <td className="pf-notes-cell" title={a.notes_md}>{a.notes_md.split('\n')[0]}</td>
+        <td>{a.import_batch_id ? <span className="pf-badge" title={`导入批次 ${a.import_batch_id}`}>CSV</span> : <span className="pf-muted">手工</span>}</td>
+        <td>
+          <span className="pf-row-actions">
+            <button type="button" className="pf-icon-btn pf-icon-btn--xs" aria-label={`编辑 ${when} ${label}`} disabled={zen} onClick={() => setMode(mode === 'edit' ? 'view' : 'edit')}><Pencil size={13} aria-hidden="true" /></button>
+            <button type="button" className="pf-icon-btn pf-icon-btn--xs" aria-label={`删除 ${when} ${label}`} onClick={() => setMode(mode === 'delete' ? 'view' : 'delete')}><Trash2 size={13} aria-hidden="true" /></button>
+            <button type="button" className="pf-expand" aria-expanded={open} aria-controls={`act-detail-${a.id}`} aria-label={`展开 ${when} ${label} 详情`} onClick={() => setMode(open ? null : 'view')}>
+              <ChevronRight size={15} aria-hidden="true" /></button>
+          </span>
+        </td>
+      </tr>
+      <tr className="pf-dossier-row" data-open={open ? 'true' : 'false'}>
+        <td colSpan={cols}>
+          <Reveal open={open} id={`act-detail-${a.id}`}>
+            <RowDetail a={a} zen={zen} mode={mode ?? 'view'} setMode={setMode} accounts={accounts} defaultAccount={defaultAccount} onFlash={onFlash} when={when} label={label} />
+          </Reveal>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+function RowDetail({ a, zen, mode, setMode, accounts, defaultAccount, onFlash, when, label }: {
+  a: StockActivity; zen: boolean; mode: RowMode; setMode: (m: RowMode | null) => void; accounts: StockAccount[];
+  defaultAccount: string; onFlash: (text: string, ok?: boolean) => void; when: string; label: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run() {
-    if (!batch) return;
+  async function remove() {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.rollbackStockImport(batch.id);
-      onDone(`已回滚批次 ${batch.filename}，删除 ${result.deleted_activities} 条流水`);
+      await api.deleteStockActivity(a.id);
+      bumpStockRevision();
+      onFlash(`已删除 ${label} ${a.symbol ?? ''}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -192,16 +317,36 @@ function ConfirmRollback({ batch, onClose, onDone }: { batch: ImportBatch | null
     }
   }
   return (
-    <Modal open={batch !== null} title="回滚整个导入批次？" onClose={() => { setError(null); onClose(); }}>
-      {batch && <>
-        <p>{batch.filename} · {batch.row_count} 行 · 导入于 {dateTime(batch.created_at)}</p>
-        <p className="pf-muted">该批次写入的全部流水将被删除，持仓与现金随之重放。</p>
-        {error && <Notice tone="error" title="无法回滚">{error}</Notice>}
-        <div className="pf-dialog-foot">
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose}>取消</button>
-          <button type="button" className="pf-btn pf-btn--danger" disabled={busy} onClick={() => void run()}>{busy ? '回滚中…' : '确认回滚'}</button>
+    <div className="pf-ldetail" onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); setMode(mode === 'view' ? null : 'view'); } }}>
+      {mode === 'edit' && <ActivityEditor activity={a} accounts={accounts} defaultAccount={a.account_id} zen={zen} variant="row" regionLabel={`编辑流水 ${when} ${label}`}
+        onSaved={() => { onFlash(`已保存 ${label} ${a.symbol ?? ''}`); setMode('view'); }} onCancel={() => setMode('view')} />}
+      {mode === 'copy' && <ActivityEditor activity={null} preset={presetFromActivity(a)} accounts={accounts} defaultAccount={defaultAccount || a.account_id} zen={zen} variant="row"
+        regionLabel={`复制为新流水 ${label}`} submitLabel="记为新流水" onSaved={(saved) => { onFlash(`已复制为新 ${activityLabels[saved.activity_type]} ${saved.symbol ?? ''}`); setMode(null); }}
+        onCancel={() => setMode('view')} />}
+      {mode !== 'edit' && mode !== 'copy' && <>
+        <div className="pf-ldetail-grid">
+          <div className="pf-ldetail-notes">
+            <h3>备注</h3>
+            {a.notes_md.trim() ? <div className="pf-md"><Markdown source={a.notes_md} /></div> : <p className="pf-muted">无备注</p>}
+          </div>
+          <dl className="pf-meta">
+            <div><dt>流水 ID</dt><dd><code>{a.id}</code></dd></div>
+            <div><dt>发生时间（UTC 原值）</dt><dd><code>{a.occurred_at}</code></dd></div>
+            <div><dt>录入时间</dt><dd>{dateTime(a.created_at)}</dd></div>
+            <div><dt>导入批次</dt><dd>{a.import_batch_id ? <code>{a.import_batch_id}</code> : '手工录入'}</dd></div>
+          </dl>
         </div>
+        {mode === 'delete' ? <div className="pf-confirm pf-confirm--bar" role="group" aria-label="删除确认">
+          <span>删除后整本账会重放校验；若会导致卖出股数超过持仓等矛盾，系统会拒绝删除。</span>
+          <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => { setError(null); setMode('view'); }}>保留</button>
+          <button type="button" className="pf-btn pf-btn--sm pf-btn--danger" disabled={busy} onClick={() => void remove()}>{busy ? '删除中…' : '确认删除'}</button>
+        </div> : <div className="pf-ldetail-actions">
+          <button type="button" className="pf-btn pf-btn--sm" disabled={zen} onClick={() => setMode('edit')}><Pencil size={13} aria-hidden="true" />编辑</button>
+          <button type="button" className="pf-btn pf-btn--sm" disabled={zen} onClick={() => setMode('copy')}><Copy size={13} aria-hidden="true" />复制为新</button>
+          <button type="button" className="pf-btn pf-btn--sm pf-btn--danger" onClick={() => setMode('delete')}><Trash2 size={13} aria-hidden="true" />删除</button>
+        </div>}
+        {error && <Notice tone="error" title="无法删除">{error}</Notice>}
       </>}
-    </Modal>
+    </div>
   );
 }

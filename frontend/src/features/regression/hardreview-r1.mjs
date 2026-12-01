@@ -249,9 +249,11 @@ try {
   assert.equal(quickSaved.data.trades[0].net_pnl, '48.3');
   console.log('PASS P1-01/02/03: both entry forms agree with the HTTP ledger for defaults, manual net and first-fill R');
 
-  // Native modal dialogs make the background eye inert. Delay a real PATCH response so
-  // the modal opens with actual amounts before React receives the new privacy preference.
-  const toggleWhileModalOpens = async (show, read, value, amounts) => {
+  // Stock editors are inline (no dialogs since T05). Delay a real PATCH response so an inline
+  // editor opens with actual amounts before React receives the new privacy preference; the
+  // editor must then be swapped for the privacy notice (removed, not styled hidden).
+  const closeEditor = () => page.keyboard.press('Escape');
+  const toggleWhileEditorOpens = async (show, read, value, amounts) => {
     const pattern = '**/api/v1/settings/app-prefs';
     let release;
     const held = new Promise((resolve) => { release = resolve; });
@@ -274,26 +276,30 @@ try {
     } finally {
       await page.unroute(pattern, handler);
     }
-    await privacyCards.waitFor();
+    await privacyCards.first().waitFor();
     assert.equal(await read.count(), 0);
     await noAmountsInDOM(amounts);
-    await closeModal();
+    await closeEditor();
     await setZen(false);
   };
   const stockAmounts = [stock.price, stock.fee, stock.net_amount, '292.123456', '435.654321'];
   await open('stocks-activities');
   const activityEdit = page.getByRole('button', { name: /^编辑 .*买入/ });
-  const stockPrice = page.getByRole('dialog').getByLabel('成交价（USD）', { exact: true });
-  await toggleWhileModalOpens(() => activityEdit.click(), stockPrice, stock.price, stockAmounts);
+  const stockPrice = page.getByRole('region', { name: /^编辑流水 / }).getByLabel('成交价（USD）', { exact: true });
+  await toggleWhileEditorOpens(() => activityEdit.click(), stockPrice, stock.price, stockAmounts);
   await setZen(true);
   assert.ok(await activityEdit.isDisabled());
   await noAmountsInDOM(stockAmounts);
   await setZen(false);
+  // Holdings: the row keeps its "手动改价 AAPL" button, which now unfolds the inline dossier's quote form.
+  const aaplDossier = page.getByRole('region', { name: 'AAPL 持仓档案' });
+  const aaplToggle = page.getByRole('button', { name: '展开 AAPL 档案', exact: true });
+  const expandAAPL = async () => { if (await aaplToggle.getAttribute('aria-expanded') !== 'true') await aaplToggle.click(); };
   await open('stocks-holdings');
-  await toggleWhileModalOpens(() => page.getByRole('button', { name: '手动改价 AAPL', exact: true }).click(),
-    page.getByRole('dialog').getByLabel('收盘价（USD）', { exact: true }), stock.price, stockAmounts);
-  await toggleWhileModalOpens(() => page.getByRole('button', { name: /^AAPL/ }).click(),
-    page.getByRole('dialog').getByLabel(/计划止损价（USD）/), '292.123456', stockAmounts);
+  await toggleWhileEditorOpens(() => page.getByRole('button', { name: '手动改价 AAPL', exact: true }).click(),
+    aaplDossier.getByLabel('收盘价（USD）', { exact: true }), stock.price, stockAmounts);
+  await open('stocks-holdings');
+  await toggleWhileEditorOpens(expandAAPL, aaplDossier.getByLabel(/计划止损价（USD）/), '292.123456', stockAmounts);
   // Round 2 P1 regression: editing only notes on a stock activity MUST preserve exact seconds,
   // subseconds, and DST repeated-hour fold without reordering FIFO lots or altering Realized PnL.
   const fifoAcc = await api('POST', '/stocks/accounts', { name: 'FIFO Timestamp Precision', currency: 'USD' });
@@ -318,7 +324,8 @@ try {
   await page.getByLabel('股票账户').selectOption(fifoAcc.id);
   const editLot2 = page.locator('tr', { hasText: 'lot2-before' }).getByRole('button', { name: /^编辑 / });
   await editLot2.click();
-  const editDlg = page.getByRole('dialog');
+  const editDlg = page.getByRole('region', { name: /^编辑流水 / });
+  await editDlg.getByText('未改动将精确保留', { exact: false }).waitFor();
   await editDlg.getByLabel(/备注/).fill('lot2-note-updated');
   const putDone = submit(editDlg.getByRole('button', { name: '保存修改' }), `/stocks/activities/${lot2.id}`, 'PUT');
   const updatedLot2 = (await putDone).data;
@@ -329,6 +336,45 @@ try {
   assert.equal(afterHold.realized_pnl, '200');
   assert.equal(afterHold.cost_basis, '200');
   console.log('PASS R2-P1: stock activity note edit preserves exact subsecond/DST timestamp and FIFO realized PnL');
+
+  // T05-01: ?focus=<account>:<SYMBOL> (via the #stocks-positions alias) switches to that account,
+  // unfolds the inline dossier and leaves no right-side drawer or modal behind.
+  await open('stocks-positions', `?focus=${account.id}:AAPL`);
+  await aaplDossier.waitFor();
+  assert.equal(await aaplToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('dialog[open], .pf-dialog--drawer').count(), 0);
+  console.log('PASS T05-01: focus deep link auto-expands the inline dossier (no drawer)');
+
+  // T05-02: an oversell in the inline 减仓 form is rejected by dry-run with the ledger's own
+  // message, shown in place, and nothing is written.
+  const posted = [];
+  const watchPosts = (request) => { if (apiPath('/stocks/activities', 'POST')(request)) posted.push(request.url()); };
+  page.on('request', watchPosts);
+  await aaplDossier.getByRole('button', { name: '减仓', exact: true }).click();
+  const sellForm = page.getByRole('region', { name: '减仓 AAPL' });
+  await sellForm.getByLabel('股数', { exact: true }).fill('5');
+  await sellForm.getByRole('alert').filter({ hasText: /only 1 are available/ }).waitFor();
+  page.off('request', watchPosts);
+  assert.deepEqual(posted, []);
+  const unchanged = (await api('GET', `/stocks/holdings?account_id=${account.id}&status=OPEN`))[0];
+  assert.equal(unchanged.qty, '1');
+  assert.equal((await api('GET', `/stocks/activities?account_id=${account.id}`)).total, 1);
+  console.log('PASS T05-02: dry-run oversell shows the inventory error inline and writes nothing');
+
+  // T05-03: in privacy mode the new money surfaces (price ruler, treemap, sparkline, weight bar,
+  // charts) expose percentages only, and the whole-document scan stays clean on every stock page.
+  await setZen(true);
+  for (const hash of ['stocks-holdings', 'stocks-overview', 'stocks-performance', 'stocks-activities']) {
+    await open(hash);
+    await page.waitForLoadState('networkidle');
+    if (hash !== 'stocks-activities') await page.locator('[role="img"][aria-label]').first().waitFor();
+    const labels = await page.$$eval('[role="img"][aria-label]', (els) => els.map((el) => el.getAttribute('aria-label') ?? ''));
+    for (const label of labels) assert.ok(!/\$\s?\d/.test(label), `${hash}: amount in chart label: ${label}`);
+    await noAmountsInDOM(stockAmounts);
+  }
+  assert.ok(await page.getByRole('button', { name: '记一笔', exact: true }).first().isDisabled());
+  await setZen(false);
+  console.log('PASS T05-03: privacy mode keeps ruler / treemap / chart labels percentage-only on all four stock pages');
 
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
