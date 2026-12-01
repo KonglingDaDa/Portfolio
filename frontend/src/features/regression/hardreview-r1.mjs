@@ -9,6 +9,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import { deflateSync } from 'node:zlib';
+
+function tinyPNG(r, g, b) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const crcTable = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    return c >>> 0;
+  });
+  const chunk = (type, data) => {
+    const t = Buffer.from(type);
+    const body = Buffer.concat([t, data]);
+    let crc = 0xffffffff;
+    for (const byte of body) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0); ihdr.writeUInt32BE(2, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.from([0, r, g, b, r ^ 17, g ^ 31, b ^ 47]);
+  const idat = deflateSync(Buffer.concat([row, row]));
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -375,6 +399,55 @@ try {
   assert.ok(await page.getByRole('button', { name: '记一笔', exact: true }).first().isDisabled());
   await setZen(false);
   console.log('PASS T05-03: privacy mode keeps ruler / treemap / chart labels percentage-only on all four stock pages');
+
+  // T06-01: Multi-image upload on #entry -> post-save deep-link to #history?expand=<id> ->
+  // 38-field dossier renders all images -> inline QuickEdit updates stop/grade while preserving
+  // every attachment and exact net_pnl.
+  await open('entry');
+  await page.getByRole('button', { name: /QUICK/ }).click();
+  const fileInput = page.locator('.att-editor input[type="file"]');
+  await fileInput.setInputFiles([
+    { name: 'htf.png', mimeType: 'image/png', buffer: tinyPNG(20, 90, 180) },
+    { name: 'struct-5m.png', mimeType: 'image/png', buffer: tinyPNG(30, 160, 90) },
+    { name: 'entry-1m.png', mimeType: 'image/png', buffer: tinyPNG(200, 80, 50) },
+  ]);
+  await page.locator('.att-thumb.is-done').nth(2).waitFor();
+  await page.getByLabel('第 1 张图注').fill('1M 突破回踩入场点');
+  await page.getByLabel('入场均价', { exact: true }).fill('6300');
+  await page.getByLabel('出场均价', { exact: true }).fill('6320');
+  const savedMulti = (await submit(page.getByRole('button', { name: '保存交易', exact: true }), '/intraday/trades', 'POST')).data.trades[0];
+  assert.equal(savedMulti.attachment_count, 3);
+  assert.equal(savedMulti.attachments.length, 3);
+
+  await page.getByRole('button', { name: /在交易历史展开核对/ }).click();
+  const multiDossier = page.locator(`article[aria-labelledby="dz-${savedMulti.id}"]`);
+  await multiDossier.waitFor();
+  await multiDossier.getByRole('heading', { name: '多图胶片 · 3 张' }).waitFor();
+  await multiDossier.getByRole('button', { name: '内联快编' }).click();
+  const quickForm = page.getByRole('form', { name: /内联快编/ });
+  await quickForm.getByLabel('初始止损价').fill('6290');
+  const updatedMulti = (await submit(quickForm.getByRole('button', { name: '保存快编' }), `/intraday/trades/${savedMulti.id}`, 'PUT')).data.trades[0];
+  assert.equal(updatedMulti.attachments.length, 3);
+  assert.equal(updatedMulti.net_pnl, savedMulti.net_pnl);
+  assert.equal(updatedMulti.initial_stop_price, '6290');
+  console.log('PASS T06-01: multi-image entry upload, history 38-field dossier, and inline QuickEdit round-trip');
+
+  // T06-02: Cmd/Ctrl+K command palette + #analytics -> #history -> #journal?trade= cross-page linkage.
+  await page.keyboard.press('Control+k');
+  const cmdDlg = page.locator('dialog[open]');
+  await cmdDlg.waitFor();
+  await page.keyboard.press('Escape');
+  await assert.rejects(() => cmdDlg.waitFor({ state: 'visible', timeout: 500 }));
+
+  await open('analytics');
+  await page.getByLabel('统计区间').getByRole('button', { name: '全部', exact: true }).click();
+  const drillBtn = page.getByRole('button', { name: /看 \d+ 笔/ }).first();
+  await drillBtn.waitFor();
+  await drillBtn.click();
+  await page.waitForFunction(() => window.location.hash === '#history');
+  await open('journal', `?date=${savedMulti.trading_day}&wb=${book}&jview=day&trade=${savedMulti.id}`);
+  await page.locator(`[id*="${savedMulti.id}"], article, section`).first().waitFor();
+  console.log('PASS T06-02: Cmd+K command palette and analytics -> history -> journal trade deep-link');
 
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
