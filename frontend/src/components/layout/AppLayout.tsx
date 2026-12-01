@@ -10,6 +10,9 @@ import { PillToggle } from './PillToggle';
 import { QuantPulse } from './QuantPulse';
 import './shell.css';
 
+/** Data workbenches stretch on ultra-wide screens; journal keeps its reading width, entry/settings stay narrow. */
+const dataPages: ReadonlySet<PageID> = new Set<PageID>(['statistics', 'analytics', 'history', 'stocks-overview', 'stocks-holdings', 'stocks-performance', 'stocks-activities']);
+
 const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 const themeName = { light: '亮色', dark: '深色' } as const;
 
@@ -38,6 +41,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const drawerOpen = mobile && menuOpen && !focusMode;
   const widthClass = page === 'entry' || page === 'settings' ? ' is-narrow' : '';
+  const dataWidth = dataPages.has(page) ? 'data' : undefined;
   const visibleWorkbooks = workbooks.filter((book) => !book.is_archived);
   const journalWorkbookId = visibleWorkbooks.find((book) => book.id === workbookId)?.id ?? visibleWorkbooks.find((book) => book.kind === 'LIVE')?.id ?? visibleWorkbooks[0]?.id ?? '';
 
@@ -133,7 +137,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </aside>
       <div className="app-main" inert={drawerOpen}>
         <header className="topbar">
-          <div className={`topbar-inner${widthClass}`}>
+          <div className={`topbar-inner${widthClass}`} data-width={dataWidth}>
             <div className="topbar-heading">
               <button ref={menuButtonRef} className="icon-button mobile-menu" type="button" aria-label="页面导航" aria-controls="sidebar"
                 aria-expanded={drawerOpen} onClick={() => {
@@ -173,7 +177,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
         {error && <div className="load-error" role="status">{error}<button type="button" onClick={retry} disabled={savingPrefs}>重试</button></div>}
-        <main id="page-content" tabIndex={-1} className={`page-content${widthClass}`}>{children}</main>
+        <main id="page-content" tabIndex={-1} className={`page-content${widthClass}`} data-width={dataWidth}>{children}</main>
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>

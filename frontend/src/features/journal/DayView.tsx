@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Loader2, PenLine, Save, Sparkles, Trophy, Undo2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCheck, CornerUpLeft, Loader2, PenLine, Save, Sparkles, Trophy, Undo2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
+import { draftRows, isConflict, patchReview } from '../../components/trade/review';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
-import type { DailyReview, DailyReviewInput, Grade, ReferenceReview, TradeDetail, Unit, Workbook } from '../../contracts/types';
+import type {
+  DailyReview, DailyReviewInput, DiagnoseDayResponse, DiagnoseSection, Grade, ReferenceReview, TradeAIDraft, TradeDetail, TradeReviewPatch, Unit, Workbook,
+} from '../../contracts/types';
+import { AIField, ReadEditText } from './aiDraft';
+import type { AIBinding } from './aiDraft';
+import {
+  acceptAll, acceptKey, applySuggestion, canFill, contentHash, deriveSuggestions, discardKey, draftState, mergeAI, pendingKeys, pruneProvenance,
+  sectionOfKey, stableStringify,
+} from './aiMerge';
 import { dayTitle, etClock, money, numText, pctText, rText, subtractDecimals, toneClass } from './format';
 import { attachmentItems, draftsOf } from './JournalGallery';
 import type { GalleryItem } from './JournalGallery';
@@ -29,14 +38,30 @@ interface Props {
 }
 
 const inputOf = (review: DailyReview): DailyReviewInput => ({
-  overview: review.overview, reference: review.reference, execution: review.execution, conclusion: review.conclusion, scratchpad: review.scratchpad,
+  overview: review.overview, reference: review.reference, execution: review.execution, scratchpad: review.scratchpad,
+  conclusion: {
+    ...review.conclusion,
+    worked_items: review.conclusion.worked_items ?? [], didnt_items: review.conclusion.didnt_items ?? [], reflection_prompts: review.conclusion.reflection_prompts ?? [],
+  },
+  ai_provenance: review.ai_provenance ?? {},
 });
-const same = (a: DailyReviewInput, b: DailyReviewInput) => JSON.stringify(a) === JSON.stringify(b);
+/** Key-order independent: the server sorts map keys, local edits do not. */
+const same = (a: DailyReviewInput, b: DailyReviewInput) => stableStringify(a) === stableStringify(b);
 
 interface DraftState { key: string; dirty: boolean; value: DailyReviewInput }
 
 /** Unsaved drafts survive switching days/sheets during the session. */
 const draftCache = new Map<string, DraftState>();
+/** Dismissed AI suggestions / trade drafts survive switching days during the session. */
+const dismissedCache = new Map<string, Set<string>>();
+/** Days (workbook:day) seen this session with unconfirmed AI drafts — the week strip's violet dot. */
+const aiPendingDays = new Map<string, boolean>();
+
+const DIAGNOSE_SECTIONS: readonly DiagnoseSection[] = ['OVERVIEW_CONCLUSION', 'EXECUTION_DISCIPLINE', 'KEY_TRADES'];
+const SECTION_LABEL: Record<DiagnoseSection, string> = { ALL: '全部', OVERVIEW_CONCLUSION: '总览 · 结论', EXECUTION_DISCIPLINE: '执行 · 纪律', KEY_TRADES: '关键交易' };
+type SectionStatus = 'pending' | 'done' | 'error' | 'cancelled';
+interface AIRun { controller: AbortController; started: number; sections: Partial<Record<DiagnoseSection, SectionStatus>> }
+const tradeDraftId = (draft: TradeAIDraft) => `trade:${draft.trade_id}:${contentHash(draft)}`;
 
 function reducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
 
@@ -61,7 +86,7 @@ function dayGalleryOf(date: string, reference: ReferenceReview, trades: TradeDet
   return items;
 }
 
-type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string };
+type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string; refresh?: boolean };
 
 /**
  * Keyboard day switching for the day review: [ / ] previous / next weekday, Shift+[ / Shift+] ({ / })
@@ -111,20 +136,31 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
   const key = `${workbook.id}:${date}`;
   const lifetime = useEditorLifetime();
   const [review, setReview] = useState<DailyReview | null>(null);
-  const [draftState, setDraft] = useState<DraftState | null>(null);
+  const [draftState_, setDraft] = useState<DraftState | null>(null);
   const currentDraft = useRef<DraftState | null>(null);
-  const ownedDraft = draftState?.key === key ? draftState : null;
+  const ownedDraft = draftState_?.key === key ? draftState_ : null;
   const draft = ownedDraft?.value ?? null;
   const dirty = ownedDraft?.dirty ?? false;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [notice, setNotice] = useState<DayNotice | null>(null);
   const [saving, setSaving] = useState(false);
-  const [diagnosing, setDiagnosing] = useState(false);
   const [undo, setUndo] = useState<DailyReviewInput | null>(null);
   const [revision, setRevision] = useState(0);
+  const [calendarTick, setCalendarTick] = useState(0);
   const [drawerId, setDrawerId] = useState<string | null>(null);
   const [focusTrade, setFocusTrade] = useState<string | null>(null);
+  const [aiRun, setAiRun] = useState<AIRun | null>(null);
+  const aiRunRef = useRef<AIRun | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [useSearch, setUseSearch] = useState(false);
+  const [outputs, setOutputs] = useState<DiagnoseDayResponse[]>([]);
+  const [dismissed, setDismissed] = useState<Set<string>>(() => dismissedCache.get(key) ?? new Set());
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  const baseline = useRef<DailyReviewInput | null>(null);
+  baseline.current = review ? inputOf(review) : null;
+  const reviewRef = useRef<DailyReview | null>(null);
+  reviewRef.current = review;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -157,6 +193,8 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     if (ownedDraft.dirty) draftCache.set(key, ownedDraft); else draftCache.delete(key);
   }, [ownedDraft, key]);
 
+  useEffect(() => { dismissedCache.set(key, dismissed); }, [key, dismissed]);
+
   useEffect(() => {
     if (!dirty) return;
     const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); };
@@ -164,71 +202,139 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     return () => window.removeEventListener('beforeunload', guard);
   }, [dirty]);
 
-  function makeDraft(value: DailyReviewInput): DraftState {
-    return { key, value, dirty: !review || !same(value, inputOf(review)) };
-  }
+  useEffect(() => {
+    if (!aiRun) return;
+    const tick = () => setElapsed(Math.floor((Date.now() - aiRun.started) / 1000));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [aiRun]);
+
+  const makeDraft = useCallback((value: DailyReviewInput): DraftState => ({ key, value, dirty: !baseline.current || !same(value, baseline.current) }), [key]);
+  const updateDraft = useCallback((change: (value: DailyReviewInput) => DailyReviewInput) => {
+    setDraft((current) => current?.key === key ? makeDraft(change(current.value)) : current);
+  }, [key, makeDraft]);
 
   function patch<K extends keyof DailyReviewInput>(field: K, value: DailyReviewInput[K]) {
-    setDraft((current) => current?.key === key ? makeDraft({ ...current.value, [field]: value }) : current);
+    updateDraft((current) => ({ ...current, [field]: value }));
   }
+
+  /** Re-reads the day (03/04 aggregates after a trade PATCH) without discarding unsaved daily edits. */
+  const refreshReview = useCallback(async () => {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+    try {
+      const result = await api.getDailyReview(workbook.id, date, signal);
+      if (signal.aborted || result.workbook_id !== workbook.id || result.trading_day !== date) return;
+      setReview(result);
+      const next = inputOf(result);
+      setDraft((current) => {
+        if (current?.key !== key) return current;
+        if (!current.dirty) return { key, value: next, dirty: false };
+        return { key, value: current.value, dirty: !same(current.value, next) };
+      });
+    } catch (reason) {
+      if (!signal.aborted && !isAbort(reason)) setNotice({ tone: 'error', text: describeError(reason, '刷新本日复盘') });
+    }
+  }, [lifetime, workbook.id, date, key]);
 
   async function save() {
     const submitted = currentDraft.current;
     const signal = lifetime.current;
-    if (saving || diagnosing || !signal || signal.aborted || submitted?.key !== key || !submitted.dirty) return;
+    if (saving || !signal || signal.aborted || submitted?.key !== key || !submitted.dirty) return;
     setSaving(true); setNotice(null);
+    const known = reviewRef.current?.revision;
     try {
-      const saved = await api.updateDailyReview(workbook.id, date, submitted.value);
+      const body: DailyReviewInput = { ...pruneProvenance(submitted.value), ...(typeof known === 'number' ? { expected_revision: known } : {}) };
+      const saved = await api.updateDailyReview(workbook.id, date, body);
       if (saved.workbook_id !== workbook.id || saved.trading_day !== date) throw new Error('保存结果不属于当前工作表和日期。');
       if (signal.aborted) {
         // A save may finish after navigation. Never delete a newer draft for that day.
         if (draftCache.get(key) === submitted) draftCache.delete(key);
         return;
       }
-      const baseline = inputOf(saved);
+      const next = inputOf(saved);
       setReview(saved);
       setDraft((current) => {
         if (current?.key !== key) return current;
-        const value = current === submitted ? baseline : current.value;
-        return { key, value, dirty: !same(value, baseline) };
+        const value = current === submitted ? next : current.value;
+        return { key, value, dirty: !same(value, next) };
       });
       setUndo(null);
+      setCalendarTick((v) => v + 1);
       setNotice({ tone: 'ok', text: `${date} 复盘已保存。` });
     } catch (reason) {
-      if (!signal.aborted) setNotice({ tone: 'error', text: describeError(reason, '保存本日复盘') });
+      if (signal.aborted) return;
+      if (isConflict(reason)) setNotice({ tone: 'error', refresh: true, text: '这一天的复盘已在别处更新（版本冲突）。你的修改仍保留在页面上：刷新载入最新版本后再保存。' });
+      else setNotice({ tone: 'error', text: describeError(reason, '保存本日复盘') });
     } finally {
       if (!signal.aborted) setSaving(false);
     }
   }
 
-  async function diagnose() {
-    const signal = lifetime.current;
-    if (diagnosing || saving || !signal || signal.aborted || currentDraft.current?.key !== key) return;
-    setDiagnosing(true); setNotice(null);
-    try {
-      const ai = await api.diagnoseDay({ workbook_id: workbook.id, trading_day: date }, signal);
-      const current = currentDraft.current;
-      if (signal.aborted || current?.key !== key) return;
-      const value = current.value;
-      setUndo(value);
-      setDraft(makeDraft({
-        ...value,
-        overview: { ...value.overview, executive_summary: ai.executive_summary || value.overview.executive_summary, edge_note: ai.edge_note || value.overview.edge_note, danger_note: ai.danger_note || value.overview.danger_note },
-        execution: { notes: [...value.execution.notes, ...ai.execution_notes] },
-        conclusion: { ...value.conclusion, lessons: [...value.conclusion.lessons, ...ai.lessons] },
-      }));
-      setNotice({ tone: 'info', text: `AI 草稿已填入：总结 / EDGE / DANGER 已更新，追加 ${ai.execution_notes.length} 条执行评语与 ${ai.lessons.length} 条教训（尚未保存）。` });
-    } catch (reason) {
-      if (!signal.aborted) setNotice({ tone: 'error', text: describeError(reason, 'AI 诊断') });
-    } finally {
-      if (!signal.aborted) setDiagnosing(false);
+  /** Chapters run in parallel; each result merges as it lands. Saving stays available throughout. */
+  async function diagnose(sections: readonly DiagnoseSection[] = DIAGNOSE_SECTIONS) {
+    const life = lifetime.current;
+    const start = currentDraft.current;
+    if (aiRunRef.current || !life || life.aborted || start?.key !== key) return;
+    // Not tied to the page lifetime: leaving the day lets the server finish and keep latest_ai_run.
+    const controller = new AbortController();
+    const run: AIRun = { controller, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])) };
+    aiRunRef.current = run;
+    setAiRun(run); setElapsed(0); setNotice(null); setUndo(start.value);
+    const mark = (section: DiagnoseSection, status: SectionStatus) =>
+      setAiRun((current) => current && current.controller === controller ? { ...current, sections: { ...current.sections, [section]: status } } : current);
+    const results = await Promise.allSettled(sections.map(async (section) => {
+      try {
+        const output = await api.diagnoseDay({ workbook_id: workbook.id, trading_day: date, section, ...(useSearch ? { use_external_search: true } : {}) }, controller.signal);
+        if (life.aborted) return;
+        setOutputs((list) => [...list.filter((entry) => entry.run_id !== output.run_id), output]);
+        updateDraft((value) => mergeAI(value, output, output.run_id));
+        mark(section, 'done');
+      } catch (reason) {
+        mark(section, isAbort(reason) ? 'cancelled' : 'error');
+        throw reason;
+      }
+    }));
+    if (life.aborted) return;
+    aiRunRef.current = null;
+    setAiRun(null);
+    const seconds = Math.round((Date.now() - run.started) / 1000);
+    const failed = results.flatMap((result, index) => {
+      const section = sections[index];
+      return result.status === 'rejected' && !isAbort(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
+    });
+    const done = results.filter((result) => result.status === 'fulfilled').length;
+    const cancelled = results.some((result) => result.status === 'rejected' && isAbort(result.reason));
+    if (done === 0) {
+      setUndo(null);
+      setNotice(cancelled && failed.length === 0 ? { tone: 'info', text: `已取消 AI 诊断（用时 ${seconds}s）。` } : { tone: 'error', text: failed.join('；') });
+      return;
     }
+    setNotice({ tone: failed.length ? 'error' : 'info', text: `AI 诊断完成 ${done}/${sections.length} 章（用时 ${seconds}s）：空白字段已填入紫色「AI 草稿」，已有手写内容的字段只在下方给出对比建议，尚未保存。${cancelled ? '部分章节已取消。' : ''}${failed.length ? ` 失败：${failed.join('；')}` : ''}` });
+  }
+
+  function cancelDiagnose() {
+    aiRunRef.current?.controller.abort();
   }
 
   const openTradeInTimeline = useCallback((id: string) => {
     setFocusTrade(null);
     requestAnimationFrame(() => setFocusTrade(id));
   }, []);
+
+  const jumpFromReflection = useCallback((tradeId: string, anchorId: string) => {
+    setReturnTo(anchorId);
+    openTradeInTimeline(tradeId);
+  }, [openTradeInTimeline]);
+
+  function returnToReview() {
+    const anchor = returnTo ? document.getElementById(returnTo) : null;
+    const target = anchor ?? document.getElementById('jr-sec-review');
+    target?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    target?.focus({ preventScroll: true });
+    setReturnTo(null);
+  }
 
   // Deep link: once this day's trades are known, expand and scroll to the linked trade (once).
   const consumedLink = useRef<string | null>(null);
@@ -248,59 +354,173 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     if (index >= 0) onGallery(dayGallery, index);
   }, [dayGallery, onGallery]);
 
+  /* ---------- AI state derived from the draft and every known diagnosis ---------- */
+  const latestRun = review?.latest_ai_run ?? null;
+  const allOutputs = useMemo(() => {
+    const list: DiagnoseDayResponse[] = latestRun?.output ? [latestRun.output] : [];
+    for (const output of outputs) if (!list.some((entry) => entry.run_id === output.run_id)) list.push(output);
+    return list;
+  }, [latestRun, outputs]);
+  const suggestions = useMemo(() => (draft ? deriveSuggestions(draft, allOutputs, dismissed) : new Map()), [draft, allOutputs, dismissed]);
+  const pending = useMemo(() => (draft ? pendingKeys(draft) : []), [draft]);
+  const tradeDrafts = useMemo(() => {
+    const map = new Map<string, TradeAIDraft>();
+    for (const output of allOutputs) for (const entry of output.trade_drafts ?? []) map.set(entry.trade_id, entry);
+    for (const [id, entry] of map) {
+      const trade = review?.trades.find((candidate) => candidate.id === id);
+      if (!trade || dismissed.has(tradeDraftId(entry)) || draftRows(entry, trade).length === 0) map.delete(id);
+    }
+    return map;
+  }, [allOutputs, review, dismissed]);
+  const fillable = Boolean(draft && latestRun?.output && !aiRun && canFill(draft, latestRun.output));
+  const runIdForApply = allOutputs.at(-1)?.run_id ?? 'manual';
+
+  useEffect(() => { aiPendingDays.set(key, pending.length > 0 || tradeDrafts.size > 0); }, [key, pending.length, tradeDrafts.size]);
+  const aiDays = useMemo(() => {
+    const prefix = `${workbook.id}:`;
+    const days = new Set<string>();
+    for (const [entry, flag] of aiPendingDays) if (flag && entry.startsWith(prefix)) days.add(entry.slice(prefix.length));
+    if (pending.length > 0 || tradeDrafts.size > 0) days.add(date); else days.delete(date);
+    return days;
+  }, [workbook.id, date, pending.length, tradeDrafts.size]);
+
+  const ai: AIBinding = {
+    zen,
+    running: aiRun !== null,
+    state: (fieldKey) => (draft ? draftState(draft, fieldKey) : 'none'),
+    suggestion: (fieldKey) => suggestions.get(fieldKey),
+    accept: (fieldKey) => updateDraft((value) => acceptKey(value, fieldKey)),
+    discard: (fieldKey) => updateDraft((value) => discardKey(value, fieldKey)),
+    rewrite: (fieldKey) => void diagnose([sectionOfKey(fieldKey)]),
+    apply: (suggestion, mode) => updateDraft((value) => applySuggestion(value, suggestion, mode, runIdForApply)),
+    dismiss: (suggestion) => setDismissed((set) => new Set(set).add(suggestion.id)),
+  };
+
+  async function saveTradeReview(trade: TradeDetail, change: TradeReviewPatch) {
+    const updated = await patchReview(trade, change);
+    setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === updated.id ? updated : entry) } : current);
+    setCalendarTick((v) => v + 1);
+    void refreshReview();
+  }
+
   return <div className="jr-day">
     <WeekStrip workbookId={workbook.id} date={date} onPick={onPickDate} onJump={(direction) => void jumpToTradeDay(direction)} jumping={jumping}
-      zen={zen} unit={unit} revision={revision} />
+      zen={zen} unit={unit} revision={revision + calendarTick} aiDays={aiDays} />
     {loading && !review && <p className="jr-muted jr-inline"><Loader2 className="jr-spin" size={16} aria-hidden="true" />正在读取 {date} 复盘…</p>}
     {error && <Notice tone="error">{error} <button type="button" className="jr-link" onClick={() => setRevision((v) => v + 1)}>重试</button></Notice>}
     {review && draft && <>
-      <DayHeader workbook={workbook} date={date} review={review} draft={draft} zen={zen} dirty={dirty} saving={saving} diagnosing={diagnosing}
+      <DayHeader workbook={workbook} date={date} review={review} draft={draft} zen={zen} dirty={dirty} saving={saving} ai={ai}
         onGrade={(daily_grade) => patch('overview', { ...draft.overview, daily_grade })}
         onComment={(grade_comment) => patch('overview', { ...draft.overview, grade_comment })}
-        onSave={() => void save()} onDiagnose={() => void diagnose()} onFocusTrade={openTradeInTimeline} />
+        onSave={() => void save()} onFocusTrade={openTradeInTimeline}
+        aiControls={<AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
+          onDiagnose={() => void diagnose()} onCancel={cancelDiagnose} />} />
+      <AIStatusBar run={aiRun} pending={pending.length} suggestions={suggestions.size} tradeDrafts={tradeDrafts.size} latest={latestRun} fillable={fillable}
+        onAcceptAll={() => updateDraft(acceptAll)}
+        onFill={() => { const output = latestRun?.output; if (output) { setUndo(draft); updateDraft((value) => mergeAI(value, output, latestRun.id)); } }}
+        onRerun={() => void diagnose()} />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
-        {notice.text}{undo && notice.tone === 'info' && <> <button type="button" className="jr-link" onClick={() => { setDraft(makeDraft(undo)); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
+        {notice.text}
+        {undo && notice.tone !== 'error' && <> <button type="button" className="jr-link" onClick={() => { setDraft(makeDraft(undo)); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
+        {notice.refresh && <> <button type="button" className="jr-link" onClick={() => { setNotice(null); void refreshReview(); }}>刷新最新版本</button></>}
       </Notice>}
       <Chapters>
         {(id) => {
           switch (id) {
-            case 'overview': return <OverviewSection overview={draft.overview} onChange={(value) => patch('overview', value)} review={review} zen={zen} />;
+            case 'overview': return <OverviewSection overview={draft.overview} onChange={(value) => patch('overview', value)} review={review} zen={zen} ai={ai} />;
             case 'key-trades': return <>
               <ReferenceCharts reference={draft.reference} onChange={(value) => patch('reference', value)} day={date} onZoomChart={openGalleryAt} />
               <h3 className="jr-h3 jr-gap">当日逐笔交易时间线</h3>
               <TradeTimeline trades={review.trades} zen={zen} redLines={review.discipline.red_lines} focusId={focusTrade} onOpenTrade={setDrawerId}
+                drafts={tradeDrafts} onSaveReview={saveTradeReview} bestTradeId={review.performance.best_trade_id}
+                onDismissDraft={(entry) => setDismissed((set) => new Set(set).add(tradeDraftId(entry)))}
                 onOpenAttachment={(tradeId, index) => {
                   const attachment = review.trades.find((trade) => trade.id === tradeId)?.attachments[index];
                   if (attachment) openGalleryAt(`${tradeId}:${attachment.attachment_id}`);
-                }} />
+                }} onZoom={onZoom} />
             </>;
-            case 'execution': return <ExecutionSection execution={draft.execution} onChange={(value) => patch('execution', value)} review={review} onFocusTrade={openTradeInTimeline} />;
+            case 'execution': return <ExecutionSection execution={draft.execution} onChange={(value) => patch('execution', value)} review={review} onFocusTrade={openTradeInTimeline} zen={zen} ai={ai} />;
             case 'behavior': return <BehaviorSection review={review} zen={zen} />;
-            case 'review': return <ReviewSection conclusion={draft.conclusion} onChange={(value) => patch('conclusion', value)} review={review} onFocusTrade={openTradeInTimeline} />;
+            case 'review': return <ReviewSection conclusion={draft.conclusion} onChange={(value) => patch('conclusion', value)} review={review} onFocusTrade={openTradeInTimeline}
+              onJumpTrade={jumpFromReflection} zen={zen} ai={ai} />;
             case 'scratchpad': return <ScratchpadSection markdown={draft.scratchpad.markdown} onChange={(markdown) => patch('scratchpad', { markdown })} onZoom={onZoom} />;
             default: return null;
           }
         }}
       </Chapters>
       <div className="jr-savebar" data-visible={dirty}>
-        <span>本日复盘有未保存修改</span>
-        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving || diagnosing} onClick={() => void save()}>
+        <span>本日复盘有未保存修改{pending.length > 0 && ` · ${pending.length} 处 AI 草稿待确认`}</span>
+        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
           {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}保存本日复盘
         </button>
       </div>
+      {returnTo && <div className="jr-backpill" role="group" aria-label="返回复盘结论">
+        <button type="button" className="jr-backpill-go" onClick={returnToReview}><CornerUpLeft size={15} aria-hidden="true" />回到 05 复盘结论</button>
+        <button type="button" className="jr-backpill-x" aria-label="关闭返回提示" onClick={() => setReturnTo(null)}><X size={14} aria-hidden="true" /></button>
+      </div>}
     </>}
     {drawerId && <TradeDrawer key={drawerId} tradeId={drawerId} zen={zen} onClose={() => setDrawerId(null)}
-      onSaved={(trade: TradeDetail) => setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === trade.id ? { ...trade, executions: entry.executions } : entry) } : current)}
+      onSaved={(trade: TradeDetail) => {
+        setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === trade.id ? trade : entry) } : current);
+        setCalendarTick((v) => v + 1);
+        void refreshReview();
+      }}
       onOpenDay={(day) => { setDrawerId(null); onPickDate(day); }} onZoom={onZoom} onGallery={onGallery} />}
   </div>;
 }
 
-interface HeaderProps {
-  workbook: Workbook; date: string; review: DailyReview; draft: DailyReviewInput; zen: boolean; dirty: boolean; saving: boolean; diagnosing: boolean;
-  onGrade: (grade: Grade) => void; onComment: (text: string) => void; onSave: () => void; onDiagnose: () => void; onFocusTrade: (id: string) => void;
+function AIControls({ run, elapsed, useSearch, onUseSearch, disabled, onDiagnose, onCancel }: {
+  run: AIRun | null; elapsed: number; useSearch: boolean; onUseSearch: (value: boolean) => void; disabled: boolean; onDiagnose: () => void; onCancel: () => void;
+}) {
+  if (run) {
+    const statuses = Object.entries(run.sections) as [DiagnoseSection, SectionStatus][];
+    const done = statuses.filter(([, status]) => status !== 'pending').length;
+    return <span className="jr-ai-running" role="status">
+      <Loader2 className="jr-spin" size={15} aria-hidden="true" />AI 诊断中 · <b>{elapsed}s</b> · {done}/{statuses.length} 章
+      <button type="button" className="jr-btn jr-btn-ghost" onClick={onCancel}><X size={14} aria-hidden="true" />取消</button>
+    </span>;
+  }
+  return <span className="jr-ai-controls">
+    <label className="jr-ai-search" title="允许 AI 检索当日宏观事件与公开参考（仅白名单来源，按收盘时间锁定）">
+      <input type="checkbox" checked={useSearch} onChange={(event) => onUseSearch(event.target.checked)} />结合外部宏观/参考检索
+    </label>
+    <button type="button" className="jr-btn jr-btn-ai" disabled={disabled} onClick={onDiagnose}
+      title={disabled ? '当日没有交易，无需诊断' : '并行生成 总览/结论、执行/纪律、关键交易 三章草稿；只填空白字段'}>
+      <Sparkles size={15} aria-hidden="true" />AI 诊断本日
+    </button>
+  </span>;
 }
 
-function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosing, onGrade, onComment, onSave, onDiagnose, onFocusTrade }: HeaderProps) {
+function AIStatusBar({ run, pending, suggestions, tradeDrafts, latest, fillable, onAcceptAll, onFill, onRerun }: {
+  run: AIRun | null; pending: number; suggestions: number; tradeDrafts: number; latest: DailyReview['latest_ai_run']; fillable: boolean;
+  onAcceptAll: () => void; onFill: () => void; onRerun: () => void;
+}) {
+  const sections = run ? Object.entries(run.sections) as [DiagnoseSection, SectionStatus][] : [];
+  const stale = Boolean(latest?.stale);
+  if (!run && pending === 0 && suggestions === 0 && tradeDrafts === 0 && !fillable && !stale) return null;
+  return <div className="jr-ai-status" role="status">
+    <Sparkles size={14} aria-hidden="true" />
+    {run && <span className="jr-ai-sections">{sections.map(([section, status]) => <span key={section} className={`is-${status}`}>
+      {status === 'pending' ? <Loader2 className="jr-spin" size={12} aria-hidden="true" /> : status === 'done' ? '✓' : status === 'error' ? '!' : '–'} {SECTION_LABEL[section]}
+    </span>)}</span>}
+    {pending > 0 && <span><b>{pending}</b> 处 AI 草稿待确认</span>}
+    {suggestions > 0 && <span><b>{suggestions}</b> 条与手写内容的对比建议</span>}
+    {tradeDrafts > 0 && <span><b>{tradeDrafts}</b> 笔单笔草稿待审（02 关键交易）</span>}
+    {latest && !run && <span className="jr-muted">上次诊断 {etClock(latest.created_at)} ET · {latest.model}{latest.zen_redacted ? ' · 隐私脱敏' : ''}</span>}
+    {stale && !run && <span className="jr-ai-stale"><AlertTriangle size={13} aria-hidden="true" />诊断后数据已变更<button type="button" className="jr-link" onClick={onRerun}>重跑</button></span>}
+    <span className="jr-spacer" />
+    {fillable && <button type="button" className="jr-chip-btn" onClick={onFill}>填入上次诊断的空白字段</button>}
+    {pending > 0 && <button type="button" className="jr-chip-btn jr-ai-accept-all" onClick={onAcceptAll}><CheckCheck size={14} aria-hidden="true" />全部采纳</button>}
+  </div>;
+}
+
+interface HeaderProps {
+  workbook: Workbook; date: string; review: DailyReview; draft: DailyReviewInput; zen: boolean; dirty: boolean; saving: boolean; ai: AIBinding;
+  aiControls: React.ReactNode;
+  onGrade: (grade: Grade) => void; onComment: (text: string) => void; onSave: () => void; onFocusTrade: (id: string) => void;
+}
+
+function DayHeader({ workbook, date, review, draft, zen, dirty, saving, ai, aiControls, onGrade, onComment, onSave, onFocusTrade }: HeaderProps) {
   const perf = review.performance;
   const symbols = Array.from(new Set(review.trades.map((trade) => trade.symbol))).join(' / ');
   const grade = draft.overview.daily_grade;
@@ -311,20 +531,24 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosi
   const breaches = review.discipline.red_lines.filter((line) => line.status === 'BREACHED');
   const rated = review.trades.filter((trade) => trade.grade !== 'NONE').length;
   const fmt = (key: keyof typeof RED_LINE_META, value: string) => RED_LINE_META[key].unit === 'money' ? money(value, zen) : `${numText(value, 1)}${RED_LINE_META[key].suffix}`;
+  const macro = review.macro_events ?? [];
+  const deepest = perf.deepest_net_loss ?? null;
 
   return <header className="jr-dayhead">
     <div className="jr-dayhead-title">
       <div>
         <h2 className="jr-day-title">{dayTitle(date)} <span className="jr-muted">({date.slice(0, 4)}{symbols && ` · ${symbols}`})</span></h2>
-        <p className="jr-day-book"><KindBadge kind={workbook.kind} /> {workbook.name}</p>
+        <p className="jr-day-book"><KindBadge kind={workbook.kind} /> {workbook.name}
+          {macro.map((event, index) => <span key={`${event.title}-${index}`} className={`jr-macro${/high|高/i.test(event.impact) ? ' is-high' : ''}`}
+            title={`${event.title}${event.impact ? ` · 影响 ${event.impact}` : ''}${event.source ? ` · 来源 ${event.source}` : ''}`}>
+            <AlertTriangle size={12} aria-hidden="true" />{event.category || event.title}{event.time_et && ` ${event.time_et} ET`}
+          </span>)}
+        </p>
       </div>
       <div className="jr-dayhead-actions">
         {dirty && <span className="jr-dirty">未保存</span>}
-        <button type="button" className="jr-btn jr-btn-ai" disabled={saving || diagnosing || review.trades.length === 0} onClick={onDiagnose}
-          title={review.trades.length === 0 ? '当日没有交易，无需诊断' : '调用 AI 生成总结 / EDGE / DANGER / 执行评语 / 教训草稿'}>
-          {diagnosing ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}AI 一键诊断本日
-        </button>
-        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving || diagnosing} onClick={onSave}>
+        {aiControls}
+        <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving} onClick={onSave}>
           {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}保存本日复盘
         </button>
       </div>
@@ -357,15 +581,19 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosi
         <button type="button" className="jr-link" onClick={() => onFocusTrade(best.id)}>查看这笔<ArrowRight size={13} aria-hidden="true" /></button>
       </section>}
 
-      <label className="jr-comment-card">
-        <span className="jr-field-label jr-inline"><PenLine size={13} aria-hidden="true" />评级点评</span>
-        <textarea rows={3} value={draft.overview.grade_comment} placeholder="为什么是这个评级？哪条纪律守住了 / 破了？" onChange={(event) => onComment(event.target.value)} />
-      </label>
+      <div className="jr-comment-card">
+        <AIField ai={ai} k="overview.grade_comment">
+          <ReadEditText label="评级点评" zen={zen} rows={3} value={draft.overview.grade_comment}
+            header={<span className="jr-field-label jr-inline"><PenLine size={13} aria-hidden="true" />评级点评</span>}
+            placeholder="为什么是这个评级？哪条纪律守住了 / 破了？" onChange={onComment} />
+        </AIField>
+      </div>
     </div>
 
     <dl className="jr-day-stats">
       <div><dt>当日净收益</dt><dd className={toneClass(perf.net_pnl)}>{money(perf.net_pnl, zen, true)}</dd></div>
       <div><dt>R 合计</dt><dd className={toneClass(perf.realized_r)}>{rText(perf.realized_r)}</dd></div>
+      <div><dt>当日最深净亏</dt><dd className={deepest ? toneClass(deepest) : undefined}>{money(deepest, zen, true)}</dd></div>
       <div><dt>Trades</dt><dd>{perf.trade_count} 笔</dd></div>
       <div><dt>Win Rate</dt><dd>{pctText(perf.win_rate, 0)}</dd></div>
       <div><dt>单笔已评级</dt><dd>{rated}/{review.trades.length}</dd></div>

@@ -41,9 +41,13 @@ export function positionStory(trade: TradeDetail): PositionStory {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-/** Rebuilds a full TradeInput from a stored trade so review edits keep the ledger intact. */
+/**
+ * Rebuilds a full TradeInput from a stored trade so review edits keep the ledger intact. The v3 review
+ * attributes and the optimistic-lock revision are always carried, so a PUT never clears them.
+ */
 export function tradeToInput(trade: TradeDetail, patch: Partial<TradeInput> = {}): TradeInput {
   const input: Mutable<TradeInput> = {
+    expected_revision: trade.revision,
     mode: trade.executions.length > 0 ? 'EXECUTIONS' : 'QUICK',
     workbook_id: trade.workbook_id,
     trading_day: trade.trading_day,
@@ -57,6 +61,11 @@ export function tradeToInput(trade: TradeDetail, patch: Partial<TradeInput> = {}
     plan_adherence: trade.plan_adherence,
     grade: trade.grade,
     notes_md: trade.notes_md,
+    lesson_summary_md: trade.lesson_summary_md,
+    signal_bar_quality: trade.signal_bar_quality,
+    entry_order_type: trade.entry_order_type,
+    open_type: trade.open_type,
+    ref_aligned: trade.ref_aligned,
   };
   const optional = <K extends keyof TradeInput>(key: K, value: TradeInput[K] | null) => { if (value != null) input[key] = value; };
   optional('initial_stop_price', trade.initial_stop_price);

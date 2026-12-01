@@ -1,6 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import { ArrowLeftRight, CalendarDays, Loader2, Save } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { ReviewMetaFields } from '../../components/trade/ReviewMetaFields';
+import type { ReviewMeta } from '../../components/trade/ReviewMetaFields';
+import { joinTradeNotes, splitTradeNotes } from '../../components/trade/notes';
+import { patchReview, reviewErrorText } from '../../components/trade/review';
+import { TradeReviewNotes } from '../../components/trade/TradeReviewNotes';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
@@ -9,7 +14,6 @@ import { dayTitle, etClock, money, rText, toneClass, WEEKDAY_CN } from './format
 import { AttachmentGalleryEditor, attachmentItems, draftsOf, inputsOf, mergeDrafts, useGalleryUploads } from './JournalGallery';
 import type { GalleryDraft, GalleryItem } from './JournalGallery';
 import { ADHERENCE_META, COMMON_MISTAKES, describeError, GRADES, isAbort, MARKET_CYCLES } from './labels';
-import { NoteEditor } from './NoteEditor';
 import { pastedImages } from './paste';
 import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { tradeToInput } from './tradeMath';
@@ -28,7 +32,10 @@ interface Props {
 interface Draft {
   grade: Grade;
   plan_adherence: PlanAdherence;
-  notes_md: string;
+  /** Free-form 交易心得 only; the entry checklist tail stays in trade.notes_md and is re-attached on save. */
+  notes: string;
+  lesson: string;
+  meta: ReviewMeta;
   mistake_tags: string[];
   setup_text: string;
   market_cycle: string;
@@ -36,11 +43,19 @@ interface Draft {
 }
 
 const toDraft = (trade: TradeDetail): Draft => ({
-  grade: trade.grade, plan_adherence: trade.plan_adherence, notes_md: trade.notes_md, mistake_tags: [...trade.mistake_tags],
+  grade: trade.grade, plan_adherence: trade.plan_adherence, notes: splitTradeNotes(trade.notes_md).notes, lesson: trade.lesson_summary_md,
+  meta: { signal_bar_quality: trade.signal_bar_quality, entry_order_type: trade.entry_order_type, open_type: trade.open_type, ref_aligned: trade.ref_aligned },
+  mistake_tags: [...trade.mistake_tags],
   setup_text: trade.setup_tags.join(', '), market_cycle: trade.market_cycle, attachments: draftsOf(trade.attachments),
 });
 
-/** Wide right-side review drawer for one trade (native modal dialog). */
+const galleryKey = (drafts: readonly GalleryDraft[]) => JSON.stringify(drafts.map((d) => [d.attachment_id, d.category, d.caption.trim()]));
+
+/**
+ * Wide right-side review drawer for one trade (native modal dialog). Review-only edits use the narrow
+ * PATCH (fills and attachments untouched); gallery changes use the full PUT. Both carry expected_revision,
+ * and the entry checklist tail of notes_md is never part of the editable text.
+ */
 export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom, onGallery }: Props) {
   const titleId = useId();
   const { navigate } = useAppShell();
@@ -74,20 +89,26 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
     setSaving(true); setMessage(null);
     try {
       const setup = draft.setup_text.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
-      // The ordered attachment list is authoritative; the backend mirrors its first image as the cover.
-      const input = tradeToInput(trade, {
-        grade: draft.grade, plan_adherence: draft.plan_adherence, notes_md: draft.notes_md, mistake_tags: draft.mistake_tags,
-        setup_tags: setup, market_cycle: draft.market_cycle, attachments: inputsOf(draft.attachments),
-      });
-      delete input.screenshot_attachment_id;
-      const result = await api.updateTrade(trade.id, input);
+      const review = {
+        grade: draft.grade, plan_adherence: draft.plan_adherence, notes_md: joinTradeNotes(draft.notes, splitTradeNotes(trade.notes_md).tail),
+        lesson_summary_md: draft.lesson.trim(), mistake_tags: draft.mistake_tags, setup_tags: setup, market_cycle: draft.market_cycle, ...draft.meta,
+      };
+      let result: TradeDetail[];
+      if (galleryKey(draft.attachments) === galleryKey(draftsOf(trade.attachments))) {
+        result = [await patchReview(trade, review, signal)];
+      } else {
+        // The ordered attachment list is authoritative; the backend mirrors its first image as the cover.
+        const input = tradeToInput(trade, { ...review, attachments: inputsOf(draft.attachments) });
+        delete input.screenshot_attachment_id;
+        result = (await api.updateTrade(trade.id, input, signal)).trades;
+      }
       if (signal.aborted) return;
-      const saved = result.trades.find((entry) => entry.id === tradeId);
+      const saved = result.find((entry) => entry.id === tradeId);
       if (!saved) throw new Error('保存结果不属于当前交易。');
       setTrade(saved); setDraft(toDraft(saved)); onSaved(saved);
       setMessage({ tone: 'ok', text: '单笔复盘已保存。' });
     } catch (error) {
-      if (!signal.aborted) setMessage({ tone: 'error', text: describeError(error, '保存单笔复盘') });
+      if (!signal.aborted) setMessage({ tone: 'error', text: reviewErrorText(error, '保存单笔复盘') });
     } finally {
       if (!signal.aborted) setSaving(false);
     }
@@ -152,6 +173,7 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
               <input value={draft.setup_text} onChange={(event) => patch({ setup_text: event.target.value })} placeholder="Second Entry, Wedge Bottom" />
             </label>
           </div>
+          <ReviewMetaFields value={draft.meta} onChange={(meta) => patch({ meta })} />
           <fieldset className="jr-fieldset">
             <legend>错误标签</legend>
             <div className="jr-tag-grid">
@@ -178,9 +200,9 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
             uploads={uploads} onOpen={openShot} />
         </div>
 
-        <section className="jr-drawer-section">
-          <NoteEditor label="单笔复盘笔记" value={draft.notes_md} onChange={(notes_md) => patch({ notes_md })} rows={9} layout="split"
-            onImage={(src, alt) => onZoom(src, alt)} placeholder={'## 交易心得\n\n## 经验总结\n\nCtrl+V 可直接贴图'} />
+        <section className="jr-drawer-section" aria-label="交易心得与经验总结">
+          <TradeReviewNotes notesMd={trade.notes_md} lessonMd={trade.lesson_summary_md} zen={zen} onImage={(src, alt) => onZoom(src, alt)}
+            value={{ notes: draft.notes, lesson: draft.lesson }} onChange={({ notes, lesson }) => patch({ notes, lesson })} />
         </section>
 
         <section className="jr-drawer-section">

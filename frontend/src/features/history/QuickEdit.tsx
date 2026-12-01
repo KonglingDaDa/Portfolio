@@ -5,10 +5,13 @@ import { AttachmentGalleryEditor } from '../../components/attachments/Attachment
 import { galleryProblem, useAttachmentGallery } from '../../components/attachments/gallery';
 import { PriceRuler } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
-import type { Grade, PlanAdherence, TradeDetail, TradeInput } from '../../contracts/types';
+import type { Grade, PlanAdherence, TradeDetail, TradeInput, TradeReviewPatch } from '../../contracts/types';
+import { ReviewMetaFields } from '../../components/trade/ReviewMetaFields';
+import type { ReviewMeta } from '../../components/trade/ReviewMetaFields';
+import { joinTradeNotes } from '../../components/trade/notes';
+import { patchReview, reviewErrorText } from '../../components/trade/review';
 import { tradeToInput } from '../journal/tradeMath';
 import { parseDec } from '../statistics/shared/decimal';
-import { errorText } from '../statistics/shared/hooks';
 import { alwaysInOptions, commonMistakes, commonSetups, marketCycles, mistakeHint } from '../statistics/shared/labels';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
@@ -17,7 +20,7 @@ import { splitTradeNotes } from './dossier';
 
 interface Form {
   stop: string; target: string; mae: string; mfe: string; grade: Grade; adherence: PlanAdherence;
-  cycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; notes: string;
+  cycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; notes: string; lesson: string; meta: ReviewMeta;
 }
 type PriceKey = 'stop' | 'target' | 'mae' | 'mfe';
 const priceFields: readonly { key: PriceKey; label: string; field: 'initial_stop_price' | 'target_price' | 'mae_price' | 'mfe_price' }[] = [
@@ -25,9 +28,14 @@ const priceFields: readonly { key: PriceKey; label: string; field: 'initial_stop
   { key: 'mae', label: '最大浮亏价 MAE', field: 'mae_price' }, { key: 'mfe', label: '最大浮盈价 MFE', field: 'mfe_price' },
 ];
 
+const galleryKey = (inputs: readonly { attachment_id: string; category?: string; caption?: string }[]) =>
+  JSON.stringify(inputs.map((input) => [input.attachment_id, input.category ?? '', (input.caption ?? '').trim()]));
+
 /**
  * In-place quick edit of a history row: stop / target / MAE / MFE, rating, adherence, context, tags, the
- * screenshot gallery and notes. Fills and amounts are untouched (tradeToInput rebuilds the ledger input).
+ * v3 review attributes, the screenshot gallery, 交易心得 and 经验总结. When only review attributes change
+ * the narrow review PATCH is used (fills and attachments untouched); price or gallery edits go through
+ * the full PUT. Both carry expected_revision.
  */
 export function QuickEdit({ trade, zen, onCancel, onSaved }: {
   trade: TradeDetail; zen: boolean; onCancel: () => void; onSaved: (updated: TradeDetail) => void;
@@ -36,7 +44,8 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
   const [form, setForm] = useState<Form>(() => ({
     stop: trade.initial_stop_price ?? '', target: trade.target_price ?? '', mae: trade.mae_price ?? '', mfe: trade.mfe_price ?? '',
     grade: trade.grade, adherence: trade.plan_adherence, cycle: trade.market_cycle, alwaysIn: trade.always_in,
-    setups: trade.setup_tags, mistakes: trade.mistake_tags, notes: split.notes,
+    setups: trade.setup_tags, mistakes: trade.mistake_tags, notes: split.notes, lesson: trade.lesson_summary_md,
+    meta: { signal_bar_quality: trade.signal_bar_quality, entry_order_type: trade.entry_order_type, open_type: trade.open_type, ref_aligned: trade.ref_aligned },
   }));
   const [custom, setCustom] = useState({ setup: '', mistake: '' });
   const [saving, setSaving] = useState(false);
@@ -68,34 +77,43 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
     const problems: string[] = [];
     const galleryIssue = galleryProblem(gallery);
     if (galleryIssue) problems.push(galleryIssue);
-    const input: TradeInput = { ...tradeToInput(trade) };
-    // The ordered gallery is authoritative; the backend derives the cover from its first image.
-    delete input.screenshot_attachment_id;
-    input.attachments = gallery.toInputs();
-    for (const { key, label, field } of priceFields) {
+    const prices: Partial<Record<PriceKey, string | null>> = {};
+    for (const { key, label } of priceFields) {
       const raw = form[key].trim();
-      if (!raw) { delete input[field]; continue; }
-      if (!parseDec(raw)) problems.push(`${label}不是有效数字。`);
-      else input[field] = raw;
+      if (raw && !parseDec(raw)) problems.push(`${label}不是有效数字。`);
+      prices[key] = raw || null;
     }
     if (problems.length) { setError(problems.join(' ')); return; }
-    input.grade = form.grade;
-    input.plan_adherence = form.adherence;
-    input.market_cycle = form.cycle;
-    input.always_in = form.alwaysIn;
-    input.setup_tags = form.setups;
-    input.mistake_tags = form.mistakes;
-    input.notes_md = `${form.notes.trim()}${split.tail ? `\n\n${split.tail}` : ''}`.trim();
+    const notesMd = joinTradeNotes(form.notes, split.tail);
+    const review: TradeReviewPatch = {
+      grade: form.grade, plan_adherence: form.adherence, market_cycle: form.cycle, always_in: form.alwaysIn,
+      setup_tags: form.setups, mistake_tags: form.mistakes, notes_md: notesMd, lesson_summary_md: form.lesson.trim(), ...form.meta,
+    };
+    const pricesChanged = priceFields.some(({ key, field }) => (prices[key] ?? null) !== (trade[field] ?? null));
+    const galleryChanged = galleryKey(gallery.toInputs()) !== galleryKey(trade.attachments);
     setSaving(true);
     setError(null);
     try {
-      const result = await api.updateTrade(trade.id, input);
+      let updated: TradeDetail | undefined;
+      if (!pricesChanged && !galleryChanged) {
+        updated = await patchReview(trade, review, signal);
+      } else {
+        const input: TradeInput = { ...tradeToInput(trade), ...review };
+        // The ordered gallery is authoritative; the backend derives the cover from its first image.
+        delete input.screenshot_attachment_id;
+        input.attachments = gallery.toInputs();
+        for (const { key, field } of priceFields) {
+          const value = prices[key];
+          if (value) input[field] = value; else delete input[field];
+        }
+        const result = await api.updateTrade(trade.id, input, signal);
+        updated = result.trades.find((t) => t.id === trade.id) ?? result.trades[0];
+      }
       if (signal.aborted) return;
-      const updated = result.trades.find((t) => t.id === trade.id) ?? result.trades[0];
       if (!updated) throw new Error('保存结果为空，请刷新后核对。');
       onSaved(updated);
     } catch (e) {
-      if (!signal.aborted) setError(errorText(e));
+      if (!signal.aborted) setError(reviewErrorText(e, '保存快编'));
     } finally {
       if (!signal.aborted) setSaving(false);
     }
@@ -136,6 +154,7 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
           <CustomAdd placeholder="自定义 Setup，回车添加" label="添加自定义 Setup" value={custom.setup}
             onChange={(v) => setCustom((c) => ({ ...c, setup: v }))} onAdd={() => addCustom('setup')} />
         </Chips>
+        <div className="ix-field"><span>信号与开盘</span><ReviewMetaFields value={form.meta} onChange={(meta) => set('meta', meta)} /></div>
         <Chips label="错误标签" danger options={[...new Set([...commonMistakes, ...form.mistakes])]} selected={form.mistakes} onToggle={(v) => toggle('mistakes', v)}
           render={(v) => <>{v}{mistakeHint[v] && <small>{mistakeHint[v]}</small>}</>}>
           <CustomAdd placeholder="自定义错误，回车添加" label="添加自定义错误标签" value={custom.mistake}
@@ -144,15 +163,19 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
       </section>
 
       <section className="dz-tile" aria-labelledby={`dz-qe-media-${trade.id}`}>
-        <h3 id={`dz-qe-media-${trade.id}`}>多图胶片与笔记</h3>
+        <h3 id={`dz-qe-media-${trade.id}`}>多图胶片 · 交易心得 · 经验总结</h3>
         <AttachmentGalleryEditor gallery={gallery} compact label="交易截图" />
-        <label className="ix-field"><span>复盘笔记 <em>Markdown · 入场自检保持不变</em></span>
-          <textarea className="ix-textarea" value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={6} /></label>
+        <div className="dz-qe-notes">
+          <label className="ix-field"><span>交易心得 <em>Markdown · 入场自检保持不变</em></span>
+            <textarea className="ix-textarea" value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={6} /></label>
+          <label className="ix-field"><span>经验总结 <em>下次可复用的规则</em></span>
+            <textarea className="ix-textarea" value={form.lesson} onChange={(e) => set('lesson', e.target.value)} rows={6} /></label>
+        </div>
       </section>
 
       <div className="dz-quick-bar">
         {error && <ErrorBanner message={error} />}
-        <span className="ix-quiet">Ctrl+Enter 保存 · 只改复盘字段，金额与成交腿保持原样</span>
+        <span className="ix-quiet">Ctrl+Enter 保存 · 只改复盘字段时走窄更新（成交腿与截图零触碰），金额与成交腿保持原样</span>
         <button type="button" className="ix-btn ix-btn-sm" onClick={onCancel} disabled={saving}><X size={13} aria-hidden="true" />取消</button>
         <button type="submit" className="ix-btn ix-btn-primary ix-btn-sm" disabled={saving}>
           {saving ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Save size={13} aria-hidden="true" />}保存快编</button>

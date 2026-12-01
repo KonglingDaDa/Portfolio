@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { numberNodes } from '../../components/trade/AINumberText';
 
 /*
  * Minimal Markdown renderer that builds React elements (never innerHTML).
@@ -9,13 +10,17 @@ const localImage = /^\/api\/v1\/attachments\/[A-Za-z0-9_.-]+$/;
 const safeLink = /^https?:\/\//i;
 const inlinePattern = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*/g;
 
-function inline(text: string, key: string, onImage?: (src: string, alt: string) => void): ReactNode[] {
+/** Opt-in number chips: ⟦$:…⟧ / ⟦R:…⟧ markers and bare $ amounts, masked in Zen mode. */
+export interface MarkdownNumbers { zen: boolean }
+
+function inline(text: string, key: string, onImage?: (src: string, alt: string) => void, numbers?: MarkdownNumbers): ReactNode[] {
   const out: ReactNode[] = [];
+  const plain = (segment: string, at: number) => { if (numbers) out.push(...numberNodes(segment, numbers.zen, `${key}-t${at}-`)); else out.push(segment); };
   let last = 0;
   let index = 0;
   for (const match of text.matchAll(inlinePattern)) {
     const at = match.index;
-    if (at > last) out.push(text.slice(last, at));
+    if (at > last) plain(text.slice(last, at), last);
     const id = `${key}-${index}`;
     index += 1;
     const [, imageAlt, imageSrc, linkText, linkHref, bold, code, em] = match;
@@ -34,18 +39,18 @@ function inline(text: string, key: string, onImage?: (src: string, alt: string) 
       out.push(safeLink.test(linkHref)
         ? <a key={id} href={linkHref} target="_blank" rel="noopener noreferrer">{linkText}</a>
         : <span key={id}>{linkText}</span>);
-    } else if (bold !== undefined) out.push(<strong key={id}>{bold}</strong>);
+    } else if (bold !== undefined) out.push(<strong key={id}>{numbers ? numberNodes(bold, numbers.zen, `${id}-`) : bold}</strong>);
     else if (code !== undefined) out.push(<code key={id}>{code}</code>);
     else if (em !== undefined) out.push(<em key={id}>{em}</em>);
     last = at + match[0].length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) plain(text.slice(last), last);
   return out;
 }
 
 const headingTags = ['h3', 'h4', 'h5'] as const;
 
-export function Markdown({ source, onImage }: { source: string; onImage?: (src: string, alt: string) => void }) {
+export function Markdown({ source, onImage, numbers }: { source: string; onImage?: (src: string, alt: string) => void; numbers?: MarkdownNumbers }) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const minHeading = Math.min(4, ...lines.map((entry) => /^(#{1,4})\s/.exec(entry)?.[1]?.length ?? 4));
   const blocks: ReactNode[] = [];
@@ -65,7 +70,7 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
       const level = heading[1]?.length ?? 1;
-      const content = inline(heading[2] ?? '', key, onImage);
+      const content = inline(heading[2] ?? '', key, onImage, numbers);
       // Rank headings relative to the shallowest one in the note, so the outline never skips a level.
       const rank = level - minHeading;
       const Tag = headingTags[Math.min(Math.max(rank, 0), 2)] ?? 'h5';
@@ -80,8 +85,8 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
         const text = (lines[i] ?? '').replace(/^\s*([-*]|\d+\.)\s+/, '');
         const task = /^\[( |x|X)\]\s+(.*)$/.exec(text);
         items.push(<li key={`${key}-${i}`}>{task
-          ? <><input type="checkbox" className="jr-md-task" checked={task[1] !== ' '} readOnly disabled aria-label={task[1] === ' ' ? '未完成' : '已完成'} />{inline(task[2] ?? '', `${key}-${i}`, onImage)}</>
-          : inline(text, `${key}-${i}`, onImage)}</li>);
+          ? <><input type="checkbox" className="jr-md-task" checked={task[1] !== ' '} readOnly disabled aria-label={task[1] === ' ' ? '未完成' : '已完成'} />{inline(task[2] ?? '', `${key}-${i}`, onImage, numbers)}</>
+          : inline(text, `${key}-${i}`, onImage, numbers)}</li>);
         i += 1;
       }
       blocks.push(ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>);
@@ -90,7 +95,7 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
     if (line.startsWith('>')) {
       const quote: string[] = [];
       while (i < lines.length && (lines[i] ?? '').startsWith('>')) { quote.push((lines[i] ?? '').replace(/^>\s?/, '')); i += 1; }
-      blocks.push(<blockquote key={key}>{inline(quote.join(' '), key, onImage)}</blockquote>);
+      blocks.push(<blockquote key={key}>{inline(quote.join(' '), key, onImage, numbers)}</blockquote>);
       continue;
     }
     const paragraph: string[] = [];
@@ -98,7 +103,7 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
       paragraph.push(lines[i] ?? '');
       i += 1;
     }
-    blocks.push(<p key={key}>{paragraph.flatMap((text, row) => row === 0 ? inline(text, `${key}-${row}`, onImage) : [<br key={`${key}-br${row}`} />, ...inline(text, `${key}-${row}`, onImage)])}</p>);
+    blocks.push(<p key={key}>{paragraph.flatMap((text, row) => row === 0 ? inline(text, `${key}-${row}`, onImage, numbers) : [<br key={`${key}-br${row}`} />, ...inline(text, `${key}-${row}`, onImage, numbers)])}</p>);
   }
   return <div className="jr-md">{blocks.length ? blocks : <p className="jr-muted">（空）</p>}</div>;
 }
