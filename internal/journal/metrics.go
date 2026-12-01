@@ -10,6 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday"
 )
 
 var hundred = decimal.NewFromInt(100)
@@ -86,7 +87,27 @@ func Performance(trades []c.TradeDetail) (out c.DayPerformance) {
 		out.WinRate = moneyPtr(rate)
 		out.BestTradeID = &best.ID
 	}
+	out.DeepestNetLoss = money(deepestNetLoss(trades))
 	return out
+}
+
+// Merge every realized node across overlapping trades before computing the low.
+func deepestNetLoss(trades []c.TradeDetail) decimal.Decimal {
+	var events []intraday.PnLEvent
+	for _, t := range trades {
+		events = append(events, intraday.RealizedPnLEvents(t)...)
+	}
+	slices.SortStableFunc(events, func(a, b intraday.PnLEvent) int { return a.At.Compare(b.At) })
+	running, low := decimal.Zero, decimal.Zero
+	for _, event := range events {
+		running = running.Add(event.Net)
+		low = decimal.Min(low, running)
+	}
+	return low
+}
+
+func redLinesContract(rules map[c.RedLineKey]c.RedLineRule) c.RedLines {
+	return c.RedLines{MaxDailyLoss: rules[dailyLoss], MaxSingleLoss: rules[singleLoss], MaxPositionQty: rules[positionQty], MaxProfitDrawbackPct: rules[profitDrawback], MaxConsecutiveLosses: rules[consecutiveLosses], MaxDailyTrades: rules[dailyTrades]}
 }
 
 const dailyLoss = c.RedLineKeymaxdailyloss

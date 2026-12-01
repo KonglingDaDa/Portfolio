@@ -17,14 +17,26 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday"
 	"portfolio/internal/intraday/tradequery"
 )
 
-type service struct{ db *sql.DB }
+type service struct {
+	db            *sql.DB
+	macroProvider func(string) []c.MacroEvent
+	onReviewSaved func(context.Context, *sql.DB, string, string)
+}
 
-func RegisterRoutes(mux *http.ServeMux, database *sql.DB, _ string) {
+func RegisterRoutes(mux *http.ServeMux, database *sql.DB, stateDir string) {
+	RegisterRoutesWithOptions(mux, database, stateDir)
+}
+
+func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, _ string, opts ...Option) {
 	const prefix = c.APIPrefix + "/journal/workbooks"
-	s := service{database}
+	s := service{db: database}
+	for _, opt := range opts {
+		opt(&s)
+	}
 	mux.HandleFunc("GET "+prefix, s.listWorkbooks)
 	mux.HandleFunc("POST "+prefix, s.saveWorkbook)
 	mux.HandleFunc("PUT "+prefix+"/{id}", s.saveWorkbook)
@@ -46,7 +58,7 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		c.WriteError(w, 400, c.CodeInvalidRequest, v.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		c.WriteError(w, 404, c.CodeNotFound, "Workbook not found")
-	case errors.Is(err, errLastWorkbook):
+	case errors.Is(err, errLastWorkbook), errors.Is(err, errReviewConflict):
 		c.WriteError(w, 409, c.CodeConflict, err.Error())
 	default:
 		c.InternalError(w, r, err)
@@ -216,11 +228,17 @@ func (s service) history(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	trades, err := ReadTrades(ctx, tx, id, "", nil, false)
+	trades, err := ReadTrades(ctx, tx, id, "", nil, true)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
+	rules, err := intraday.ReadRedLines(ctx, tx)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	intraday.AnnotateKeyTrades(trades, &rules)
 	if err := tx.Commit(); err != nil {
 		fail(w, r, err)
 		return
@@ -336,6 +354,12 @@ func (s service) daily(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if s.macroProvider != nil {
+		v.MacroEvents = s.macroProvider(day)
+	}
+	if in != nil && s.onReviewSaved != nil {
+		s.onReviewSaved(ctx, s.db, id, day)
+	}
 	c.WriteJSON(w, 200, v)
 }
 
@@ -364,6 +388,12 @@ func ReadDay(ctx context.Context, q Queryer, id, day string, trades c.List[c.Tra
 	if err != nil {
 		return v, err
 	}
+	redLines := redLinesContract(rules)
+	intraday.AnnotateKeyTrades(v.Trades, &redLines)
+	v.LatestAIRun, err = readLatestAIRun(ctx, q, id, day, DayEvidenceHash(id, day, trades, redLines))
+	if err != nil {
+		return v, err
+	}
 	v.Discipline = discipline(trades, rules)
 	v.Discipline.MistakeRecurrences, err = recurrence(ctx, q, id, day)
 	if err != nil {
@@ -374,6 +404,10 @@ func ReadDay(ctx context.Context, q Queryer, id, day string, trades c.List[c.Tra
 }
 
 func saveReview(ctx context.Context, tx *sql.Tx, id, day string, in c.DailyReviewInput) error {
+	revision, err := prepareReviewMeta(ctx, tx, id, day, &in)
+	if err != nil {
+		return err
+	}
 	if len(in.Execution.Notes) > 500 || len(in.Conclusion.Lessons) > 500 || len(in.Conclusion.LinkedPatternIDs) > 500 {
 		return invalid("Review supports at most 500 notes, lessons or pattern references")
 	}
@@ -425,9 +459,9 @@ func saveReview(ctx context.Context, tx *sql.Tx, id, day string, in c.DailyRevie
 		}
 		encoded[i] = string(b)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO daily_reviews (workbook_id,trading_day,`+reviewColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workbook_id,trading_day) DO UPDATE SET daily_grade=excluded.daily_grade, grade_comment=excluded.grade_comment, executive_summary=excluded.executive_summary, edge_note=excluded.edge_note, danger_note=excluded.danger_note, market_phases_json=excluded.market_phases_json, my_chart_attachment_id=excluded.my_chart_attachment_id, ref_chart_attachment_id=excluded.ref_chart_attachment_id, ref_source_title=excluded.ref_source_title, ref_source_url=excluded.ref_source_url, ref_english_text=excluded.ref_english_text, ref_chinese_translation=excluded.ref_chinese_translation, execution_notes_json=excluded.execution_notes_json, what_worked_json=excluded.what_worked_json, what_didnt_json=excluded.what_didnt_json, lessons_json=excluded.lessons_json, linked_pattern_ids_json=excluded.linked_pattern_ids_json, scratchpad_md=excluded.scratchpad_md, updated_at=excluded.updated_at`, id, day, in.Overview.DailyGrade, in.Overview.GradeComment, in.Overview.ExecutiveSummary, in.Overview.EdgeNote, in.Overview.DangerNote, encoded[0], in.Reference.MyChartAttachmentID, in.Reference.RefChartAttachmentID, in.Reference.RefSourceTitle, in.Reference.RefSourceURL, in.Reference.RefEnglishText, in.Reference.RefChineseTranslation, encoded[1], encoded[2], encoded[3], encoded[4], encoded[5], in.Scratchpad.Markdown, time.Now().UTC().Format(time.RFC3339Nano))
+	_, err = tx.ExecContext(ctx, `INSERT INTO daily_reviews (workbook_id,trading_day,`+reviewColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workbook_id,trading_day) DO UPDATE SET daily_grade=excluded.daily_grade, grade_comment=excluded.grade_comment, executive_summary=excluded.executive_summary, edge_note=excluded.edge_note, danger_note=excluded.danger_note, market_phases_json=excluded.market_phases_json, my_chart_attachment_id=excluded.my_chart_attachment_id, ref_chart_attachment_id=excluded.ref_chart_attachment_id, ref_source_title=excluded.ref_source_title, ref_source_url=excluded.ref_source_url, ref_english_text=excluded.ref_english_text, ref_chinese_translation=excluded.ref_chinese_translation, execution_notes_json=excluded.execution_notes_json, what_worked_json=excluded.what_worked_json, what_didnt_json=excluded.what_didnt_json, lessons_json=excluded.lessons_json, linked_pattern_ids_json=excluded.linked_pattern_ids_json, scratchpad_md=excluded.scratchpad_md, updated_at=excluded.updated_at`, id, day, in.Overview.DailyGrade, in.Overview.GradeComment, in.Overview.ExecutiveSummary, in.Overview.EdgeNote, in.Overview.DangerNote, encoded[0], in.Reference.MyChartAttachmentID, in.Reference.RefChartAttachmentID, in.Reference.RefSourceTitle, in.Reference.RefSourceURL, in.Reference.RefEnglishText, in.Reference.RefChineseTranslation, encoded[1], encoded[2], encoded[3], encoded[4], encoded[5], in.Scratchpad.Markdown, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("write daily review: %w", err)
 	}
-	return nil
+	return writeReviewMeta(ctx, tx, id, day, revision, in)
 }

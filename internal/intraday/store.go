@@ -27,17 +27,17 @@ const storedTradeColumns = `id, workbook_id, symbol, raw_symbol, trading_day, op
 	mae_price, mfe_price, mae_r, mfe_r, market_cycle, always_in, setup_tags_json, mistake_tags_json,
 	plan_adherence, grade, notes_md, screenshot_attachment_id, import_batch_id`
 
-const tradeColumns = storedTradeColumns + ", " + tradequery.AttachmentCount
+const tradeColumns = storedTradeColumns + ", " + tradequery.AttachmentCount + ", " + ReviewMetaColumns
 
 func readTrade(row scanner) (t c.Trade, err error) {
-	t.Revision = 1
+	t.KeyTradeReasons = c.List[string]{}
 	var opened, setups, mistakes string
 	var closed *string
 	if err = row.Scan(&t.ID, &t.WorkbookID, &t.Symbol, &t.RawSymbol, &t.TradingDay, &opened, &closed, &t.Weekday,
 		&t.Direction, &t.TradeStyle, &t.TotalQty, &t.AvgEntryPrice, &t.AvgExitPrice, &t.InitialStopPrice, &t.TargetPrice,
 		&t.MultiplierSnapshot, &t.GrossPnL, &t.TotalFees, &t.NetPnL, &t.InitialRisk1R, &t.PlannedR, &t.RealizedR, &t.IsManualR,
 		&t.MAEPrice, &t.MFEPrice, &t.MAER, &t.MFER, &t.MarketCycle, &t.AlwaysIn, &setups, &mistakes,
-		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID, &t.AttachmentCount); err != nil {
+		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID, &t.AttachmentCount, &t.Revision, &t.LessonSummaryMD, &t.SignalBarQuality, &t.EntryOrderType, &t.OpenType, &t.RefAligned); err != nil {
 		return t, err
 	}
 	if t.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {
@@ -57,7 +57,7 @@ func readTrade(row scanner) (t c.Trade, err error) {
 }
 
 func readDetail(ctx context.Context, q querier, id string) (c.TradeDetail, error) {
-	t, err := readTrade(q.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trades WHERE id = ?`, id))
+	t, err := readTrade(q.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trades `+ReviewMetaJoin+` WHERE id = ?`, id))
 	if err != nil {
 		return c.TradeDetail{}, err
 	}
@@ -69,12 +69,7 @@ func readDetail(ctx context.Context, q querier, id string) (c.TradeDetail, error
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var e c.TradeExecution
-		var at string
-		if err := rows.Scan(&e.ID, &e.TradeID, &at, &e.Action, &e.Qty, &e.Price, &e.Fee, &e.LegNote, &e.SortOrder); err != nil {
-			return detail, err
-		}
-		e.ExecutedAt, err = time.Parse(time.RFC3339Nano, at)
+		e, err := readExecution(rows)
 		if err != nil {
 			return detail, err
 		}
@@ -85,6 +80,15 @@ func readDetail(ctx context.Context, q querier, id string) (c.TradeDetail, error
 	}
 	err = tradequery.ReadAttachments(ctx, q, map[string]*c.TradeDetail{id: &detail})
 	return detail, err
+}
+
+func readExecution(row scanner) (e c.TradeExecution, err error) {
+	var at string
+	if err = row.Scan(&e.ID, &e.TradeID, &at, &e.Action, &e.Qty, &e.Price, &e.Fee, &e.LegNote, &e.SortOrder); err != nil {
+		return e, err
+	}
+	e.ExecutedAt, err = time.Parse(time.RFC3339Nano, at)
+	return e, err
 }
 
 var putTradeSQL = func() string {
@@ -131,6 +135,9 @@ func writeTrade(ctx context.Context, tx *sql.Tx, t *c.TradeDetail) error {
 			return err
 		}
 	}
+	if err := writeReviewMeta(ctx, tx, &t.Trade); err != nil {
+		return err
+	}
 	return writeAttachments(ctx, tx, t)
 }
 
@@ -148,6 +155,9 @@ func checkWorkbook(ctx context.Context, q querier, workbookID string) error {
 }
 
 func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.Trade) ([]c.TradeDetail, error) {
+	if err := validateReview(inputMeta(in)); err != nil {
+		return nil, err
+	}
 	if err := checkWorkbook(ctx, q, in.WorkbookID); err != nil {
 		return nil, err
 	}
@@ -173,6 +183,13 @@ func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.T
 	if err != nil {
 		return nil, err
 	}
+	if previous != nil {
+		base.Revision = previous.Revision + 1
+		base.LessonSummaryMD, base.SignalBarQuality = previous.LessonSummaryMD, previous.SignalBarQuality
+		base.EntryOrderType, base.OpenType, base.RefAligned = previous.EntryOrderType, previous.OpenType, previous.RefAligned
+	}
+	applyMeta(&base.Trade, inputMeta(in))
+	base.KeyTradeReasons = c.List[string]{}
 	if err := prepareAttachments(ctx, q, in, &base); err != nil {
 		return nil, err
 	}
