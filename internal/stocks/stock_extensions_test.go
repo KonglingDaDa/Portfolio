@@ -283,6 +283,26 @@ func TestRiskAndAssetClassThresholdsFollowStockPrefs(t *testing.T) {
 	if mwf.Risk[0].ObservedDays != 0 || mwf.Risk[0].VolatilityPct != nil || mwf.Risk[0].BestDayPct != nil {
 		t.Fatalf("Mon/Wed/Fri skipped open Tue/Thu but fabricated daily risk: %+v", mwf.Risk[0])
 	}
+
+	// 1c. Unscheduled NYSE closure on 2025-01-09 (National Day of Mourning) + MLK Jr. Day on 2025-01-20
+	// + Presidents' Day on 2025-02-17: real daily series omitting those closed days stays continuous.
+	mourningAPI := stockAPI(t, nil, at("2025-03-15"))
+	add(t, mourningAPI, testActivity("DEPOSIT", "2025-01-02", "5000"))
+	add(t, mourningAPI, trade("BUY", "2025-01-02", "SPY", "5", "580", "-2900", "0"))
+	idx := 0
+	for d := at("2025-01-02"); !d.After(at("2025-03-10")); d = d.AddDate(0, 0, 1) {
+		if !isNYSEMarketOpen(d) {
+			continue
+		}
+		day := d.Format(time.DateOnly)
+		putPrice(t, mourningAPI, "SPY", day, fmt.Sprint(580+idx%7))
+		putPrice(t, mourningAPI, "QQQ", day, fmt.Sprint(500+idx%5))
+		idx++
+	}
+	mourningPerf := req[c.StockPerformance](t, mourningAPI, "GET", "/performance", nil, 200)
+	if mourningPerf.Risk[0].VolatilityPct == nil || mourningPerf.Risk[0].Sharpe == nil || mourningPerf.Risk[0].Beta == nil {
+		t.Fatalf("2025-01-09 NYSE special closure broke daily continuity: %+v", mourningPerf.Risk[0])
+	}
 	if sparse.Risk[1].DrawdownRecovery == nil || *sparse.Risk[1].DrawdownRecovery != "2026-04-02" {
 		t.Fatalf("expected drawdown recovery on 2026-04-02: %+v", sparse.Risk[1])
 	}

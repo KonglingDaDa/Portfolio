@@ -37,9 +37,26 @@ func observedHoliday(year int, month time.Month, day int) time.Time {
 	}
 }
 
+// Historical unscheduled full-day NYSE closures (presidential days of mourning, weather, emergencies).
+var nyseSpecialClosures = map[string]bool{
+	"2025-01-09": true, // National Day of Mourning (Jimmy Carter)
+	"2018-12-05": true, // National Day of Mourning (George H.W. Bush)
+	"2012-10-29": true, // Hurricane Sandy
+	"2012-10-30": true, // Hurricane Sandy
+	"2007-01-02": true, // National Day of Mourning (Gerald R. Ford)
+	"2004-06-11": true, // National Day of Mourning (Ronald Reagan)
+	"2001-09-11": true,
+	"2001-09-12": true,
+	"2001-09-13": true,
+	"2001-09-14": true,
+}
+
 func isNYSEMarketOpen(d time.Time) bool {
 	wd := d.Weekday()
 	if wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	if nyseSpecialClosures[d.Format(time.DateOnly)] {
 		return false
 	}
 	y, m, day := d.Date()
