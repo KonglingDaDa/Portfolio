@@ -144,6 +144,9 @@ func build(ctx context.Context, dst io.Writer, db *sql.DB, stateDir string, in c
 	if len(ids) != 0 && len(trades) != len(ids) {
 		return errUnknownSelection
 	}
+	if err := loadTradeMetadata(ctx, tx, in.WorkbookID, trades); err != nil {
+		return err
+	}
 	var days []string
 	switch in.Scope {
 	case c.ExportScopeWorkbook:
@@ -177,6 +180,9 @@ func build(ctx context.Context, dst io.Writer, db *sql.DB, stateDir string, in c
 		}
 		v, err := journal.ReadDay(ctx, tx, in.WorkbookID, d, byDay[d])
 		if err != nil {
+			return err
+		}
+		if err := loadDayMetadata(ctx, tx, &v); err != nil {
 			return err
 		}
 		if err := exp.page(ctx, dayPage(v)); err != nil {
@@ -264,8 +270,15 @@ func tradePage(t c.TradeDetail, ordinal int) page {
 			fmt.Fprintf(&b, "- %s — %s %s @ %s (fee %s) %s\n", e.ExecutedAt.Format(time.RFC3339Nano), e.Action, e.Qty, e.Price, e.Fee, e.LegNote)
 		}
 	}
-	b.WriteString("\n## Notes\n\n")
-	b.WriteString(t.NotesMD)
+	b.WriteString("\n## 交易心得 · Notes\n\n")
+	notes, checklist, hasChecklist := strings.Cut(t.NotesMD, "<!-- entry-checklist -->")
+	b.WriteString(notes)
+	b.WriteString("\n\n## 经验总结\n\n")
+	b.WriteString(t.LessonSummaryMD)
+	if hasChecklist {
+		b.WriteString("\n\n### Entry checklist\n\n<!-- entry-checklist -->")
+		b.WriteString(checklist)
+	}
 	p.body = b.String()
 	return p
 }
@@ -287,6 +300,7 @@ func safeDay(s string) bool {
 }
 
 func dayPage(v c.DailyReview) page {
+	v = markUnconfirmed(v)
 	date, _ := time.Parse(time.DateOnly, v.TradingDay)
 	performance := v.Performance
 	p := page{title: "Daily Review " + v.TradingDay, date: v.TradingDay, weekday: int(date.Weekday()), net: performance.NetPnL.String(), grade: string(v.Overview.DailyGrade)}
@@ -296,7 +310,8 @@ func dayPage(v c.DailyReview) page {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n## 01 Overview\n\n%s\n\n%s\n\n- Edge: %s\n- Danger: %s\n- Trades: %d / Net P&L: %s\n", p.title, v.Overview.ExecutiveSummary, v.Overview.GradeComment, v.Overview.EdgeNote, v.Overview.DangerNote, performance.TradeCount, p.net)
 	for _, phase := range v.Overview.MarketPhases {
-		fmt.Fprintf(&b, "\n### %s\n\n%s\n", phase.Title, phase.Narrative)
+		writeReviewHeading(&b, "###", phase.Title)
+		fmt.Fprintf(&b, "%s\n", phase.Narrative)
 		if phase.StartTime != nil {
 			fmt.Fprintf(&b, "\n- Start: %s\n", *phase.StartTime)
 		}
@@ -341,16 +356,20 @@ func dayPage(v c.DailyReview) page {
 		fmt.Fprintf(&b, "- %s: %d of %d trading days\n", tag.Tag, tag.DaysWithMistake, len(tag.Days))
 	}
 	b.WriteString("\n## 05 Conclusions\n\n### What worked\n\n")
-	for _, s := range v.Conclusion.WhatWorked {
-		fmt.Fprintf(&b, "- %s\n", s)
-	}
+	writeReviewItems(&b, v.Conclusion.WorkedItems, v.Conclusion.WhatWorked)
 	b.WriteString("\n### What didn't\n\n")
-	for _, s := range v.Conclusion.WhatDidnt {
-		fmt.Fprintf(&b, "- %s\n", s)
-	}
+	writeReviewItems(&b, v.Conclusion.DidntItems, v.Conclusion.WhatDidnt)
 	b.WriteString("\n### Lessons\n\n")
 	for _, lesson := range v.Conclusion.Lessons {
-		fmt.Fprintf(&b, "- %s: %s\n", lesson.Title, lesson.Action)
+		writeReviewHeading(&b, "####", lesson.Title)
+		fmt.Fprintf(&b, "%s\n", lesson.Action)
+		writeTradeLink(&b, lesson.TradeID)
+	}
+	b.WriteString("\n### 今天值得想一想的事\n\n")
+	for _, prompt := range v.Conclusion.ReflectionPrompts {
+		writeReviewHeading(&b, "####", prompt.Question)
+		fmt.Fprintf(&b, "%s\n", prompt.Evidence)
+		writeTradeLink(&b, prompt.TradeID)
 	}
 	for _, card := range v.PatternCards {
 		fmt.Fprintf(&b, "\n### %s\n\n%s\n\n%s %s (print %s / PDF %s)\n", card.Title, card.Summary, card.BookName, card.ChapterRef, card.PrintPage, card.PDFPage)
