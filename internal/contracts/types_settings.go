@@ -78,6 +78,18 @@ type AppPrefsPatch struct {
 	ZenMode           *bool  `json:"zen_mode,omitempty"`
 }
 
+// StockPrefs percentages use 0–100 units. A nil concentration threshold disables that alert.
+type StockPrefs struct {
+	ConcentrationPct    *Decimal `json:"concentration_pct"`
+	ETFConcentrationPct *Decimal `json:"etf_concentration_pct"`
+	StopAlertPct        Decimal  `json:"stop_alert_pct"`
+	TargetAlertPct      Decimal  `json:"target_alert_pct"`
+	CashBandLowPct      Decimal  `json:"cash_band_low_pct"`
+	CashBandHighPct     Decimal  `json:"cash_band_high_pct"`
+	Benchmark           string   `json:"benchmark"`
+	RiskFreePct         Decimal  `json:"risk_free_pct"`
+}
+
 type PatternCardInput struct {
 	Title          string  `json:"title"`
 	Category       string  `json:"category"`

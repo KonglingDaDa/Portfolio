@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +39,13 @@ func latestQuote(ctx context.Context, q queryer, symbol string) (*c.StockQuote, 
 	}
 	return &v, nil
 }
-func putQuote(ctx context.Context, tx *sql.Tx, v c.StockQuote) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO stock_quotes(symbol,quote_date,close_price,currency,source,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(symbol,quote_date) DO UPDATE SET close_price=excluded.close_price,currency=excluded.currency,source=excluded.source,updated_at=excluded.updated_at WHERE stock_quotes.source!='MANUAL' OR excluded.source='MANUAL'`, v.Symbol, v.QuoteDate, v.ClosePrice, v.Currency, v.Source, stamp(v.UpdatedAt))
-	return err
+func putQuote(ctx context.Context, tx *sql.Tx, v c.StockQuote) (bool, error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO stock_quotes(symbol,quote_date,close_price,currency,source,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(symbol,quote_date) DO UPDATE SET close_price=excluded.close_price,currency=excluded.currency,source=excluded.source,updated_at=excluded.updated_at WHERE stock_quotes.source!='MANUAL' OR excluded.source='MANUAL'`, v.Symbol, v.QuoteDate, v.ClosePrice, v.Currency, v.Source, stamp(v.UpdatedAt))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 func (s service) saveQuote(w http.ResponseWriter, r *http.Request) {
 	in, err := decode[c.StockQuoteInput](w, r, 16<<10)
@@ -75,7 +80,7 @@ func (s service) saveQuote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := c.StockQuote{StockQuoteInput: *in, Symbol: symbol, Source: c.QuoteSourceManual, UpdatedAt: now}
-	if err := putQuote(ctx, tx, v); err != nil {
+	if _, err := putQuote(ctx, tx, v); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -87,7 +92,7 @@ func (s service) saveQuote(w http.ResponseWriter, r *http.Request) {
 }
 
 type quoteProvider interface {
-	latest(context.Context, string) (*c.StockQuote, error)
+	history(context.Context, string, string) (quoteWindow, error)
 }
 type publicProvider struct {
 	client       *http.Client
@@ -98,21 +103,27 @@ type publicProvider struct {
 func publicQuotes() publicProvider {
 	return publicProvider{client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, yahoo: "https://query1.finance.yahoo.com/v8/finance/chart/", stooq: "https://stooq.com/q/d/l/", now: time.Now}
 }
-func (p publicProvider) latest(ctx context.Context, symbol string) (*c.StockQuote, error) {
+
+type quoteWindow struct {
+	bars   []c.StockQuote
+	splits []closeSplit // Yahoo only; Stooq relies on the ledger.
+}
+
+func (p publicProvider) history(ctx context.Context, symbol, from string) (quoteWindow, error) {
 	a, cancel := context.WithTimeout(ctx, 4*time.Second)
-	quote, first := p.yahooClose(a, symbol)
+	window, first := p.yahooClose(a, symbol, from)
 	cancel()
 	if first == nil {
-		return quote, nil
+		return window, nil
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return quoteWindow{}, ctx.Err()
 	}
-	quote, second := p.stooqClose(ctx, symbol)
+	window, second := p.stooqClose(ctx, symbol, from)
 	if second == nil {
-		return quote, nil
+		return window, nil
 	}
-	return nil, errors.Join(fmt.Errorf("Yahoo: %w", first), fmt.Errorf("Stooq: %w", second))
+	return quoteWindow{}, errors.Join(fmt.Errorf("Yahoo: %w", first), fmt.Errorf("Stooq: %w", second))
 }
 func (p publicProvider) get(ctx context.Context, endpoint string, parse func(io.Reader) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -138,6 +149,12 @@ func (p publicProvider) get(ctx context.Context, endpoint string, parse func(io.
 	return nil
 }
 
+type yahooSplitEvent struct {
+	Date        int64       `json:"date"`
+	Numerator   json.Number `json:"numerator"`
+	Denominator json.Number `json:"denominator"`
+}
+
 type yahooCloseResponse struct {
 	Chart struct {
 		Result []struct {
@@ -150,6 +167,9 @@ type yahooCloseResponse struct {
 					} `json:"regular"`
 				} `json:"currentTradingPeriod"`
 			} `json:"meta"`
+			Events struct {
+				Splits map[string]yahooSplitEvent `json:"splits"`
+			} `json:"events"`
 			Timestamps []int64 `json:"timestamp"`
 			Indicators struct {
 				Quote []struct {
@@ -160,50 +180,87 @@ type yahooCloseResponse struct {
 	} `json:"chart"`
 }
 
-func (p publicProvider) yahooClose(ctx context.Context, symbol string) (*c.StockQuote, error) {
-	endpoint := p.yahoo + url.PathEscape(strings.ReplaceAll(symbol, ".", "-")) + "?range=10d&interval=1d"
+func (p publicProvider) yahooClose(ctx context.Context, symbol, from string) (quoteWindow, error) {
+	now := p.now().UTC()
+	if from == "" {
+		from = dayOf(now.AddDate(0, 0, -10))
+	}
+	start, err := parseDay(from)
+	if err != nil {
+		return quoteWindow{}, err
+	}
+	q := url.Values{"interval": {"1d"}, "events": {"split"}, "period1": {fmt.Sprint(start.Unix())}, "period2": {fmt.Sprint(now.Unix())}}
+	endpoint := p.yahoo + url.PathEscape(strings.ReplaceAll(symbol, ".", "-")) + "?" + q.Encode()
 	var body yahooCloseResponse
 	if err := p.get(ctx, endpoint, func(r io.Reader) error { return json.NewDecoder(r).Decode(&body) }); err != nil {
-		return nil, err
+		return quoteWindow{}, err
 	}
 	if len(body.Chart.Result) != 1 {
-		return nil, errors.New("no chart data")
+		return quoteWindow{}, errors.New("no chart data")
 	}
 	result := body.Chart.Result[0]
 	if result.Meta.Currency != "USD" || len(result.Indicators.Quote) != 1 {
-		return nil, errors.New("no USD closing prices")
+		return quoteWindow{}, errors.New("no USD closing prices")
 	}
-	now := p.now().UTC()
 	offset := time.Duration(result.Meta.Offset) * time.Second
 	today := dayOf(now.Add(offset))
 	prices := result.Indicators.Quote[0].Close
-	var out *c.StockQuote
+	events, err := parseYahooSplits(result.Events.Splits, offset, today)
+	if err != nil {
+		return quoteWindow{}, err
+	}
+	out := quoteWindow{splits: events}
 	for i, ts := range result.Timestamps {
 		if i >= len(prices) || prices[i] == nil || ts <= 0 {
 			continue
 		}
 		day := dayOf(time.Unix(ts, 0).Add(offset))
 		// The latest daily bar can still be developing while the regular market is open.
-		if day > today || (day == today && (result.Meta.Current.Regular.End == 0 || now.Unix() < result.Meta.Current.Regular.End)) {
+		if day < from || day > today || (day == today && (result.Meta.Current.Regular.End == 0 || now.Unix() < result.Meta.Current.Regular.End)) {
 			continue
 		}
 		price, err := publicPrice(prices[i].String())
 		if err != nil {
 			continue
 		}
-		if out == nil || day > out.QuoteDate {
-			out = &c.StockQuote{StockQuoteInput: c.StockQuoteInput{QuoteDate: day, Currency: "USD", ClosePrice: price}, Symbol: symbol, Source: c.QuoteSourceYahoo, UpdatedAt: now}
-		}
+		out.bars = append(out.bars, c.StockQuote{StockQuoteInput: c.StockQuoteInput{QuoteDate: day, Currency: "USD", ClosePrice: price}, Symbol: symbol, Source: c.QuoteSourceYahoo, UpdatedAt: now})
 	}
-	if out == nil {
-		return nil, errors.New("no completed USD close")
+	if len(out.bars) == 0 {
+		return quoteWindow{}, errors.New("no completed USD close")
 	}
 	return out, nil
 }
-func (p publicProvider) stooqClose(ctx context.Context, symbol string) (*c.StockQuote, error) {
+func parseYahooSplits(events map[string]yahooSplitEvent, offset time.Duration, today string) ([]closeSplit, error) {
+	var splits []closeSplit
+	for _, event := range events {
+		if event.Date <= 0 {
+			return nil, errors.New("invalid Yahoo split date")
+		}
+		day := dayOf(time.Unix(event.Date, 0).Add(offset))
+		if day > today {
+			continue
+		}
+		num, ne := publicPrice(event.Numerator.String())
+		den, de := publicPrice(event.Denominator.String())
+		if ne != nil || de != nil {
+			return nil, errors.New("invalid Yahoo split ratio")
+		}
+		ratio := div(num.Decimal, den.Decimal)
+		if !ratio.IsPositive() {
+			return nil, errors.New("invalid Yahoo split ratio")
+		}
+		splits = append(splits, closeSplit{day: day, ratio: ratio})
+	}
+	return splits, nil
+}
+
+func (p publicProvider) stooqClose(ctx context.Context, symbol, from string) (quoteWindow, error) {
 	now := p.now().UTC()
-	q := url.Values{"s": {strings.ToLower(strings.ReplaceAll(symbol, "-", ".")) + ".us"}, "i": {"d"}, "d1": {now.AddDate(0, 0, -30).Format("20060102")}, "d2": {now.Format("20060102")}}
-	var out *c.StockQuote
+	if from == "" {
+		from = dayOf(now.AddDate(0, 0, -30))
+	}
+	q := url.Values{"s": {strings.ToLower(strings.ReplaceAll(symbol, "-", ".")) + ".us"}, "i": {"d"}, "d1": {strings.ReplaceAll(from, "-", "")}, "d2": {now.Format("20060102")}}
+	var out quoteWindow
 	err := p.get(ctx, p.stooq+"?"+q.Encode(), func(r io.Reader) error {
 		reader := csv.NewReader(r)
 		header, err := reader.Read()
@@ -232,7 +289,7 @@ func (p publicProvider) stooqClose(ctx context.Context, symbol string) (*c.Stock
 			}
 			d := row[dateIx]
 			date, err := parseDay(d)
-			if err != nil || d > dayOf(now) {
+			if err != nil || d < from || d > dayOf(now) {
 				continue
 			}
 			// A row dated today is not treated as a close before the latest US 4pm close.
@@ -243,11 +300,9 @@ func (p publicProvider) stooqClose(ctx context.Context, symbol string) (*c.Stock
 			if err != nil {
 				continue
 			}
-			if out == nil || d > out.QuoteDate {
-				out = &c.StockQuote{StockQuoteInput: c.StockQuoteInput{QuoteDate: d, Currency: "USD", ClosePrice: price}, Symbol: symbol, Source: c.QuoteSourceStooq, UpdatedAt: now}
-			}
+			out.bars = append(out.bars, c.StockQuote{StockQuoteInput: c.StockQuoteInput{QuoteDate: d, Currency: "USD", ClosePrice: price}, Symbol: symbol, Source: c.QuoteSourceStooq, UpdatedAt: now})
 		}
-		if out == nil {
+		if len(out.bars) == 0 {
 			return errors.New("no completed USD close")
 		}
 		return nil
@@ -276,7 +331,7 @@ func (s service) refreshQuotes(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	data := s.fetchQuotes(r.Context(), symbols)
+	data := s.fetchQuotes(r.Context(), symbols, "")
 	out, err := s.updateCache(r.Context(), data)
 	if err != nil {
 		fail(w, r, err)
@@ -303,6 +358,14 @@ func (s service) refreshSymbols(ctx context.Context, input []string) ([]string, 
 			return nil, err
 		}
 	}
+	out, err := quoteSymbols(input)
+	if err == nil && len(out) > 32 {
+		err = invalid("Select at most 32 symbols per refresh or backfill")
+	}
+	return out, err
+}
+
+func quoteSymbols(input []string) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, v := range input {
@@ -315,20 +378,17 @@ func (s service) refreshSymbols(ctx context.Context, input []string) ([]string, 
 			seen[symbol] = true
 		}
 	}
-	if len(out) > 32 {
-		return nil, invalid("Select at most 32 symbols per refresh")
-	}
 	return out, nil
 }
 
 type fetchedQuote struct {
 	symbol string
-	q      *c.StockQuote
+	window quoteWindow
 	err    error
 }
 
-func (s service) fetchQuotes(ctx context.Context, symbols []string) []fetchedQuote {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+func (s service) fetchQuotes(ctx context.Context, symbols []string, from string) []fetchedQuote {
+	ctx, cancel := context.WithTimeout(ctx, 32*time.Second)
 	defer cancel()
 	out := make([]fetchedQuote, len(symbols))
 	jobs := make(chan int, len(symbols))
@@ -343,8 +403,11 @@ func (s service) fetchQuotes(ctx context.Context, symbols []string) []fetchedQuo
 			defer wg.Done()
 			for j := range jobs {
 				sym := symbols[j]
-				quote, err := s.provider.latest(ctx, sym)
-				out[j] = fetchedQuote{sym, quote, err}
+				job, cancel := context.WithTimeout(ctx, 8*time.Second)
+				window, err := s.provider.history(job, sym, from)
+				cancel()
+				slices.SortFunc(window.bars, func(a, b c.StockQuote) int { return strings.Compare(a.QuoteDate, b.QuoteDate) })
+				out[j] = fetchedQuote{sym, window, err}
 			}
 		}()
 	}
@@ -369,22 +432,14 @@ func (s service) updateCache(ctx context.Context, items []fetchedQuote) (c.List[
 }
 func (s service) cacheItem(ctx context.Context, tx *sql.Tx, data fetchedQuote) (c.QuoteRefreshItem, error) {
 	out := c.QuoteRefreshItem{Symbol: data.symbol}
-	if data.err != nil || data.q == nil {
+	if data.err != nil || len(data.window.bars) == 0 {
 		cached, err := latestQuote(ctx, tx, data.symbol)
 		if err != nil {
 			return out, err
 		}
 		out.Quote = cached
 		out.UsedCache = cached != nil
-		code := c.CodeUpstream
-		message := "No USD close from Yahoo or Stooq"
-		if data.err != nil {
-			message += ": " + data.err.Error()
-		}
-		if errors.Is(data.err, context.DeadlineExceeded) {
-			code = c.CodeTimeout
-		}
-		out.Error = &c.APIError{Code: code, Message: message}
+		out.Error = quoteFetchError(data.err)
 		return out, nil
 	}
 	if err := ensureInstrument(ctx, tx, data.symbol); err != nil {
@@ -395,14 +450,15 @@ func (s service) cacheItem(ctx context.Context, tx *sql.Tx, data fetchedQuote) (
 		}
 		return out, err
 	}
-	if err := putQuote(ctx, tx, *data.q); err != nil {
+	if _, err := persistWindow(ctx, tx, data, dayOf(s.now())); err != nil {
 		return out, err
 	}
+	latest := data.window.bars[len(data.window.bars)-1]
 	cached, err := latestQuote(ctx, tx, data.symbol)
 	if err != nil {
 		return out, err
 	}
 	out.Quote = cached
-	out.UsedCache = cached != nil && (cached.QuoteDate != data.q.QuoteDate || cached.Source != data.q.Source)
+	out.UsedCache = cached != nil && (cached.QuoteDate != latest.QuoteDate || cached.Source != latest.Source)
 	return out, nil
 }

@@ -32,10 +32,11 @@ func RegisterRoutes(mux *http.ServeMux, db *sql.DB, _ string) {
 func (s service) register(mux *http.ServeMux) {
 	for route, handler := range map[string]http.HandlerFunc{
 		"GET /accounts": s.accounts, "POST /accounts": s.saveAccount, "PUT /accounts/{id}": s.saveAccount,
-		"GET /activities": s.activities, "POST /activities": s.activityWrite, "PUT /activities/{id}": s.activityWrite, "DELETE /activities/{id}": s.activityWrite,
+		"POST /activities/dry-run": s.dryRunActivity, "GET /activities": s.activities, "POST /activities": s.activityWrite, "PUT /activities/{id}": s.activityWrite, "DELETE /activities/{id}": s.activityWrite,
 		"POST /imports/preview": s.importCSV, "POST /imports/commit": s.importCSV, "GET /import-batches": s.batches, "DELETE /import-batches/{id}": s.rollbackBatch,
 		"GET /holdings": s.holdings, "GET /overview": s.overview, "GET /performance": s.performance,
 		"PUT /accounts/{id}/position-plans/{symbol}": s.savePlan, "PUT /quotes/{symbol}": s.saveQuote, "POST /quotes/refresh": s.refreshQuotes,
+		"GET /quotes": s.listQuotes, "POST /quotes/backfill": s.backfillQuotes, "POST /quotes/import": s.importQuotes,
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" "+prefix+path, handler)
@@ -53,24 +54,33 @@ func (e notFound) Error() string { return string(e) }
 type conflict string
 
 func (e conflict) Error() string { return string(e) }
-func fail(w http.ResponseWriter, r *http.Request, err error) {
+func publicError(err error) (int, *c.APIError) {
 	var v invalid
 	var n notFound
 	var cf conflict
 	var inventory inventoryError
 	switch {
 	case errors.As(err, &v):
-		c.WriteError(w, 400, c.CodeInvalidRequest, v.Error())
+		return 400, &c.APIError{Code: c.CodeInvalidRequest, Message: v.Error()}
 	case errors.As(err, &n):
-		c.WriteError(w, 404, c.CodeNotFound, n.Error())
+		return 404, &c.APIError{Code: c.CodeNotFound, Message: n.Error()}
 	case errors.As(err, &cf):
-		c.WriteError(w, 409, c.CodeConflict, cf.Error())
+		return 409, &c.APIError{Code: c.CodeConflict, Message: cf.Error()}
 	case errors.As(err, &inventory):
-		c.WriteError(w, 400, c.CodeInvalidRequest, inventory.Error())
+		return 400, &c.APIError{Code: c.CodeInvalidRequest, Message: inventory.Error()}
 	default:
+		return 500, nil
+	}
+}
+
+func fail(w http.ResponseWriter, r *http.Request, err error) {
+	if status, problem := publicError(err); problem != nil {
+		c.WriteError(w, status, problem.Code, problem.Message)
+	} else {
 		c.InternalError(w, r, err)
 	}
 }
+
 func decode[T any](w http.ResponseWriter, r *http.Request, n int64) (*T, error) {
 	var in *T
 	if err := c.DecodeJSON(w, r, &in, n); err != nil || in == nil {
@@ -208,21 +218,29 @@ func (s service) saveAccount(w http.ResponseWriter, r *http.Request) {
 	c.WriteJSON(w, status, out)
 }
 
-func ensureInstrument(ctx context.Context, tx *sql.Tx, symbol string) error {
+func checkInstrument(ctx context.Context, q queryer, symbol string) (bool, error) {
 	var asset c.AssetClass
 	var currency string
-	err := tx.QueryRowContext(ctx, `SELECT asset_class,currency FROM instruments WHERE symbol=?`, symbol).Scan(&asset, &currency)
+	err := q.QueryRowContext(ctx, `SELECT asset_class,currency FROM instruments WHERE symbol=?`, symbol).Scan(&asset, &currency)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO instruments(symbol,name,asset_class,root_symbol,multiplier,tick_size,default_fee_per_unit,currency) VALUES (?,?,'STOCK',?,'1','0.01','0','USD')`, symbol, symbol, symbol)
-		return err
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if (asset != c.AssetClassStock && asset != c.AssetClassEtf) || currency != "USD" {
-		return invalid(fmt.Sprintf("%s is not a USD stock or ETF", symbol))
+		return true, invalid(fmt.Sprintf("%s is not a USD stock or ETF", symbol))
 	}
-	return nil
+	return true, nil
+}
+
+func ensureInstrument(ctx context.Context, tx *sql.Tx, symbol string) error {
+	exists, err := checkInstrument(ctx, tx, symbol)
+	if err != nil || exists {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO instruments(symbol,name,asset_class,root_symbol,multiplier,tick_size,default_fee_per_unit,currency) VALUES (?,?,'STOCK',?,'1','0.01','0','USD')`, symbol, symbol, symbol)
+	return err
 }
 
 func (s service) savePlan(w http.ResponseWriter, r *http.Request) {

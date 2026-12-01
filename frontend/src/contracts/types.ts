@@ -366,6 +366,12 @@ export interface HoldingLot {
 }
 
 export interface HoldingPosition {
+  prev_close: Decimal | null;
+  day_change_pct: Decimal | null;
+  day_pnl: Decimal | null;
+  portfolio_weight_pct: Decimal | null;
+  first_opened_at: Timestamp | null;
+  last_activity_at: Timestamp | null;
   account_id: string;
   symbol: string;
   name: string;
@@ -523,6 +529,33 @@ export interface PatternCardInput {
 
 export type PlanAdherence = "ON_PLAN" | "PARTIAL" | "OFF_PLAN" | "UNRATED";
 
+export interface QuoteBackfillItem {
+  symbol: string;
+  inserted: number;
+  kept_manual: number;
+  first_date: string | null;
+  last_date: string | null;
+  splits_applied: number;
+  error: APIError | null;
+}
+
+export interface QuoteBackfillRequest {
+  symbols: List<string>;
+  date_from: string;
+}
+
+export interface QuoteImportInput {
+  filename: string;
+  csv: string;
+}
+
+export interface QuoteImportResult {
+  rows: number;
+  upserted: number;
+  kept_manual: number;
+  issues: List<CSVImportIssue>;
+}
+
 export interface QuoteRefresh {
   results: List<QuoteRefreshItem>;
 }
@@ -538,7 +571,7 @@ export interface QuoteRefreshRequest {
   symbols: List<string>;
 }
 
-export type QuoteSource = "STOOQ" | "YAHOO" | "MANUAL";
+export type QuoteSource = "STOOQ" | "YAHOO" | "MANUAL" | "IMPORT";
 
 export type RedLineKey = "max_daily_loss" | "max_single_loss" | "max_position_qty" | "max_profit_drawback_pct" | "max_consecutive_losses" | "max_daily_trades";
 
@@ -591,7 +624,14 @@ export interface StockActivity extends StockActivityInput {
   created_at: Timestamp;
 }
 
+export interface StockActivityDryRunInput {
+  activity_id: string | null;
+  input: StockActivityInput;
+}
+
 export interface StockActivityFilter {
+  activity_types?: string;
+  q?: string;
   account_id?: string;
   date_from?: string;
   date_to?: string;
@@ -599,6 +639,18 @@ export interface StockActivityFilter {
   activity_type?: StockActivityType;
   limit?: number;
   offset?: number;
+}
+
+export interface StockActivityImpact {
+  cash_before: Decimal;
+  cash_after: Decimal;
+  qty_before: Decimal;
+  qty_after: Decimal;
+  avg_cost_before: Decimal | null;
+  avg_cost_after: Decimal | null;
+  realized_pnl: Decimal | null;
+  lots_consumed: List<StockLotUse>;
+  error: APIError | null;
 }
 
 // StockActivityInput: NetAmount is the signed cash delta in account currency. SplitRatio is new shares divided by old shares.
@@ -616,11 +668,20 @@ export interface StockActivityInput {
 }
 
 export interface StockActivityPage {
+  type_totals: List<StockActivityTypeTotal>;
+  symbol_counts: List<StockSymbolCount>;
   activities: List<StockActivity>;
   total: number;
 }
 
 export type StockActivityType = "BUY" | "SELL" | "DIVIDEND" | "DRIP" | "SPLIT" | "DEPOSIT" | "WITHDRAWAL" | "FEE" | "TAX" | "INTEREST";
+
+export interface StockActivityTypeTotal {
+  activity_type: StockActivityType;
+  count: number;
+  net_amount: Decimal;
+  fee: Decimal;
+}
 
 export interface StockAllocation {
   dimension: string;
@@ -630,7 +691,12 @@ export interface StockAllocation {
   weight_pct: Decimal;
 }
 
+// When valued, end = start + deposits + realized + unrealized change + dividends + interest - other fees - taxes.
 export interface StockAttribution {
+  realized_pnl: Decimal;
+  unrealized_change: Decimal | null;
+  trading_fees: Decimal;
+  other_fees: Decimal;
   start_value: Decimal | null;
   end_value: Decimal | null;
   net_deposits: Decimal;
@@ -676,6 +742,7 @@ export interface StockContribution {
 }
 
 export interface StockEquityPoint {
+  invested_capital: Decimal | null;
   date: string;
   net_worth: Decimal | null;
   drawdown_pct: Decimal | null;
@@ -690,6 +757,13 @@ export interface StockFilter {
   date_to?: string;
 }
 
+export interface StockLotUse {
+  lot_id: string;
+  opened_at: Timestamp;
+  qty: Decimal;
+  cost_basis: Decimal;
+}
+
 export interface StockMonthlyDividend {
   month: string;
   net_dividends: Decimal;
@@ -697,11 +771,26 @@ export interface StockMonthlyDividend {
 }
 
 export interface StockMonthlyReturn {
+  pnl: Decimal | null;
+  spy_return_pct: Decimal | null;
+  qqq_return_pct: Decimal | null;
+  partial: boolean;
   month: string;
   return_pct: Decimal | null;
 }
 
 export interface StockOverview {
+  cost_basis: Decimal | null;
+  net_deposits: Decimal;
+  unrealized_change: Decimal | null;
+  income: Decimal;
+  costs: Decimal;
+  twr: Decimal | null;
+  max_drawdown_pct: Decimal | null;
+  day_pnl_date: string | null;
+  day_pnl_base_date: string | null;
+  quote_as_of: string | null;
+  stale_quote_symbols: List<string>;
   currency: string;
   net_worth: Decimal | null;
   market_value: Decimal | null;
@@ -719,6 +808,8 @@ export interface StockOverview {
 
 // StockPerformance: TWR, IRR, and monthly returns are percentages, not 0–1 fractions.
 export interface StockPerformance {
+  risk: List<StockRiskMetrics>;
+  risk_free_pct: Decimal;
   currency: string;
   twr: Decimal | null;
   irr: Decimal | null;
@@ -742,16 +833,71 @@ export interface StockPositionPlanInput {
   notes_md: string;
 }
 
+// StockPrefs percentages use 0–100 units. A nil concentration threshold disables that alert.
+export interface StockPrefs {
+  concentration_pct: Decimal | null;
+  etf_concentration_pct: Decimal | null;
+  stop_alert_pct: Decimal;
+  target_alert_pct: Decimal;
+  cash_band_low_pct: Decimal;
+  cash_band_high_pct: Decimal;
+  benchmark: string;
+  risk_free_pct: Decimal;
+}
+
 export interface StockQuote extends StockQuoteInput {
   symbol: string;
   source: QuoteSource;
   updated_at: Timestamp;
 }
 
+export interface StockQuoteFilter {
+  symbols?: string;
+  date_from?: string;
+  date_to?: string;
+  adjust?: string;
+}
+
 export interface StockQuoteInput {
   quote_date: string;
   close_price: Decimal;
   currency: string;
+}
+
+export interface StockQuotePoint extends StockQuote {
+  adjusted_close: Decimal;
+}
+
+// StockRiskMetrics are non-monetary statistics computed in float64.
+export interface StockRiskMetrics {
+  series: string;
+  observed_days: number;
+  cagr_pct: Decimal | null;
+  volatility_pct: Decimal | null;
+  sharpe: Decimal | null;
+  sortino: Decimal | null;
+  calmar: Decimal | null;
+  best_day_pct: Decimal | null;
+  worst_day_pct: Decimal | null;
+  best_month_pct: Decimal | null;
+  worst_month_pct: Decimal | null;
+  positive_months: number;
+  total_months: number;
+  max_drawdown_pct: Decimal | null;
+  drawdown_peak: string | null;
+  drawdown_trough: string | null;
+  drawdown_recovery: string | null;
+  beta: Decimal | null;
+  correlation: Decimal | null;
+  up_capture_pct: Decimal | null;
+  down_capture_pct: Decimal | null;
+  tracking_error_pct: Decimal | null;
+  information_ratio: Decimal | null;
+}
+
+export interface StockSymbolCount {
+  symbol: string;
+  count: number;
 }
 
 export type Theme = "dark" | "light";

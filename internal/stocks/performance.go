@@ -11,13 +11,13 @@ import (
 )
 
 type balance struct {
-	net                                                  *c.Decimal
-	realized, external, dividends, fees, taxes, interest decimal.Decimal
-	contributions                                        map[string]c.StockContribution
+	net, unrealized                                                      *c.Decimal
+	realized, external, dividends, tradeFees, otherFees, taxes, interest decimal.Decimal
+	contributions                                                        map[string]c.StockContribution
 }
 
 func balances(l *ledger, a appraisal) balance {
-	b := balance{net: a.net, realized: l.realized, external: l.external, dividends: l.dividends, fees: l.fees, taxes: l.taxes, interest: l.interest, contributions: map[string]c.StockContribution{}}
+	b := balance{net: a.net, unrealized: a.unrealized, realized: l.realized, external: l.external, dividends: l.dividends, tradeFees: l.tradeFees, otherFees: l.otherFees, taxes: l.taxes, interest: l.interest, contributions: map[string]c.StockContribution{}}
 	for key, p := range l.positions {
 		row := b.contributions[key.symbol]
 		row.Symbol = key.symbol
@@ -46,6 +46,8 @@ type performanceReport struct {
 	peak                     decimal.Decimal
 	maxDrawdown, dayPnL, twr *c.Decimal
 	flows                    []datedFlow
+	dayDate, dayBase         *string
+	riskSamples              [3]riskSeries
 }
 type datedFlow struct {
 	date   string
@@ -111,18 +113,25 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 			}
 		}
 	}
-	// Seed pre-range history to preserve opening holdings and realized basis.
+	// Activities and closes before the range seed the opening valuation.
 	i, j := 0, 0
+	lastObserved := ""
 	for i < len(s.activities) && dayOf(s.activities[i].OccurredAt) < first {
 		if err := apply(l, s.activities[i]); err != nil {
 			return out, err
 		}
+		lastObserved = dayOf(s.activities[i].OccurredAt)
 		i++
 	}
 	for j < len(s.quotes) && s.quotes[j].QuoteDate < first {
 		q := &s.quotes[j]
 		quotes[q.Symbol] = q
 		j++
+	}
+	for k := range l.open {
+		if q := quotes[k.symbol]; q != nil {
+			lastObserved = max(lastObserved, q.QuoteDate)
+		}
 	}
 	mark := appraise(l, quotes)
 	out.start = balances(l, mark)
@@ -131,12 +140,19 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 		if err != nil {
 			return out, err
 		}
-		out.flows = append(out.flows, datedFlow{prev.AddDate(0, 0, -1).Format(time.DateOnly), mark.net.Neg()})
+		out.flows = append(out.flows, datedFlow{dayOf(prev.AddDate(0, 0, -1)), mark.net.Neg()})
+		if lastObserved != "" {
+			out.riskSamples[0].add(lastObserved, one)
+		}
 	}
-	global, month := newChain(mark.net), newChain(mark.net)
-	monthKey := first[:7]
-	monthDividend, monthInterest := l.dividends, l.interest
-	base := map[string]*c.StockQuote{"SPY": quotes["SPY"], "QQQ": quotes["QQQ"]}
+	global := newChain(mark.net)
+	month := newMonth(first[:7], mark.net, l, quotes)
+	base := benchmarkCloses(quotes)
+	for i, sym := range benchmarkSymbols {
+		if q := quotes[sym]; q != nil {
+			out.riskSamples[i+1].add(q.QuoteDate, benchmarkClose(q, s.benchmarkSplits[sym]))
+		}
+	}
 	out.peak = one
 	lastDate := ""
 	for lastDate != f.to {
@@ -147,24 +163,24 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 		if j < len(s.quotes) {
 			day = min(day, s.quotes[j].QuoteDate)
 		}
-		if monthKey != day[:7] {
+		if month.key != day[:7] {
 			if lastDate != "" {
-				out.addMonth(monthKey, month, l.dividends.Sub(monthDividend), l.interest.Sub(monthInterest))
+				out.addMonth(month, l, mark.net, quotes, first, f.to, s.benchmarkSplits)
 			}
-			monthKey, month, monthDividend, monthInterest = day[:7], newChain(mark.net), l.dividends, l.interest
+			month = newMonth(day[:7], mark.net, l, quotes)
 		}
 		previous := mark.net
 		dayFlows := zero()
-		observed := false
+		hadActivity := false
 		for i < len(s.activities) && dayOf(s.activities[i].OccurredAt) == day {
-			observed = true
+			hadActivity = true
 			a := s.activities[i]
 			i++
 			if external(a) {
 				before := appraise(l, quotes).net
 				amount := a.NetAmount.Decimal
 				global.flow(before, amount)
-				month.flow(before, amount)
+				month.chain.flow(before, amount)
 				dayFlows = dayFlows.Add(amount)
 				out.flows = append(out.flows, datedFlow{day, amount.Neg()})
 			}
@@ -172,28 +188,38 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 				return out, err
 			}
 		}
+		firstClose := j
 		for j < len(s.quotes) && s.quotes[j].QuoteDate == day {
 			q := &s.quotes[j]
-			if _, ok := mark.bySymbol[q.Symbol]; ok {
-				observed = true
-			}
 			quotes[q.Symbol] = q
 			j++
 		}
-		mark = appraise(l, quotes)
+		endMark := appraise(l, quotes)
+		hadClose := out.observeCloses(s.quotes[firstClose:j], mark, endMark, &base, &month, s.benchmarkSplits)
+		mark = endMark
 		global.mark(mark.net)
-		month.mark(mark.net)
-		// A carried-forward chart endpoint or benchmark-only refresh must
-		// not erase the latest session's portfolio move.
-		if observed {
-			out.dayPnL = nil
+		month.chain.mark(mark.net)
+		if hadClose && !global.invalid && mark.net != nil && (global.observed || mark.net.IsPositive()) {
+			out.riskSamples[0].add(day, global.factor)
+		}
+		if hadActivity || hadClose {
+			out.dayPnL, out.dayDate, out.dayBase = nil, nil, nil
 			if mark.net != nil && previous != nil {
 				out.dayPnL = ptr(mark.net.Sub(previous.Decimal).Sub(dayFlows))
+				out.dayDate = &day
+				if lastObserved != "" {
+					previousDate := lastObserved
+					out.dayBase = &previousDate
+				}
 			}
+			lastObserved = day
 		}
 		point := c.StockEquityPoint{Date: day, NetWorth: mark.net, PortfolioReturnPct: global.value()}
-		point.SPYReturnPct = benchmark("SPY", quotes, base)
-		point.QQQReturnPct = benchmark("QQQ", quotes, base)
+		if out.start.net != nil {
+			point.InvestedCapital = ptr(out.start.net.Add(l.external.Sub(out.start.external)))
+		}
+		point.SPYReturnPct = benchmark(quotes["SPY"], base[0], s.benchmarkSplits["SPY"])
+		point.QQQReturnPct = benchmark(quotes["QQQ"], base[1], s.benchmarkSplits["QQQ"])
 		if point.PortfolioReturnPct != nil {
 			out.peak = decimal.Max(out.peak, global.factor)
 			point.DrawdownPct = pct(global.factor.Sub(out.peak), out.peak)
@@ -205,37 +231,120 @@ func evaluate(s snapshot, f filter) (performanceReport, error) {
 		out.equity = append(out.equity, point)
 		lastDate = day
 	}
-	out.addMonth(monthKey, month, l.dividends.Sub(monthDividend), l.interest.Sub(monthInterest))
-	out.mark = mark
-	out.twr = global.value()
-	out.end = balances(l, mark)
+	out.addMonth(month, l, mark.net, quotes, first, f.to, s.benchmarkSplits)
+	out.mark, out.twr, out.end = mark, global.value(), balances(l, mark)
+	if global.invalid {
+		out.riskSamples[0] = nil
+	}
 	if mark.net != nil && mark.net.IsPositive() {
 		out.flows = append(out.flows, datedFlow{f.to, mark.net.Decimal})
 	}
 	return out, nil
 }
-func benchmark(symbol string, current, base map[string]*c.StockQuote) *c.Decimal {
-	q := current[symbol]
-	if q == nil {
+
+var benchmarkSymbols = [2]string{"SPY", "QQQ"}
+
+func benchmarkCloses(q map[string]*c.StockQuote) [2]*c.StockQuote {
+	return [2]*c.StockQuote{q["SPY"], q["QQQ"]}
+}
+
+func benchmarkClose(q *c.StockQuote, splits []closeSplit) decimal.Decimal {
+	factor := splitFactor(splits, q.QuoteDate)
+	if factor.Equal(one) {
+		return q.ClosePrice.Decimal
+	}
+	return div(q.ClosePrice.Decimal, factor)
+}
+
+func benchmark(q, base *c.StockQuote, splits []closeSplit) *c.Decimal {
+	if q == nil || base == nil {
 		return nil
 	}
-	if base[symbol] == nil {
-		base[symbol] = q
+	start, end := benchmarkClose(base, splits), benchmarkClose(q, splits)
+	return pct(end.Sub(start), start)
+}
+
+type monthBalance struct {
+	key                          string
+	chain                        returnChain
+	startNet                     *c.Decimal
+	external, dividend, interest decimal.Decimal
+	base                         [2]*c.StockQuote
+}
+
+func newMonth(key string, start *c.Decimal, l *ledger, quotes map[string]*c.StockQuote) monthBalance {
+	return monthBalance{key: key, chain: newChain(start), startNet: start, external: l.external, dividend: l.dividends, interest: l.interest, base: benchmarkCloses(quotes)}
+}
+
+func (p *performanceReport) observeCloses(closes []c.StockQuote, before, after appraisal, base *[2]*c.StockQuote, month *monthBalance, splits map[string][]closeSplit) bool {
+	portfolioClose := false
+	for i := range closes {
+		q := &closes[i]
+		_, heldBefore := before.bySymbol[q.Symbol]
+		_, heldAfter := after.bySymbol[q.Symbol]
+		portfolioClose = portfolioClose || heldBefore || heldAfter
+		for j, sym := range benchmarkSymbols {
+			if sym != q.Symbol {
+				continue
+			}
+			if base[j] == nil {
+				base[j] = q
+			}
+			if month.base[j] == nil {
+				month.base[j] = q
+			}
+			p.riskSamples[j+1].add(q.QuoteDate, benchmarkClose(q, splits[sym]))
+		}
 	}
-	return pct(q.ClosePrice.Sub(base[symbol].ClosePrice.Decimal), base[symbol].ClosePrice.Decimal)
+	return portfolioClose
 }
-func (p *performanceReport) addMonth(month string, chain returnChain, dividend, interest decimal.Decimal) {
-	p.months = append(p.months, c.StockMonthlyReturn{Month: month, ReturnPct: chain.value()})
-	p.dividends = append(p.dividends, c.StockMonthlyDividend{Month: month, NetDividends: dec(dividend), Interest: dec(interest)})
+
+func (p *performanceReport) addMonth(m monthBalance, l *ledger, net *c.Decimal, quotes map[string]*c.StockQuote, first, last string, splits map[string][]closeSplit) {
+	row := c.StockMonthlyReturn{Month: m.key, ReturnPct: m.chain.value(), Partial: partialMonth(m.key, first, last)}
+	if m.startNet != nil && net != nil {
+		row.PnL = ptr(net.Sub(m.startNet.Decimal).Sub(l.external.Sub(m.external)))
+	}
+	// A stale carried-forward benchmark is not an observed return for this month.
+	returns := [2]*c.Decimal{}
+	for i, sym := range benchmarkSymbols {
+		if end := quotes[sym]; m.base[i] != nil && end != nil && end.QuoteDate[:7] == m.key && end.QuoteDate > m.base[i].QuoteDate {
+			returns[i] = benchmark(end, m.base[i], splits[sym])
+		}
+	}
+	row.SPYReturnPct, row.QQQReturnPct = returns[0], returns[1]
+	p.months = append(p.months, row)
+	p.dividends = append(p.dividends, c.StockMonthlyDividend{Month: m.key, NetDividends: dec(l.dividends.Sub(m.dividend)), Interest: dec(l.interest.Sub(m.interest))})
 }
-func (p performanceReport) performance(ctx context.Context) c.StockPerformance {
+
+// Weekend range boundaries still cover the full month if every weekday fits.
+func partialMonth(month, first, last string) bool {
+	start, _ := parseDay(month + "-01")
+	end := start.AddDate(0, 1, -1)
+	for start.Weekday() == time.Saturday || start.Weekday() == time.Sunday {
+		start = start.AddDate(0, 0, 1)
+	}
+	for end.Weekday() == time.Saturday || end.Weekday() == time.Sunday {
+		end = end.AddDate(0, 0, -1)
+	}
+	return first > dayOf(start) || last < dayOf(end)
+}
+
+func (p performanceReport) attribution() c.StockAttribution {
 	a, b := p.start, p.end
-	x := c.StockAttribution{StartValue: a.net, EndValue: b.net, NetDeposits: dec(b.external.Sub(a.external)), NetDividends: dec(b.dividends.Sub(a.dividends)), Fees: dec(b.fees.Sub(a.fees)), Taxes: dec(b.taxes.Sub(a.taxes)), Interest: dec(b.interest.Sub(a.interest))}
-	if x.StartValue != nil && x.EndValue != nil {
-		// Fees on fills are already embedded in net cash and FIFO basis; add them
-		// back to capital gains here so the waterfall subtracts them exactly once.
-		x.CapitalGains = ptr(x.EndValue.Sub(x.StartValue.Decimal).Sub(x.NetDeposits.Decimal).Sub(x.NetDividends.Decimal).Add(x.Fees.Decimal).Add(x.Taxes.Decimal).Sub(x.Interest.Decimal))
+	tradeFees, otherFees := b.tradeFees.Sub(a.tradeFees), b.otherFees.Sub(a.otherFees)
+	x := c.StockAttribution{StartValue: a.net, EndValue: b.net, NetDeposits: dec(b.external.Sub(a.external)),
+		NetDividends: dec(b.dividends.Sub(a.dividends)), Taxes: dec(b.taxes.Sub(a.taxes)), Interest: dec(b.interest.Sub(a.interest)),
+		RealizedPnL: dec(b.realized.Sub(a.realized)), TradingFees: dec(tradeFees), OtherFees: dec(otherFees), Fees: dec(tradeFees.Add(otherFees))}
+	if a.unrealized != nil && b.unrealized != nil {
+		x.UnrealizedChange = ptr(b.unrealized.Sub(a.unrealized.Decimal))
+		x.CapitalGains = ptr(x.RealizedPnL.Add(x.UnrealizedChange.Decimal).Add(tradeFees))
 	}
+	return x
+}
+
+func (p performanceReport) performance(ctx context.Context, prefs c.StockPrefs) c.StockPerformance {
+	a, b := p.start, p.end
+	x := p.attribution()
 	var contributions c.List[c.StockContribution]
 	for sym, end := range b.contributions {
 		start, ok := a.contributions[sym]
@@ -249,7 +358,7 @@ func (p performanceReport) performance(ctx context.Context) c.StockPerformance {
 		contributions = append(contributions, end)
 	}
 	slices.SortFunc(contributions, func(a, b c.StockContribution) int { return cmp.Compare(a.Symbol, b.Symbol) })
-	out := c.StockPerformance{Currency: "USD", TWR: p.twr, MaxDrawdownPct: p.maxDrawdown, Equity: p.equity, MonthlyReturns: p.months, MonthlyDividends: p.dividends, Attribution: x, Contributions: contributions}
+	out := c.StockPerformance{Currency: "USD", TWR: p.twr, MaxDrawdownPct: p.maxDrawdown, Equity: p.equity, MonthlyReturns: p.months, MonthlyDividends: p.dividends, Attribution: x, Contributions: contributions, Risk: p.risk(prefs), RiskFreePct: prefs.RiskFreePct}
 	if a.net != nil && b.net != nil && !a.net.IsNegative() && !b.net.IsNegative() {
 		out.IRR = xirr(ctx, p.flows)
 	}

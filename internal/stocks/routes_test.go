@@ -13,13 +13,15 @@ import (
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
+	"portfolio/internal/settings"
 )
 
 const seedAccount = "acc_us_main"
 
 func stockAPI(t *testing.T, provider quoteProvider, now time.Time) *http.ServeMux {
 	t.Helper()
-	d, err := db.Open(t.TempDir())
+	dir := t.TempDir()
+	d, err := db.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +38,7 @@ func stockAPI(t *testing.T, provider quoteProvider, now time.Time) *http.ServeMu
 	s := service{db: d, provider: provider, now: func() time.Time { return now.Add(time.Duration(counter.Add(1))) }}
 	mux := http.NewServeMux()
 	s.register(mux)
+	settings.RegisterRoutes(mux, d, dir)
 	return mux
 }
 func req[T any](t *testing.T, mux http.Handler, method, path string, in any, code int) T {

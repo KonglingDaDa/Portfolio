@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	c "portfolio/internal/contracts"
@@ -149,6 +150,18 @@ func (s service) activities(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, invalid("Invalid activity_type"))
 		return
 	}
+	kinds := map[c.StockActivityType]bool{}
+	if raw := q.Get("activity_types"); raw != "" {
+		for _, item := range strings.Split(raw, ",") {
+			t := c.StockActivityType(strings.TrimSpace(item))
+			if !validActivity(t) {
+				fail(w, r, invalid("Invalid activity_types"))
+				return
+			}
+			kinds[t] = true
+		}
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	limit, err := pagination(q.Get("limit"))
 	if err != nil {
 		fail(w, r, err)
@@ -172,10 +185,31 @@ func (s service) activities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out c.StockActivityPage
+	typeTotals := map[c.StockActivityType]c.StockActivityTypeTotal{}
+	symbols := map[string]int{}
 	for i := len(items) - 1; i >= 0; i-- {
 		a := items[i]
-		if !f.contains(dayOf(a.OccurredAt)) || (symbol != "" && (a.Symbol == nil || symbol != *a.Symbol)) || (kind != "" && kind != a.ActivityType) {
+		sym := ""
+		if a.Symbol != nil {
+			sym = *a.Symbol
+		}
+		if !f.contains(dayOf(a.OccurredAt)) || (symbol != "" && symbol != sym) {
 			continue
+		}
+		if search != "" && !strings.Contains(strings.ToLower(sym), search) && !strings.Contains(strings.ToLower(a.NotesMD), search) {
+			continue
+		}
+		v := typeTotals[a.ActivityType]
+		v.ActivityType = a.ActivityType
+		v.Count++
+		v.NetAmount = dec(v.NetAmount.Add(a.NetAmount.Decimal))
+		v.Fee = dec(v.Fee.Add(a.Fee.Decimal))
+		typeTotals[a.ActivityType] = v
+		if (kind != "" && kind != a.ActivityType) || (len(kinds) > 0 && !kinds[a.ActivityType]) {
+			continue
+		}
+		if sym != "" {
+			symbols[sym]++
 		}
 		out.Total++
 		if out.Total <= offset || (limit > 0 && len(out.Activities) >= limit) {
@@ -183,6 +217,14 @@ func (s service) activities(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Activities = append(out.Activities, a)
 	}
+	for _, v := range typeTotals {
+		out.TypeTotals = append(out.TypeTotals, v)
+	}
+	slices.SortFunc(out.TypeTotals, func(a, b c.StockActivityTypeTotal) int { return cmp.Compare(a.ActivityType, b.ActivityType) })
+	for sym, count := range symbols {
+		out.SymbolCounts = append(out.SymbolCounts, c.StockSymbolCount{Symbol: sym, Count: count})
+	}
+	slices.SortFunc(out.SymbolCounts, func(a, b c.StockSymbolCount) int { return cmp.Compare(a.Symbol, b.Symbol) })
 	c.WriteJSON(w, 200, out)
 }
 func pagination(v string) (int, error) {
@@ -221,6 +263,14 @@ type activityWire struct {
 	NetAmount *c.Decimal `json:"net_amount"`
 }
 
+func (in *activityWire) normalized() (*c.StockActivityInput, error) {
+	if in == nil || in.NetAmount == nil {
+		return nil, invalid("net_amount is required")
+	}
+	in.StockActivityInput.NetAmount = *in.NetAmount
+	return &in.StockActivityInput, normalize(&in.StockActivityInput)
+}
+
 func (s service) activityWrite(w http.ResponseWriter, r *http.Request) {
 	var in *c.StockActivityInput
 	if r.Method != http.MethodDelete {
@@ -229,13 +279,8 @@ func (s service) activityWrite(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		if body.NetAmount == nil {
-			fail(w, r, invalid("net_amount is required"))
-			return
-		}
-		body.StockActivityInput.NetAmount = *body.NetAmount
-		in = &body.StockActivityInput
-		if err := normalize(in); err != nil {
+		in, err = body.normalized()
+		if err != nil {
 			fail(w, r, err)
 			return
 		}
@@ -319,9 +364,20 @@ func validateLedger(ctx context.Context, q queryer, account string) error {
 	if err != nil {
 		return err
 	}
+	return replayLedger(acts, "", nil)
+}
+
+// replayLedger is shared by mutation validation and read-only previews.
+func replayLedger(acts []c.StockActivity, candidate string, impact *c.StockActivityImpact) error {
 	state := newLedger()
 	for _, a := range acts {
-		if err := state.apply(a); err != nil {
+		var err error
+		if impact != nil && a.ID == candidate {
+			err = previewActivity(state, a, impact)
+		} else {
+			err = state.apply(a)
+		}
+		if err != nil {
 			return fmt.Errorf("activity %s: %w", a.ID, err)
 		}
 	}
