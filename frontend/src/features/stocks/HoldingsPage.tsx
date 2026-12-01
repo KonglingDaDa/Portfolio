@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { ArrowDownUp, ChevronRight, Pencil, Search } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { api } from '../../contracts/api';
 import type { HoldingPosition, HoldingStatus, StockAccount } from '../../contracts/types';
 import { HoldingDossier } from './HoldingDossier';
@@ -11,7 +12,7 @@ import { StockPriceRuler } from './StockPriceRuler';
 import { StockSparkline } from './StockSparkline';
 import { holdingKey } from './lib/aggregate';
 import { add, sign, sum } from './lib/decimal';
-import { compactMoney, dayET, fpct, money, pct, price, price2, quantity, signedMoney, tone } from './lib/format';
+import { dayET, fpct, money, pct, price, price2, quantity, signedMoney, tone } from './lib/format';
 import { selectStockAccount, thresholdsOf, useAssetClasses, useLoader, useStockAccounts, useStockPrefs, useStockRevision } from './lib/hooks';
 import { daysBetween, num } from './lib/series';
 import { Empty, Notice, PageHead, Reveal, Segmented, Skeleton, TableRegion } from './ui';
@@ -96,7 +97,7 @@ export function StockHoldingsPage() {
 
   // ?focus=account:SYMBOL[:plan] — expand, scroll into view and pulse once per link.
   useEffect(() => {
-    if (!focus || handled.current === `${focus.key}:${focus.zone}`) return;
+    if (!focus || openRows.loading || closedRows.loading || handled.current === `${focus.key}:${focus.zone}`) return;
     if (accounts.selected && accounts.selected !== focus.account && accounts.accounts.some((a) => a.id === focus.account)) {
       selectStockAccount(focus.account);
       return;
@@ -113,7 +114,7 @@ export function StockHoldingsPage() {
     setPulse(focus.key);
     window.setTimeout(() => setPulse(null), 900);
     requestAnimationFrame(() => document.getElementById(rowId(focus.key))?.scrollIntoView({ block: 'center' }));
-  }, [focus?.key, focus?.zone, openRows.data, closedRows.data, accounts.selected]);
+  }, [focus?.key, focus?.zone, openRows.data, closedRows.data, openRows.loading, closedRows.loading, accounts.selected]);
 
   function toggle(key: string, multi: boolean) {
     setPlanFocus(null);
@@ -139,6 +140,7 @@ export function StockHoldingsPage() {
   const counts = { OPEN: openRows.data?.length ?? 0, CLOSED: closedRows.data?.length ?? 0 };
   const loading = (openRows.loading && !openRows.data) || (closedRows.loading && !closedRows.data);
   const error = openRows.error ?? closedRows.error;
+  const stale = Boolean(openRows.stale || closedRows.stale);
 
   const dupSymbols = useMemo(() => {
     const seen = new Map<string, number>();
@@ -148,10 +150,11 @@ export function StockHoldingsPage() {
   const rowProps = { zen, merged, dupSymbols, accountName, expanded, toggle, openWith, planWith, action, setAction, pulse, planFocus, limits, classes, sparks, accounts: accounts.accounts };
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
-      <PageHead title="持仓明细" description="点击任意持仓在原地展开四宫格档案：FIFO 税批与卖出预演、止损 / 目标计划、价格买卖点、流水时间轴。加仓、减仓、记分红与改价都在行内完成。" />
+      <PageHead title="持仓明细" info="点击任意持仓在原地展开四宫格档案：FIFO 税批与卖出预演、止损 / 目标计划、价格买卖点、流水时间轴。加仓、减仓、记分红与改价都在行内完成。" />
       <StockCommandBar valuation holdings={openRows.data} onRecord={record} />
       {error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={() => { openRows.reload(); closedRows.reload(); }}>重试</button>}>{error}</Notice>}
-      {openRows.data && <SummaryBand rows={openRows.data} zen={zen} />}
+      <div className={`pf-data${stale ? ' pf-stale' : ''}`} aria-busy={stale} inert={stale}>
+      {openRows.data && closedRows.data && <SummaryBand rows={openRows.data} allRows={[...openRows.data, ...closedRows.data]} zen={zen} />}
       <div className="pf-card pf-holdings-card">
         <div className="pf-toolbar">
           <Segmented label="持仓状态" value={status} onChange={(v) => { setStatus(v); setExpanded(new Set()); }} size="sm"
@@ -165,11 +168,12 @@ export function StockHoldingsPage() {
           </span>
         </div>
         {loading && <Skeleton />}
-        {!loading && status !== 'CLOSED' && (openRows.data?.length ?? 0) === 0 && <Empty title="暂无持仓">在「交易数据」录入买入流水后自动生成 FIFO 批次。</Empty>}
+        {!loading && !error && status !== 'CLOSED' && (openRows.data?.length ?? 0) === 0 && <Empty title="暂无持仓">在「交易数据」录入买入流水后自动生成 FIFO 批次。</Empty>}
         {status !== 'CLOSED' && open.length > 0 && <OpenTable rows={open} sort={sort} onSort={sortBy} {...rowProps} />}
         {status === 'ALL' && closed.length > 0 && <h2 className="pf-subhead">已清仓</h2>}
         {status !== 'OPEN' && closed.length > 0 && <ClosedTable rows={closed} {...rowProps} />}
-        {!loading && status === 'CLOSED' && closed.length === 0 && <Empty title="暂无已清仓标的">全部卖出的标的会保留已实现盈亏与复盘笔记。</Empty>}
+        {!loading && !error && status === 'CLOSED' && closed.length === 0 && <Empty title="暂无已清仓标的">全部卖出的标的会保留已实现盈亏与复盘笔记。</Empty>}
+      </div>
       </div>
     </section>
   );
@@ -185,14 +189,17 @@ interface RowCtx {
   sparks: Map<string, number[]>; accounts: StockAccount[];
 }
 
-function SummaryBand({ rows, zen }: { rows: HoldingPosition[]; zen: boolean }) {
+function SummaryBand({ rows, allRows, zen }: { rows: HoldingPosition[]; allRows: HoldingPosition[]; zen: boolean }) {
   const priced = rows.every((h) => h.market_value != null);
   const market = priced ? sum(rows.map((h) => h.market_value ?? '0')) : null;
   const cost = sum(rows.map((h) => h.cost_basis));
   const unrealized = priced ? sum(rows.map((h) => h.unrealized_pnl ?? '0')) : null;
   const day = rows.every((h) => h.day_pnl != null) ? sum(rows.map((h) => h.day_pnl ?? '0')) : null;
-  const realized = sum(rows.map((h) => h.realized_pnl));
-  const dividends = sum(rows.map((h) => h.net_dividends));
+  const realized = sum(allRows.map((h) => h.realized_pnl));
+  const dividends = sum(allRows.map((h) => h.net_dividends));
+  const tax = sum(allRows.map((h) => h.tax_withheld));
+  const quoteDates = [...new Set(rows.flatMap((h) => h.quote ? [h.quote.quote_date] : []))].sort();
+  const quoteDate = quoteDates.length > 1 ? `${quoteDates[0]}–${quoteDates.at(-1)}` : quoteDates[0] ?? '—';
   const bySymbol = new Map<string, number>();
   for (const h of rows) bySymbol.set(h.symbol, (bySymbol.get(h.symbol) ?? 0) + (num(h.market_value) ?? 0));
   const values = [...bySymbol.entries()].sort((a, b) => b[1] - a[1]);
@@ -203,17 +210,17 @@ function SummaryBand({ rows, zen }: { rows: HoldingPosition[]; zen: boolean }) {
   const top = [...navWeights.entries()].sort((a, b) => b[1] - a[1]);
   const effective = shares.length ? 1 / shares.reduce((acc, s) => acc + s * s, 0) : null;
   const pnlPct = unrealized && sign(cost) > 0 ? ((num(unrealized) ?? 0) / (num(cost) ?? 1)) * 100 : null;
-  const cells: [string, ReactNode, string?][] = [
+  const cells: [string, ReactNode, string?, ReactNode?][] = [
     ['持仓市值', money(market, zen)],
     ['总成本', money(cost, zen)],
     ['浮动盈亏', <>{signedMoney(unrealized, zen)} <small>{fpct(pnlPct, 1, true)}</small></>, tone(unrealized)],
-    ['今日盈亏', signedMoney(day, zen), tone(day)],
-    ['已实现（累计）', signedMoney(realized, zen), tone(realized)],
-    ['累计股息', money(dividends, zen)],
+    ['持仓今日变动', signedMoney(day, zen), tone(day), `在仓股数 × 收盘价日变动；以各标的前一收盘价为基准，估值截至 ${quoteDate} 收盘。不含当日现金利息、费税，与总览账户净值日变动口径不同。`],
+    ['累计已实现', signedMoney(realized, zen), tone(realized), '合并在仓与已清仓标的的累计已实现盈亏，不受下方持仓状态或搜索筛选影响。'],
+    ['累计股息', sign(dividends) === 0 ? '—' : money(dividends, zen), '', <>含在仓与已清仓标的的累计股息及股息再投资；预扣税单列{sign(tax) !== 0 ? ` ${money(tax, zen)}` : ''}。</>],
   ];
   return (
     <div className="pf-sumband" role="group" aria-label="持仓汇总">
-      {cells.map(([label, value, cls]) => <div key={label}><span>{label}</span><b className={cls}>{value}</b></div>)}
+      {cells.map(([label, value, cls, info]) => <div key={label}><span>{label}{info && <InfoTip content={info} label={`${label}口径`} />}</span><b className={cls}>{value}</b></div>)}
       <div className="pf-sumband-conc">
         <span>集中度（占净值）</span>
         <b>Top1 {top[0]?.[0] ?? '—'} {fpct(top[0]?.[1] ?? null, 1)} · Top3 {fpct(top.slice(0, 3).reduce((a, [, w]) => a + w, 0), 1)}</b>
@@ -352,7 +359,7 @@ function OpenTable({ rows, sort, onSort, ...ctx }: RowCtx & { rows: HoldingPosit
                     <StockPriceRuler symbol={h.symbol} alertPct={limits.stopAlert} onSetPlan={() => ctx.planWith(key)}
                       input={{ stop: h.plan?.stop_price ?? null, avg: h.avg_cost, price: h.latest_price, target: h.plan?.target_price ?? null }} />
                   </td>
-                  <td className={`num col-real ${tone(realizedDiv)}`}>{signedMoney(realizedDiv, zen)}<small>股息 {compactMoney(h.net_dividends, zen)}</small></td>
+                  <td className={`num col-real ${tone(realizedDiv)}`}>{signedMoney(realizedDiv, zen)}<small>股息 {sign(h.net_dividends) === 0 ? '—' : money(h.net_dividends, zen)}</small></td>
                 </RowShell>
                 <DossierRow h={h} ctx={ctx} colSpan={9} />
               </Fragment>
@@ -410,7 +417,7 @@ function ClosedTable({ rows, ...ctx }: RowCtx & { rows: HoldingPosition[] }) {
                   <td className="num">{first && last ? daysBetween(first, last) : '—'}</td>
                   <td className={`num ${tone(h.realized_pnl)}`}>{signedMoney(h.realized_pnl, zen)}</td>
                   <td className={`num ${tone(h.realized_pct)}`}>{pct(h.realized_pct, 2, true)}</td>
-                  <td className="num">{money(h.net_dividends, zen)}</td>
+                  <td className="num">{sign(h.net_dividends) === 0 ? '—' : money(h.net_dividends, zen)}</td>
                   <td className={`num ${tone(total)}`}><strong>{signedMoney(total, zen)}</strong></td>
                 </RowShell>
                 <DossierRow h={h} ctx={ctx} colSpan={7} />

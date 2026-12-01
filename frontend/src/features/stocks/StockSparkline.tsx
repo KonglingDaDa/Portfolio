@@ -17,6 +17,7 @@ export function StockSparkline({ closes, symbol, width = 64, height = 20 }: { cl
     <svg className={`pf-spark ${change >= 0 ? 'is-up' : 'is-down'}`} width={width} height={height} viewBox={`0 0 ${width} ${height}`}
       role="img" aria-label={`${symbol} 近 ${values.length} 个交易日走势 ${signedPct(change)}`}>
       <polyline points={points} />
+      <circle cx={width} cy={height - 2 - ((last - lo) / span) * (height - 4)} r={2} />
     </svg>
   );
 }

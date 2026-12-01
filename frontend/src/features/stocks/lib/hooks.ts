@@ -7,6 +7,8 @@ export interface Loaded<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
+  /** Previous successful payload remains visible while the next request is pending. */
+  stale?: boolean;
   reload: () => void;
 }
 
@@ -16,7 +18,7 @@ export function useLoader<T>(key: string, fetcher: (signal: AbortSignal) => Prom
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setState((prev) => ({ key, data: prev.key === key ? prev.data : null, error: null, loading: true }));
+    setState((prev) => ({ key, data: prev.data, error: null, loading: true }));
     fetcher(controller.signal).then(
       (data) => { if (!controller.signal.aborted) setState({ key, data, error: null, loading: false }); },
       (error: unknown) => {
@@ -28,8 +30,8 @@ export function useLoader<T>(key: string, fetcher: (signal: AbortSignal) => Prom
     // The key captures every input of fetcher; fetcher identity changes each render by design.
   }, [key, revision]);
   const reload = useCallback(() => setRevision((v) => v + 1), []);
-  if (state.key !== key) return { data: null, error: null, loading: true, reload };
-  return { data: state.data, error: state.error, loading: state.loading, reload };
+  if (state.key !== key) return { data: state.data, error: null, loading: true, stale: state.data !== null, reload };
+  return { data: state.data, error: state.error, loading: state.loading, stale: state.loading && state.data !== null, reload };
 }
 
 // ---- Shared stock account store (survives page switches inside the stock section) ----
