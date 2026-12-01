@@ -17,7 +17,8 @@ export function useStickyTableFit<T extends HTMLElement>() {
     if (!wrap) return;
     const table = wrap.querySelector<HTMLTableElement>(':scope > table');
     const measure = () => {
-      wrap.dataset.fit = String(!table || table.offsetWidth <= wrap.clientWidth);
+      // Allow 1px tolerance for fractional-DPR / browser-zoom border rounding on width:100% tables.
+      wrap.dataset.fit = String(!table || table.offsetWidth <= wrap.clientWidth + 1);
     };
     measure();
     const next = new ResizeObserver(measure);
