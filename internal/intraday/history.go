@@ -11,6 +11,7 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday/tradequery"
 )
 
 const historyFilter = ` FROM trades WHERE
@@ -22,7 +23,16 @@ const historyFilter = ` FROM trades WHERE
 	AND (:adherence = '' OR plan_adherence = :adherence)
 	AND (:batch = '' OR import_batch_id = :batch)
 	AND (:symbol = '' OR symbol = :symbol OR raw_symbol = :symbol)
-	AND (:setup = '' OR EXISTS (SELECT 1 FROM json_each(setup_tags_json) WHERE value = :setup))
+	AND (:trade_id = '' OR id = :trade_id)
+	AND (:weekday IS NULL OR weekday = :weekday)
+	AND (:missing_r = 0 OR (closed_at IS NOT NULL AND realized_r IS NULL))
+	AND (:tilt = '' OR (closed_at IS NOT NULL AND (
+		(:tilt = 'OFF_PLAN' AND (grade = 'F' OR plan_adherence = 'OFF_PLAN')) OR
+		(:tilt = 'ON_PLAN' AND grade <> 'F' AND plan_adherence <> 'OFF_PLAN' AND (grade IN ('A','B','C') OR plan_adherence = 'ON_PLAN')))))
+	AND (:cycle = '' OR (:cycle = :unset AND trim(market_cycle, :space) = '')
+		OR (:cycle <> :unset AND trim(market_cycle, :space) = :cycle_label))
+	AND (:setup = '' OR (:setup = :unset AND NOT EXISTS (SELECT 1 FROM json_each(setup_tags_json) WHERE trim(value, :space) <> ''))
+		OR (:setup <> :unset AND EXISTS (SELECT 1 FROM json_each(setup_tags_json) WHERE trim(value, :space) = :setup_label)))
 	AND (:mistake = '' OR EXISTS (SELECT 1 FROM json_each(mistake_tags_json) WHERE value = :mistake))
 	AND (:keyword = '' OR instr(lower(symbol || ' ' || raw_symbol || ' ' || market_cycle || ' ' || always_in || ' ' || notes_md), lower(:keyword)) > 0
 		OR EXISTS (SELECT 1 FROM json_each(setup_tags_json) WHERE instr(lower(value), lower(:keyword)) > 0)
@@ -31,11 +41,12 @@ const historyFilter = ` FROM trades WHERE
 const (
 	historyCount  = `SELECT COUNT(*)` + historyFilter
 	historyRows   = `SELECT ` + tradeColumns + historyFilter
-	historyNewest = historyRows + ` ORDER BY trading_day DESC, opened_at DESC, id DESC LIMIT :limit OFFSET :offset`
-	historyOldest = historyRows + ` ORDER BY trading_day ASC, opened_at ASC, id ASC LIMIT :limit OFFSET :offset`
+	historyNewest = historyRows + ` ORDER BY trading_day DESC, opened_at DESC, id DESC`
+	historyOldest = historyRows + ` ORDER BY trading_day ASC, opened_at ASC, id ASC`
+	historyPage   = ` LIMIT :limit OFFSET :offset`
 )
 
-func historyArgs(q url.Values) ([]any, error) {
+func historyArgs(q url.Values, drill tradequery.DrillFilter) ([]any, error) {
 	from, to := q.Get("date_from"), q.Get("date_to")
 	for _, bound := range []struct{ name, value string }{{"date_from", from}, {"date_to", to}} {
 		if bound.value != "" {
@@ -61,7 +72,11 @@ func historyArgs(q url.Values) ([]any, error) {
 		sql.Named("workbook", q.Get("workbook_id")), sql.Named("date_from", from), sql.Named("date_to", to),
 		sql.Named("direction", q.Get("direction")), sql.Named("style", q.Get("trade_style")), sql.Named("grade", q.Get("grade")),
 		sql.Named("adherence", q.Get("plan_adherence")), sql.Named("batch", q.Get("import_batch_id")), sql.Named("symbol", upper(q.Get("symbol"))),
-		sql.Named("setup", q.Get("setup_tag")), sql.Named("mistake", q.Get("mistake_tag")), sql.Named("keyword", keyword),
+		sql.Named("setup", drill.SetupTag), sql.Named("mistake", q.Get("mistake_tag")), sql.Named("keyword", keyword),
+		sql.Named("trade_id", drill.TradeID), sql.Named("cycle", drill.MarketCycle), sql.Named("weekday", drill.Weekday),
+		sql.Named("missing_r", drill.MissingR), sql.Named("tilt", drill.Tilt),
+		sql.Named("unset", tradequery.UnsetFilter), sql.Named("space", tradequery.TrimSpaceChars),
+		sql.Named("cycle_label", tradequery.DecodeLabelKey(drill.MarketCycle)), sql.Named("setup_label", tradequery.DecodeLabelKey(drill.SetupTag)),
 	}, nil
 }
 
@@ -76,7 +91,7 @@ func pageInt(q url.Values, key string, fallback int) (int, error) {
 	return n, nil
 }
 
-func readHistoryPage(rows *sql.Rows) (c.List[c.Trade], error) {
+func readHistoryPage(rows *sql.Rows, drill tradequery.DrillFilter) (c.List[c.Trade], error) {
 	defer rows.Close()
 	var out c.List[c.Trade]
 	for rows.Next() {
@@ -84,7 +99,9 @@ func readHistoryPage(rows *sql.Rows) (c.List[c.Trade], error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, t)
+		if drill.MatchExact(t) {
+			out = append(out, t)
+		}
 	}
 	return out, rows.Err()
 }
@@ -109,7 +126,12 @@ func sortHistoryPnL(trades []c.Trade, desc bool) {
 
 func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	args, err := historyArgs(q)
+	drill, err := tradequery.ParseDrillFilter(q)
+	if err != nil {
+		replyError(w, r, invalidRequest(err.Error()))
+		return
+	}
+	args, err := historyArgs(q, drill)
 	if err != nil {
 		replyError(w, r, err)
 		return
@@ -135,20 +157,30 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 		replyError(w, r, invalidRequest("Unsupported sort order"))
 		return
 	}
+	ordered := historyNewest
+	if sort == "OPENED_ASC" {
+		ordered = historyOldest
+	}
 	ctx := r.Context()
 	result, err := transact(ctx, s.db, func(tx *sql.Tx) (c.HistoryResult, error) {
 		var result c.HistoryResult
-		if byPnL {
-			rows, err := tx.QueryContext(ctx, historyRows, args...)
+		if byPnL || drill.NeedsExact() {
+			query := ordered
+			if byPnL {
+				query = historyRows
+			}
+			rows, err := tx.QueryContext(ctx, query, args...)
 			if err != nil {
 				return result, err
 			}
-			matches, err := readHistoryPage(rows)
+			matches, err := readHistoryPage(rows, drill)
 			if err != nil {
 				return result, err
 			}
 			result.Total = len(matches)
-			sortHistoryPnL(matches, sort == "NET_PNL_DESC")
+			if byPnL {
+				sortHistoryPnL(matches, sort == "NET_PNL_DESC")
+			}
 			start := min(offset, result.Total)
 			result.Trades = matches[start : start+min(limit, result.Total-start)]
 			return result, nil
@@ -157,17 +189,11 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			return result, err
 		}
 		pageArgs := append(args, sql.Named("limit", limit), sql.Named("offset", offset))
-		var rows *sql.Rows
-		var err error
-		if sort == "OPENED_ASC" {
-			rows, err = tx.QueryContext(ctx, historyOldest, pageArgs...)
-		} else {
-			rows, err = tx.QueryContext(ctx, historyNewest, pageArgs...)
-		}
+		rows, err := tx.QueryContext(ctx, ordered+historyPage, pageArgs...)
 		if err != nil {
 			return result, err
 		}
-		result.Trades, err = readHistoryPage(rows)
+		result.Trades, err = readHistoryPage(rows, drill)
 		return result, err
 	})
 	if err != nil {

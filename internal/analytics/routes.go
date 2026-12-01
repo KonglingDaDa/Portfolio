@@ -19,6 +19,7 @@ func RegisterRoutes(mux *http.ServeMux, db *sql.DB, _ string) {
 	mux.HandleFunc("GET "+prefix+"/last-r", s.lastR)
 	mux.HandleFunc("GET "+prefix+"/calendar", s.calendar)
 	mux.HandleFunc("GET "+prefix+"/cross-matrix", s.matrix)
+	mux.HandleFunc("GET "+prefix+"/breakdown", s.breakdown)
 	mux.HandleFunc("GET "+prefix+"/mae-mfe", s.onTrades(func(trades []trade, _ filter) any { return excursions(trades) }))
 	mux.HandleFunc("GET "+prefix+"/tilt", s.onTrades(func(trades []trade, f filter) any { return tilt(trades, f.unit) }))
 }

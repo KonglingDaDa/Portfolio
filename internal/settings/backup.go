@@ -31,7 +31,9 @@ const (
 	maxExtractBytes  = 2 << 30
 	maxLedgerBytes   = 512 << 20
 	maxManifestBytes = 16 << 10
-	maxAttachments   = 4096
+	maxAttachments   = 16384
+	// Bound central-directory memory while allowing a full archive of hash-named images.
+	maxZIPDirectoryBytes = (maxAttachments + 3) * 256
 )
 
 type manifest struct {

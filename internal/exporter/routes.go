@@ -257,9 +257,7 @@ func tradePage(t c.TradeDetail, ordinal int) page {
 	if t.AlwaysIn != "" {
 		fmt.Fprintf(&b, "- Always in: %s\n", t.AlwaysIn)
 	}
-	if t.ScreenshotAttachmentID != nil {
-		fmt.Fprintf(&b, "\n![Trade chart](%s/attachments/%s)\n", c.APIPrefix, *t.ScreenshotAttachmentID)
-	}
+	writeTradeImages(&b, t)
 	if len(t.Executions) > 0 {
 		b.WriteString("\n## Executions\n\n")
 		for _, e := range t.Executions {
@@ -270,6 +268,17 @@ func tradePage(t c.TradeDetail, ordinal int) page {
 	b.WriteString(t.NotesMD)
 	p.body = b.String()
 	return p
+}
+
+func writeTradeImages(b *strings.Builder, t c.TradeDetail) {
+	for _, a := range t.Attachments {
+		caption := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(a.Caption))
+		fmt.Fprintf(b, "\n### [%s]", a.Category)
+		if caption != "" {
+			fmt.Fprintf(b, " %s", caption)
+		}
+		fmt.Fprintf(b, "\n\n![%s](%s)\n", a.Category, a.URL)
+	}
 }
 
 func safeDay(s string) bool {
@@ -310,6 +319,7 @@ func dayPage(v c.DailyReview) page {
 	b.WriteString("\n## 02 Trades and reference\n\n")
 	for _, t := range v.Trades {
 		fmt.Fprintf(&b, "- %s · %s · %s %s · %s\n", t.OpenedAt.Format(time.RFC3339Nano), t.ID, t.Symbol, t.Direction, t.NetPnL)
+		writeTradeImages(&b, t)
 	}
 	for _, item := range []struct {
 		label string

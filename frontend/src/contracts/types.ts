@@ -75,6 +75,10 @@ export interface BackupRestoreResult {
   info: BackupInfo;
 }
 
+export interface BreakdownFilter extends AnalyticsFilter {
+  dimension: AnalyticsDimension;
+}
+
 export interface CSVImportCommit {
   batch: ImportBatch;
   trade_count: number;
@@ -259,6 +263,31 @@ export interface DiagnoseDayResponse {
   lessons: List<Lesson>;
 }
 
+export interface DimensionBreakdown {
+  unit: Unit;
+  dimension: AnalyticsDimension;
+  buckets: List<DimensionBucket>;
+  streaks: StreakSummary;
+}
+
+// DimensionBucket uses the requested unit and the same rate and null conventions as OverviewKPIs.
+// In SETUP and MARKET_CYCLE, UNSET means empty. Literal sentinel names and
+// labels starting with a backslash are prefixed with a backslash.
+export interface DimensionBucket {
+  key: string;
+  trade_count: number;
+  wins: number;
+  losses: number;
+  break_even: number;
+  win_rate: Decimal | null;
+  avg_win: Decimal | null;
+  avg_loss: Decimal | null;
+  payoff_ratio: Decimal | null;
+  profit_factor: Decimal | null;
+  expectancy: Decimal | null;
+  net_pnl: Decimal;
+}
+
 export type Direction = "LONG" | "SHORT";
 
 export type DisciplineStatus = "DISABLED" | "OK" | "WARNING" | "BREACHED";
@@ -327,6 +356,14 @@ export interface Health {
 }
 
 export interface HistoryFilter {
+  trade_id?: string;
+  market_cycle?: string;
+  session?: string;
+  weekday?: number;
+  hold_duration?: string;
+  tilt?: string;
+  excursion?: string;
+  missing_r?: boolean;
   workbook_id?: string;
   date_from?: string;
   date_to?: string;
@@ -754,6 +791,15 @@ export interface StockQuoteInput {
   currency: string;
 }
 
+export interface StreakSummary {
+  max_win_streak: number;
+  max_loss_streak: number;
+  current_streak: number;
+  avg_mfe_r: Decimal | null;
+  avg_mae_r: Decimal | null;
+  avg_capture_ratio: Decimal | null;
+}
+
 export type Theme = "dark" | "light";
 
 export interface TiltSummary {
@@ -805,11 +851,33 @@ export interface Trade {
   grade: Grade;
   notes_md: string;
   screenshot_attachment_id: string | null;
+  attachment_count: number;
   import_batch_id: string | null;
+}
+
+export interface TradeAttachment {
+  attachment_id: string;
+  category: TradeAttachmentCategory;
+  caption: string;
+  sort_order: number;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  url: string;
+}
+
+export type TradeAttachmentCategory = "HTF" | "5M" | "1M" | "ENTRY" | "EXIT" | "REVIEW" | "OTHER";
+
+export interface TradeAttachmentInput {
+  attachment_id: string;
+  category?: TradeAttachmentCategory;
+  caption?: string;
+  sort_order?: number;
 }
 
 export interface TradeDetail extends Trade {
   executions: List<TradeExecution>;
+  attachments: List<TradeAttachment>;
 }
 
 export interface TradeExecution {
@@ -857,6 +925,7 @@ export interface TradeInput {
   grade?: Grade;
   notes_md?: string;
   screenshot_attachment_id?: string;
+  attachments?: Array<TradeAttachmentInput>;
 }
 
 export type TradeMode = "QUICK" | "EXECUTIONS";

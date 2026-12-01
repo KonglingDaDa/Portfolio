@@ -11,15 +11,29 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
-var schemaV1 string
+var schema string
 
-const SchemaVersion = 1
+const SchemaVersion = 2
+
+const attachmentDDLStart = "-- schema v2: trade attachments\n"
+const attachmentDDLEnd = "-- end schema v2: trade attachments\n"
+
+// Use the exact same DDL as a fresh database: restore compares sqlite_schema SQL.
+func tradeAttachmentDDL() (string, error) {
+	_, tail, start := strings.Cut(schema, attachmentDDLStart)
+	ddl, _, end := strings.Cut(tail, attachmentDDLEnd)
+	if !start || !end || strings.TrimSpace(ddl) == "" {
+		return "", errors.New("missing trade attachment schema")
+	}
+	return ddl, nil
+}
 
 // Open opens the ledger, initializes its schema, and applies connection-local
 // SQLite settings to every connection in the pool. The caller owns Close.
@@ -62,13 +76,14 @@ func Open(stateDir string) (_ *sql.DB, err error) {
 	if mode != "wal" {
 		return nil, fmt.Errorf("expected WAL journal mode, got %q", mode)
 	}
-	if err := migrate(ctx, database); err != nil {
+	if err := Migrate(ctx, database); err != nil {
 		return nil, fmt.Errorf("migrate ledger: %w", err)
 	}
 	return database, nil
 }
 
-func migrate(ctx context.Context, database *sql.DB) (err error) {
+// Migrate initializes or upgrades a ledger in a single transaction.
+func Migrate(ctx context.Context, database *sql.DB) (err error) {
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -84,19 +99,33 @@ func migrate(ctx context.Context, database *sql.DB) (err error) {
 	}
 	switch version {
 	case 0:
-		if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
-			return fmt.Errorf("apply schema v1: %w", err)
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("apply schema: %w", err)
 		}
 		if err := seedV1(ctx, tx); err != nil {
 			return fmt.Errorf("seed schema v1: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 1"); err != nil {
+	case 1:
+		ddl, err := tradeAttachmentDDL()
+		if err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("add trade attachment schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO trade_attachments (trade_id, attachment_id, category, caption, sort_order)
+			SELECT id, screenshot_attachment_id, 'ENTRY', '', 0 FROM trades WHERE screenshot_attachment_id IS NOT NULL`); err != nil {
+			return fmt.Errorf("backfill trade attachments: %w", err)
 		}
 	case SchemaVersion:
 		// Seeds are a migration, not a reset: reopening preserves user edits/deletions.
 	default:
 		return fmt.Errorf("unsupported schema version %d (expected <= %d)", version, SchemaVersion)
+	}
+	if version < SchemaVersion {
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

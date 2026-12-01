@@ -17,6 +17,7 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday/tradequery"
 )
 
 type service struct{ db *sql.DB }
@@ -199,6 +200,11 @@ func (s service) history(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	drill, err := tradequery.ParseDrillFilter(q)
+	if err != nil {
+		fail(w, r, invalid(err.Error()))
+		return
+	}
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -221,7 +227,7 @@ func (s service) history(w http.ResponseWriter, r *http.Request) {
 	}
 	selected := trades[:0]
 	for _, t := range trades {
-		if matches(t, q, from, to) {
+		if matches(t, q, drill, from, to) {
 			selected = append(selected, t)
 		}
 	}
@@ -251,8 +257,8 @@ func validateHistory(q url.Values) error {
 	return nil
 }
 
-func matches(t c.TradeDetail, q url.Values, from, to string) bool {
-	if (from != "" && t.TradingDay < from) || (to != "" && t.TradingDay > to) {
+func matches(t c.TradeDetail, q url.Values, drill tradequery.DrillFilter, from, to string) bool {
+	if (from != "" && t.TradingDay < from) || (to != "" && t.TradingDay > to) || !drill.Matches(t.Trade) {
 		return false
 	}
 	if s := q.Get("symbol"); s != "" && !strings.EqualFold(s, t.Symbol) && !strings.EqualFold(s, t.RawSymbol) {
@@ -266,22 +272,8 @@ func matches(t c.TradeDetail, q url.Values, from, to string) bool {
 	if v := q.Get("import_batch_id"); v != "" && (t.ImportBatchID == nil || *t.ImportBatchID != v) {
 		return false
 	}
-	for _, x := range []struct {
-		k    string
-		tags []string
-	}{{"setup_tag", t.SetupTags}, {"mistake_tag", t.MistakeTags}} {
-		if v := q.Get(x.k); v != "" {
-			found := false
-			for _, tag := range x.tags {
-				if strings.EqualFold(v, tag) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return false
-			}
-		}
+	if v := q.Get("mistake_tag"); v != "" && !slices.ContainsFunc(t.MistakeTags, func(tag string) bool { return strings.EqualFold(tag, v) }) {
+		return false
 	}
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	if search == "" {

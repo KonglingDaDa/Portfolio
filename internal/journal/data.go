@@ -8,6 +8,7 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday/tradequery"
 )
 
 // Queryer lets journal reads and export share a single SQLite snapshot.
@@ -32,13 +33,14 @@ func scanWorkbook(row scanner) (v c.Workbook, err error) {
 	return v, err
 }
 
+const journalTradeScope = `trades.workbook_id = :workbook AND (:day = '' OR trades.trading_day = :day)
+	AND (:ids = '' OR trades.id IN (SELECT value FROM json_each(NULLIF(:ids, ''))))`
+
 // ReadTrades selects workbook-scoped trades. IDs, when supplied, are an allowlist.
 // Results are in chronological entry order; SQLite text timestamp order is not
 // sufficient for ties between whole and fractional seconds.
 func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []string, details bool) (c.List[c.TradeDetail], error) {
-	const query = `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id FROM trades
-		WHERE workbook_id = :workbook AND (:day = '' OR trading_day = :day)
-		AND (:ids = '' OR id IN (SELECT value FROM json_each(NULLIF(:ids, ''))))`
+	const query = `SELECT id,workbook_id,symbol,raw_symbol,trading_day,opened_at,closed_at,weekday,direction,trade_style,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,target_price,multiplier_snapshot,gross_pnl,total_fees,net_pnl,initial_risk_1r,planned_r,realized_r,is_manual_r,mae_price,mfe_price,mae_r,mfe_r,market_cycle,always_in,setup_tags_json,mistake_tags_json,plan_adherence,grade,notes_md,screenshot_attachment_id,import_batch_id,` + tradequery.AttachmentCount + ` FROM trades WHERE ` + journalTradeScope
 	var allowlist string
 	if len(ids) > 0 {
 		encoded, err := json.Marshal(ids)
@@ -65,12 +67,14 @@ func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []stri
 		return nil, err
 	}
 	if details && len(list) != 0 {
-
 		byID := make(map[string]*c.TradeDetail, len(list))
 		for i := range list {
 			byID[list[i].ID] = &list[i]
 		}
 		if err := readExecutions(ctx, q, args, byID); err != nil {
+			return nil, err
+		}
+		if err := tradequery.ReadAttachments(ctx, q, byID); err != nil {
 			return nil, err
 		}
 	}
@@ -81,7 +85,7 @@ func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []stri
 func scanTrade(row scanner) (v c.Trade, err error) {
 	var opened, setup, mistakes string
 	var closed *string
-	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID); err != nil {
+	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount); err != nil {
 		return v, err
 	}
 	if v.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {
@@ -102,9 +106,7 @@ func scanTrade(row scanner) (v c.Trade, err error) {
 }
 
 func readExecutions(ctx context.Context, q Queryer, args []any, byID map[string]*c.TradeDetail) error {
-	const query = `SELECT e.id,e.trade_id,e.executed_at,e.action,e.qty,e.price,e.fee,e.leg_note,e.sort_order FROM trade_executions e JOIN trades t ON t.id=e.trade_id
-		WHERE t.workbook_id = :workbook AND (:day = '' OR t.trading_day = :day)
-		AND (:ids = '' OR t.id IN (SELECT value FROM json_each(NULLIF(:ids, ''))))`
+	const query = `SELECT e.id,e.trade_id,e.executed_at,e.action,e.qty,e.price,e.fee,e.leg_note,e.sort_order FROM trade_executions e JOIN trades ON trades.id=e.trade_id WHERE ` + journalTradeScope
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err

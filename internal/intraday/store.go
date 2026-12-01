@@ -11,6 +11,7 @@ import (
 	"time"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday/tradequery"
 )
 
 type querier interface {
@@ -20,11 +21,13 @@ type querier interface {
 
 type scanner interface{ Scan(...any) error }
 
-const tradeColumns = `id, workbook_id, symbol, raw_symbol, trading_day, opened_at, closed_at, weekday,
+const storedTradeColumns = `id, workbook_id, symbol, raw_symbol, trading_day, opened_at, closed_at, weekday,
 	direction, trade_style, total_qty, avg_entry_price, avg_exit_price, initial_stop_price, target_price,
 	multiplier_snapshot, gross_pnl, total_fees, net_pnl, initial_risk_1r, planned_r, realized_r, is_manual_r,
 	mae_price, mfe_price, mae_r, mfe_r, market_cycle, always_in, setup_tags_json, mistake_tags_json,
 	plan_adherence, grade, notes_md, screenshot_attachment_id, import_batch_id`
+
+const tradeColumns = storedTradeColumns + ", " + tradequery.AttachmentCount
 
 func readTrade(row scanner) (t c.Trade, err error) {
 	var opened, setups, mistakes string
@@ -33,7 +36,7 @@ func readTrade(row scanner) (t c.Trade, err error) {
 		&t.Direction, &t.TradeStyle, &t.TotalQty, &t.AvgEntryPrice, &t.AvgExitPrice, &t.InitialStopPrice, &t.TargetPrice,
 		&t.MultiplierSnapshot, &t.GrossPnL, &t.TotalFees, &t.NetPnL, &t.InitialRisk1R, &t.PlannedR, &t.RealizedR, &t.IsManualR,
 		&t.MAEPrice, &t.MFEPrice, &t.MAER, &t.MFER, &t.MarketCycle, &t.AlwaysIn, &setups, &mistakes,
-		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID); err != nil {
+		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID, &t.AttachmentCount); err != nil {
 		return t, err
 	}
 	if t.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {
@@ -76,16 +79,20 @@ func readDetail(ctx context.Context, q querier, id string) (c.TradeDetail, error
 		}
 		detail.Executions = append(detail.Executions, e)
 	}
-	return detail, rows.Err()
+	if err := rows.Err(); err != nil {
+		return detail, err
+	}
+	err = tradequery.ReadAttachments(ctx, q, map[string]*c.TradeDetail{id: &detail})
+	return detail, err
 }
 
 var putTradeSQL = func() string {
-	cols := strings.Fields(strings.ReplaceAll(tradeColumns, ",", ""))
+	cols := strings.Fields(strings.ReplaceAll(storedTradeColumns, ",", ""))
 	updates := make([]string, 0, len(cols)-1)
 	for _, col := range cols[1:] {
 		updates = append(updates, col+" = excluded."+col)
 	}
-	return `INSERT INTO trades (` + tradeColumns + `) VALUES (` + strings.Repeat("?,", len(cols)-1) + `?) ON CONFLICT(id) DO UPDATE SET ` + strings.Join(updates, ", ")
+	return `INSERT INTO trades (` + storedTradeColumns + `) VALUES (` + strings.Repeat("?,", len(cols)-1) + `?) ON CONFLICT(id) DO UPDATE SET ` + strings.Join(updates, ", ")
 }()
 
 func writeTrade(ctx context.Context, tx *sql.Tx, t *c.TradeDetail) error {
@@ -123,10 +130,10 @@ func writeTrade(ctx context.Context, tx *sql.Tx, t *c.TradeDetail) error {
 			return err
 		}
 	}
-	return nil
+	return writeAttachments(ctx, tx, t)
 }
 
-func checkReferences(ctx context.Context, q querier, workbookID string, attachmentID *string) error {
+func checkWorkbook(ctx context.Context, q querier, workbookID string) error {
 	if workbookID == "" {
 		return invalidRequest("Workbook is required")
 	}
@@ -136,18 +143,11 @@ func checkReferences(ctx context.Context, q querier, workbookID string, attachme
 	} else if err != nil {
 		return err
 	}
-	if attachmentID != nil {
-		if err := q.QueryRowContext(ctx, `SELECT 1 FROM attachments WHERE id = ?`, *attachmentID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-			return invalidRequest("Unknown screenshot attachment")
-		} else if err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
 func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.Trade) ([]c.TradeDetail, error) {
-	if err := checkReferences(ctx, q, in.WorkbookID, in.ScreenshotAttachmentID); err != nil {
+	if err := checkWorkbook(ctx, q, in.WorkbookID); err != nil {
 		return nil, err
 	}
 	raw := upper(in.Symbol)
@@ -170,6 +170,9 @@ func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.T
 	}
 	base, err := normalizeTrade(in, i, raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := prepareAttachments(ctx, q, in, &base); err != nil {
 		return nil, err
 	}
 	manualR, err := manualRInput(in)

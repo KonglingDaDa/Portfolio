@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -116,6 +116,7 @@ export const api = {
   getOverview: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.Overview>('GET', withQuery('/analytics/overview', filter), undefined, signal),
   getLastR: (filter: DTO.LastRFilter = {}, signal?: AbortSignal) => request<DTO.Last100RBar[]>('GET', withQuery('/analytics/last-r', filter), undefined, signal),
   getCalendar: (filter: DTO.CalendarFilter, signal?: AbortSignal) => request<DTO.CalendarMonth>('GET', withQuery('/analytics/calendar', filter), undefined, signal),
+  getBreakdown: (filter: DTO.BreakdownFilter, signal?: AbortSignal) => request<DTO.DimensionBreakdown>('GET', withQuery('/analytics/breakdown', filter), undefined, signal),
   getCrossMatrix: (filter: DTO.CrossMatrixFilter, signal?: AbortSignal) => request<DTO.CrossMatrix2D>('GET', withQuery('/analytics/cross-matrix', filter), undefined, signal),
   getMAEMFE: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.MAEMFEScatterPoint[]>('GET', withQuery('/analytics/mae-mfe', filter), undefined, signal),
   getTilt: (filter: DTO.AnalyticsFilter = {}, signal?: AbortSignal) => request<DTO.TiltSummary>('GET', withQuery('/analytics/tilt', filter), undefined, signal),

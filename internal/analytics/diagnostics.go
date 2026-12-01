@@ -4,10 +4,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
+	"portfolio/internal/intraday/tradequery"
 )
 
 func dimensionParam(raw string) c.AnalyticsDimension {
@@ -23,48 +23,17 @@ func validDimension(v c.AnalyticsDimension) bool {
 	return slices.Contains([]c.AnalyticsDimension{c.AnalyticsDimensionSymbol, c.AnalyticsDimensionSession, c.AnalyticsDimensionWeekday, c.AnalyticsDimensionMarketCycle, c.AnalyticsDimensionSetup, c.AnalyticsDimensionHoldDuration, c.AnalyticsDimensionDirection, c.AnalyticsDimensionAdherence, c.AnalyticsDimensionTradeStyle}, v)
 }
 
-func session(t time.Time) string {
-	local := t.In(eastern)
-	minute := local.Hour()*60 + local.Minute()
-	switch {
-	case minute < 9*60+30 || minute >= 16*60:
-		return "ETH"
-	case minute < 11*60:
-		return "OPEN"
-	case minute < 13*60+30:
-		return "MIDDAY"
-	default:
-		return "CLOSE"
-	}
-}
-
-func holdBucket(d time.Duration) string {
-	switch {
-	case d < 5*time.Minute:
-		return "<5m"
-	case d < 15*time.Minute:
-		return "5–15m"
-	case d < 30*time.Minute:
-		return "15–30m"
-	case d < 60*time.Minute:
-		return "30–60m"
-	default:
-		return "60m+"
-	}
-}
-
 func dimensionLabels(t trade, d c.AnalyticsDimension) []string {
-	const unknown = "UNSET"
 	var v string
 	switch d {
 	case c.AnalyticsDimensionSymbol:
 		v = t.symbol
 	case c.AnalyticsDimensionSession:
-		v = session(t.opened)
+		v = tradequery.Session(t.opened)
 	case c.AnalyticsDimensionWeekday:
 		v = strconv.Itoa(t.weekday)
 	case c.AnalyticsDimensionMarketCycle:
-		v = strings.TrimSpace(t.cycle)
+		v = tradequery.LabelKey(strings.TrimSpace(t.cycle))
 	case c.AnalyticsDimensionSetup:
 		var labels []string
 		seen := make(map[string]struct{}, len(t.setups))
@@ -72,14 +41,14 @@ func dimensionLabels(t trade, d c.AnalyticsDimension) []string {
 			tag = strings.TrimSpace(tag)
 			if _, ok := seen[tag]; !ok && tag != "" {
 				seen[tag] = struct{}{}
-				labels = append(labels, tag)
+				labels = append(labels, tradequery.LabelKey(tag))
 			}
 		}
 		if len(labels) > 0 {
 			return labels
 		}
 	case c.AnalyticsDimensionHoldDuration:
-		v = holdBucket(t.closed.Sub(t.opened))
+		v = tradequery.HoldBucket(t.closed.Sub(t.opened))
 	case c.AnalyticsDimensionDirection:
 		v = string(t.direction)
 	case c.AnalyticsDimensionAdherence:
@@ -88,7 +57,7 @@ func dimensionLabels(t trade, d c.AnalyticsDimension) []string {
 		v = string(t.style)
 	}
 	if v == "" {
-		v = unknown
+		v = tradequery.UnsetLabel
 	}
 	return []string{v}
 }
@@ -101,9 +70,9 @@ func axisLabels(d c.AnalyticsDimension, labels map[string]bool) []string {
 	var order []string
 	switch d {
 	case c.AnalyticsDimensionSession:
-		order = []string{"OPEN", "MIDDAY", "CLOSE", "ETH"}
+		order = tradequery.SessionLabels()
 	case c.AnalyticsDimensionHoldDuration:
-		order = []string{"<5m", "5–15m", "15–30m", "30–60m", "60m+"}
+		order = tradequery.HoldLabels()
 	}
 	if len(order) == 0 {
 		slices.Sort(out)
@@ -183,11 +152,11 @@ func tilt(trades []trade, unit c.Unit) c.TiltSummary {
 		if !ok {
 			continue
 		}
-		switch {
-		case t.grade == c.GradeF || t.adherence == c.PlanAdherenceOffPlan:
+		switch tradequery.Tilt(t.grade, t.adherence) {
+		case "OFF_PLAN":
 			out.OffPlanTradeCount++
 			out.OffPlanPnL.Decimal = out.OffPlanPnL.Add(v)
-		case t.adherence == c.PlanAdherenceOnPlan || t.grade == c.GradeA || t.grade == c.GradeB || t.grade == c.GradeC:
+		case "ON_PLAN":
 			out.OnPlanTradeCount++
 			out.OnPlanPnL.Decimal = out.OnPlanPnL.Add(v)
 		default:

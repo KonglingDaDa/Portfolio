@@ -24,6 +24,7 @@ import (
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
+	"portfolio/internal/intraday"
 	"portfolio/internal/journal"
 )
 
@@ -86,10 +87,11 @@ func fixture(t *testing.T) (*http.ServeMux, string, []byte, string) {
 	attachments.RegisterRoutes(mux, database, root)
 	journal.RegisterRoutes(mux, database, root)
 	RegisterRoutes(mux, database, root)
-	attachment, img := uploadFixture(t, mux)
+	attachment, img := uploadFixture(t, mux, 128)
 	name := attachment.SHA256 + ".png"
 	run(t, database, `INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,weekday,direction,trade_style,multiplier_snapshot,net_pnl,realized_r,grade,screenshot_attachment_id,setup_tags_json,notes_md) VALUES ('trade_a','wb_default_live','MES','2026-11-25','2026-11-25T08:30:00-05:00',3,'LONG','SCALP','5','123.45','1.25','A',?,'["Gap, fade"]',?)`, attachment.ID, `![paste](`+attachment.URL+`) ![external](https://example.com/api/v1/attachments/remote)`)
 	run(t, database, `INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl) VALUES ('trade_b','wb_default_live','NQ','2026-11-25','2026-11-25T15:00:00Z',3,'SHORT','20','-15')`)
+	run(t, database, `INSERT INTO trade_attachments (trade_id,attachment_id,category) VALUES ('trade_a',?,'ENTRY')`, attachment.ID)
 	put := httptest.NewRequest("PUT", c.APIPrefix+"/journal/workbooks/wb_default_live/days/2026-11-25", strings.NewReader(fmt.Sprintf(`{"reference":{"my_chart_attachment_id":%q,"ref_chinese_translation":"测试"},"scratchpad":{"markdown":%q}}`, attachment.ID, "[sketch][sketch]\n\n[sketch]: "+attachment.URL)))
 	put.Header.Set("Content-Type", "application/json")
 	saved := httptest.NewRecorder()
@@ -99,10 +101,10 @@ func fixture(t *testing.T) (*http.ServeMux, string, []byte, string) {
 	}
 	return mux, root, img, name
 }
-func uploadFixture(t *testing.T, mux *http.ServeMux) (c.Attachment, []byte) {
+func uploadFixture(t *testing.T, mux *http.ServeMux, red uint8) (c.Attachment, []byte) {
 	t.Helper()
 	picture := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	picture.SetRGBA(0, 0, color.RGBA{R: 128, A: 255})
+	picture.SetRGBA(0, 0, color.RGBA{R: red, A: 255})
 	var img, body bytes.Buffer
 	if err := png.Encode(&img, picture); err != nil {
 		t.Fatal(err)
@@ -182,6 +184,61 @@ func TestMarkdownAndNotionExport(t *testing.T) {
 		})
 	}
 }
+func TestMultiImageGalleryAcrossJournalAndExport(t *testing.T) {
+	root := t.TempDir()
+	database, err := db.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mux := http.NewServeMux()
+	attachments.RegisterRoutes(mux, database, root)
+	intraday.RegisterRoutes(mux, database, root)
+	journal.RegisterRoutes(mux, database, root)
+	RegisterRoutes(mux, database, root)
+	first, fimg := uploadFixture(t, mux, 30)
+	second, simg := uploadFixture(t, mux, 90)
+	body := fmt.Sprintf(`{"mode":"QUICK","workbook_id":"wb_default_live","symbol":"MES","opened_at":"2026-11-25T14:30:00Z","direction":"LONG","net_pnl":"15","attachments":[{"attachment_id":%q,"caption":"Opening range","category":"HTF"},{"attachment_id":%q,"caption":"Exit replay","category":"REVIEW"}]}`, first.ID, second.ID)
+	save := httptest.NewRequest("POST", c.APIPrefix+"/intraday/trades", strings.NewReader(body))
+	save.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	mux.ServeHTTP(resp, save)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("save trade: %d %s", resp.Code, resp.Body)
+	}
+	day := httptest.NewRecorder()
+	mux.ServeHTTP(day, httptest.NewRequest("GET", c.APIPrefix+"/journal/workbooks/wb_default_live/days/2026-11-25", nil))
+	var review c.DailyReview
+	if err := json.Unmarshal(day.Body.Bytes(), &review); day.Code != 200 || err != nil || len(review.Trades) != 1 {
+		t.Fatalf("journal: %d %s (%v)", day.Code, day.Body, err)
+	}
+	tr := review.Trades[0]
+	if tr.AttachmentCount != 2 || len(tr.Attachments) != 2 || tr.Attachments[0].AttachmentID != first.ID || tr.Attachments[1].AttachmentID != second.ID {
+		t.Fatalf("journal lost gallery order: %+v", tr.Attachments)
+	}
+	firstPath, secondPath := "images/"+first.SHA256+".png", "images/"+second.SHA256+".png"
+	for _, format := range []string{"MARKDOWN", "NOTION"} {
+		t.Run(format, func(t *testing.T) {
+			out := entries(t, exportRequest(t, mux, fmt.Sprintf(`{"format":%q,"scope":"DAY","workbook_id":"wb_default_live","trading_day":"2026-11-25"}`, format), 200))
+			prefix := ""
+			if format == "NOTION" {
+				prefix = "Journal/"
+			}
+			if !bytes.Equal(out[prefix+firstPath], fimg) || !bytes.Equal(out[prefix+secondPath], simg) {
+				t.Fatal("ZIP lost image bytes")
+			}
+			for _, name := range []string{"Trade 2026-11-25 0001.md", "Daily Review 2026-11-25.md"} {
+				md := string(out[prefix+name])
+				for _, want := range []string{"[HTF] Opening range", "![HTF](" + firstPath + ")", "[REVIEW] Exit replay", "![REVIEW](" + secondPath + ")"} {
+					if !strings.Contains(md, want) {
+						t.Errorf("%s missing %q: %s", name, want, md)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestExportScopesAndIntegrity(t *testing.T) {
 	mux, root, _, name := fixture(t)
 	day := entries(t, exportRequest(t, mux, `{"format":"MARKDOWN","scope":"DAY","workbook_id":"wb_default_live","trading_day":"2026-11-25"}`, 200))

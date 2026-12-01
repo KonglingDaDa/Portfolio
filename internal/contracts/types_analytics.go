@@ -143,6 +143,47 @@ type CrossMatrix2D struct {
 	Cells   List[CrossMatrixCell] `json:"cells"`
 }
 
+type BreakdownFilter struct {
+	AnalyticsFilter
+	Dimension AnalyticsDimension `json:"dimension"`
+}
+
+// DimensionBucket uses the requested unit and the same rate and null conventions as OverviewKPIs.
+// In SETUP and MARKET_CYCLE, UNSET means empty. Literal sentinel names and
+// labels starting with a backslash are prefixed with a backslash.
+type DimensionBucket struct {
+	Key          string   `json:"key"`
+	TradeCount   int      `json:"trade_count"`
+	Wins         int      `json:"wins"`
+	Losses       int      `json:"losses"`
+	BreakEven    int      `json:"break_even"`
+	WinRate      *Decimal `json:"win_rate"`
+	AvgWin       *Decimal `json:"avg_win"`
+	AvgLoss      *Decimal `json:"avg_loss"`
+	PayoffRatio  *Decimal `json:"payoff_ratio"`
+	ProfitFactor *Decimal `json:"profit_factor"`
+	Expectancy   *Decimal `json:"expectancy"`
+	NetPnL       Decimal  `json:"net_pnl"`
+}
+
+type StreakSummary struct {
+	MaxWinStreak  int `json:"max_win_streak"`
+	MaxLossStreak int `json:"max_loss_streak"`
+	// CurrentStreak is positive for wins and negative for losses.
+	CurrentStreak int      `json:"current_streak"`
+	AvgMFER       *Decimal `json:"avg_mfe_r"`
+	AvgMAER       *Decimal `json:"avg_mae_r"`
+	// AvgCaptureRatio is mean RealizedR / MFER for observations with MFER >= 1.
+	AvgCaptureRatio *Decimal `json:"avg_capture_ratio"`
+}
+
+type DimensionBreakdown struct {
+	Unit      Unit                  `json:"unit"`
+	Dimension AnalyticsDimension    `json:"dimension"`
+	Buckets   List[DimensionBucket] `json:"buckets"`
+	Streaks   StreakSummary         `json:"streaks"`
+}
+
 type MAEMFEScatterPoint struct {
 	TradeID    string    `json:"trade_id"`
 	Symbol     string    `json:"symbol"`

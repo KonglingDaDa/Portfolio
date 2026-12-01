@@ -41,7 +41,7 @@ func TestOpenMigratesAndSeedsLedger(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ledger.db")); err != nil {
 		t.Fatal(err)
 	}
-	tables := []string{"instruments", "app_settings", "workbooks", "trades", "trade_executions", "daily_reviews", "pattern_cards", "attachments", "import_batches", "stock_accounts", "stock_activities", "stock_quotes", "stock_position_plans"}
+	tables := []string{"instruments", "app_settings", "workbooks", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards", "attachments", "import_batches", "stock_accounts", "stock_activities", "stock_quotes", "stock_position_plans"}
 	for _, table := range tables {
 		var n int
 		if err := database.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&n); err != nil || n != 1 {

@@ -29,7 +29,7 @@ import (
 // schema against this list so adding a table cannot silently make backups lossy.
 var ledgerTables = []string{
 	"instruments", "app_settings", "workbooks", "attachments", "import_batches",
-	"stock_accounts", "trades", "trade_executions", "daily_reviews", "pattern_cards",
+	"stock_accounts", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards",
 	"stock_activities", "stock_quotes", "stock_position_plans",
 }
 
@@ -62,7 +62,7 @@ func restoreBackup(w http.ResponseWriter, r *http.Request, database *sql.DB, sta
 		return
 	}
 	ledger := filepath.Join(stage, ledgerName)
-	files, err := validateSnapshot(ctx, database, ledger, info, names, stage)
+	files, err := prepareRestore(ctx, database, ledger, info, names, stage)
 	if err != nil {
 		var bad *invalidSnapshot
 		if errors.As(err, &bad) {
@@ -126,7 +126,7 @@ func extractBackup(ctx context.Context, file *os.File, stage string) (manifest, 
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&info) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || info.SchemaVersion != db.SchemaVersion || info.AttachmentCount != len(names) || info.CreatedAt.IsZero() {
+	if dec.Decode(&info) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || (info.SchemaVersion < 1 || info.SchemaVersion > db.SchemaVersion) || info.AttachmentCount != len(names) || info.CreatedAt.IsZero() {
 		return info, nil, badSnapshot("invalid manifest or unsupported schema version")
 	}
 	digest, _, err := fileHash(ctx, filepath.Join(stage, ledgerName))
@@ -160,7 +160,7 @@ func openBackupZIP(file *os.File, size int64) (*zip.Reader, error) {
 		dirSize := int64(binary.LittleEndian.Uint32(record[12:]))
 		dirStart := int64(binary.LittleEndian.Uint32(record[16:]))
 		if binary.LittleEndian.Uint32(record[4:]) != 0 || int(binary.LittleEndian.Uint16(record[8:])) != count ||
-			count < 2 || count > maxAttachments+3 || dirSize > 1<<20 || dirStart+dirSize != size-int64(len(record)) {
+			count < 2 || count > maxAttachments+3 || dirSize > maxZIPDirectoryBytes || dirStart+dirSize != size-int64(len(record)) {
 			return nil, badSnapshot("ZIP directory exceeds limits or uses an unsupported format")
 		}
 		// Go also probes for ZIP64 when the classic directory size is 65535.
@@ -228,6 +228,57 @@ type invalidSnapshot struct{ reason string }
 func (e *invalidSnapshot) Error() string { return e.reason }
 func badSnapshot(reason string) error    { return &invalidSnapshot{reason} }
 
+// The archive checksum describes the uploaded bytes and was already checked.
+// Validate the legacy schema before writing to an untrusted database, then
+// validate the entire migrated snapshot against the live schema and files.
+func prepareRestore(ctx context.Context, database *sql.DB, ledger string, info manifest, names map[string]bool, stage string) ([]backupAttachment, error) {
+	if info.SchemaVersion == 1 && db.SchemaVersion > 1 {
+		path, err := filepath.Abs(ledger)
+		if err != nil {
+			return nil, err
+		}
+		if err := migrateLegacySnapshot(ctx, database, path, info.SchemaVersion); err != nil {
+			return nil, err
+		}
+		info.SchemaVersion = db.SchemaVersion
+	}
+	return validateSnapshot(ctx, database, ledger, info, names, stage)
+}
+
+func migrateLegacySnapshot(ctx context.Context, database *sql.DB, path string, version int) (err error) {
+	live, err := ledgerSchema(ctx, database, db.SchemaVersion)
+	if err != nil {
+		return err
+	}
+	// Remove only the objects that did not exist in v1 (including its autoindex).
+	for key := range live {
+		if strings.HasSuffix(key, ":trade_attachments") {
+			delete(live, key)
+		}
+	}
+	src, err := sql.Open("sqlite", sqliteFileURI(path, "rw"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, src.Close()) }()
+	var actual int
+	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&actual); err != nil || actual != version {
+		return badSnapshot("invalid SQLite database or unsupported user_version")
+	}
+	other, err := ledgerSchema(ctx, src, version)
+	if err != nil || !maps.Equal(live, other) {
+		return badSnapshot("required tables or indexes are missing or differ from the v1 schema")
+	}
+	if err := checkSnapshotIntegrity(ctx, src); err != nil {
+		return err
+	}
+	// Use the main file for post-migration immutable reads, not a WAL sidecar.
+	if _, err := src.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
+		return err
+	}
+	return db.Migrate(ctx, src)
+}
+
 func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info manifest, names map[string]bool, stage string) (_ []backupAttachment, err error) {
 	path, err := filepath.Abs(ledger)
 	if err != nil {
@@ -242,11 +293,11 @@ func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info
 	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != info.SchemaVersion {
 		return nil, badSnapshot("invalid SQLite database or unsupported user_version")
 	}
-	liveSchema, err := ledgerSchema(ctx, database)
+	liveSchema, err := ledgerSchema(ctx, database, db.SchemaVersion)
 	if err != nil {
 		return nil, err
 	}
-	other, err := ledgerSchema(ctx, src)
+	other, err := ledgerSchema(ctx, src, info.SchemaVersion)
 	if err != nil || !maps.Equal(liveSchema, other) {
 		return nil, badSnapshot("required tables or indexes are missing or differ from the current schema")
 	}
@@ -284,7 +335,7 @@ func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info
 	return files, nil
 }
 
-func ledgerSchema(ctx context.Context, q rowQuery) (map[string]string, error) {
+func ledgerSchema(ctx context.Context, q rowQuery, version int) (map[string]string, error) {
 	// SQLite statistics can be recomputed; all other objects (including indexes)
 	// must match the live schema before the untrusted database is attached.
 	rows, err := q.QueryContext(ctx, "SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema WHERE name NOT IN ('sqlite_stat1','sqlite_stat4')")
@@ -311,10 +362,17 @@ func ledgerSchema(ctx context.Context, q rowQuery) (map[string]string, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if tableCount != len(ledgerTables) {
+	expected := len(ledgerTables)
+	if version == 1 {
+		expected-- // v1 has no trade_attachments table.
+	}
+	if tableCount != expected {
 		return nil, errors.New("unexpected ledger table count")
 	}
 	for _, name := range ledgerTables {
+		if version == 1 && name == "trade_attachments" {
+			continue
+		}
 		if objects["table:"+name+":"+name] == "" {
 			return nil, fmt.Errorf("missing ledger table %s", name)
 		}

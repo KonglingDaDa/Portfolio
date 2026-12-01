@@ -177,7 +177,7 @@ type csvPreview struct {
 
 func previewCSV(ctx context.Context, q querier, in c.CSVImportInput) (csvPreview, error) {
 	var out csvPreview
-	if err := checkReferences(ctx, q, in.WorkbookID, nil); err != nil {
+	if err := checkWorkbook(ctx, q, in.WorkbookID); err != nil {
 		return out, err
 	}
 	loc := eastern

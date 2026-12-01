@@ -137,7 +137,6 @@ func normalizeTrade(in c.TradeInput, i instrument, raw string) (c.TradeDetail, e
 		MultiplierSnapshot: c.Decimal{Decimal: i.multiplier}, InitialStopPrice: in.InitialStopPrice, TargetPrice: in.TargetPrice,
 		MAEPrice: in.MAEPrice, MFEPrice: in.MFEPrice, MarketCycle: value(in.MarketCycle), AlwaysIn: value(in.AlwaysIn),
 		SetupTags: in.SetupTags, MistakeTags: in.MistakeTags, PlanAdherence: adherence, Grade: grade, NotesMD: value(in.NotesMD),
-		ScreenshotAttachmentID: in.ScreenshotAttachmentID,
 	}}, nil
 }
 

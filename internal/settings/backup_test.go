@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -22,6 +23,7 @@ import (
 
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
+	"portfolio/internal/db"
 )
 
 func TestBackupRestoreLoopback(t *testing.T) {
@@ -31,7 +33,10 @@ func TestBackupRestoreLoopback(t *testing.T) {
 	_, source, from := testLedger(t)
 	picture := testPNG(t, 0x35)
 	a := decode[c.Attachment](t, upload(t, from, "/attachments", "sample.png", picture, 201).Body.Bytes())
+	secondPicture := testPNG(t, 0x66)
+	second := decode[c.Attachment](t, upload(t, from, "/attachments", "review.png", secondPicture, 201).Body.Bytes())
 	seedBackupFixture(t, source, a.ID)
+	execSQL(t, source, `INSERT INTO trade_attachments(trade_id,attachment_id,category,caption,sort_order) VALUES ('tr_backup',?,'REVIEW','exit replay',1)`, second.ID)
 	secret := "backup-fixture-" + "1234"
 	exchange(t, from, "PUT", "/settings/ai", `{"base_url":"https://example.test/v1","model":"model","api_key":"`+secret+`"}`, 200)
 	zipBytes := download(t, from)
@@ -40,7 +45,11 @@ func TestBackupRestoreLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(arc) != 3 || !bytes.Equal(arc[name], picture) || bytes.Contains(arc[ledgerName], []byte(secret)) || bytes.Contains(arc[ledgerName], []byte("sealed_api_key")) {
+	secondName, err := attachments.ContentPath(second.SHA256, second.MimeType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(arc) != 4 || !bytes.Equal(arc[name], picture) || !bytes.Equal(arc[secondName], secondPicture) || bytes.Contains(arc[ledgerName], []byte(secret)) || bytes.Contains(arc[ledgerName], []byte("sealed_api_key")) {
 		t.Fatal("invalid archive entries or credential leak")
 	}
 	dir, target, to := testLedger(t)
@@ -62,7 +71,7 @@ func TestBackupRestoreLoopback(t *testing.T) {
 		t.Fatalf("old snapshot: %d %v", oldCount, err)
 	}
 	got := decode[c.BackupRestoreResult](t, upload(t, to, "/settings/backup/restore", "copy.zip", zipBytes, 200).Body.Bytes())
-	if !got.Restored || got.RestartRequired || got.Info.AttachmentCount != 1 {
+	if !got.Restored || got.RestartRequired || got.Info.AttachmentCount != 2 || got.Info.SchemaVersion != db.SchemaVersion {
 		t.Fatalf("restore: %+v", got)
 	}
 	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM trades").Scan(&oldCount); err != nil || oldCount != 0 {
@@ -96,8 +105,13 @@ func TestBackupRestoreLoopback(t *testing.T) {
 	if view.Code != 200 || !bytes.Equal(picture, view.Body.Bytes()) {
 		t.Fatalf("attachment restore: %d", view.Code)
 	}
+	var category, caption string
+	var order int
+	if err := target.QueryRow(`SELECT category, caption, sort_order FROM trade_attachments WHERE trade_id='tr_backup' AND attachment_id=?`, second.ID).Scan(&category, &caption, &order); err != nil || category != "REVIEW" || caption != "exit replay" || order != 1 {
+		t.Fatalf("restored gallery metadata: %s %s %d (%v)", category, caption, order, err)
+	}
 	again := unzip(t, download(t, to))
-	if len(again) != 3 || !bytes.Equal(again[name], picture) {
+	if len(again) != 4 || !bytes.Equal(again[name], picture) || !bytes.Equal(again[secondName], secondPicture) {
 		t.Fatal("re-export leaked stale attachments")
 	}
 
@@ -122,6 +136,117 @@ func TestBackupRestoreLoopback(t *testing.T) {
 	to.ServeHTTP(original, httptest.NewRequest("GET", a.URL, nil))
 	if original.Code != 200 {
 		t.Fatal("original image lost on rollback")
+	}
+}
+
+func TestBackupZIPAllowsFullAttachmentDirectory(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "directory.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	writer := zip.NewWriter(file)
+	for _, name := range []string{ledgerName, manifestName} {
+		if _, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range maxAttachments {
+		name := fmt.Sprintf("attachments/%064x.jpeg", i)
+		if _, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := openBackupZIP(file, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.File) != maxAttachments+2 {
+		t.Fatalf("ZIP directory returned %d entries", len(archive.File))
+	}
+}
+
+func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
+	_, source, from := testLedger(t)
+	pic := testPNG(t, 0x68)
+	a := decode[c.Attachment](t, upload(t, from, "/attachments", "legacy.png", pic, 201).Body.Bytes())
+	seedBackupFixture(t, source, a.ID)
+	execSQL(t, source, `INSERT INTO trades (id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl)
+		VALUES ('tr_no_chart','wb_default_live','GC','2026-06-01','2026-06-01T00:00:00Z',1,'LONG','100','3')`)
+	files := unzip(t, download(t, from))
+	// All other objects retain their original v1 SQL. DROP removes the join
+	// table and its indexes from the fresh snapshot, yielding the v1 schema.
+	alterSnapshot(t, files, `DROP TABLE trade_attachments; PRAGMA user_version = 1`)
+	info := decode[manifest](t, files[manifestName])
+	info.SchemaVersion = 1
+	encoded, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[manifestName] = encoded
+	rehashManifest(t, files)
+	archive := rezip(t, files)
+
+	_, fresh, to := testLedger(t)
+	restored := decode[c.BackupRestoreResult](t, upload(t, to, "/settings/backup/restore", "v1.zip", archive, 200).Body.Bytes())
+	if !restored.Restored || restored.Info.SchemaVersion != 1 {
+		t.Fatalf("legacy restore response: %+v", restored)
+	}
+	assertLegacyGallery(t, fresh, a.ID)
+
+	// First open of a v1 ledger follows the same migration; the resulting
+	// sqlite_schema definitions must pass the actual v2 snapshot validator.
+	stage := t.TempDir()
+	uploaded := filepath.Join(stage, "upload.zip")
+	if err := os.WriteFile(uploaded, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(uploaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, names, err := extractBackup(t.Context(), file, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := db.Open(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLegacyGallery(t, migrated, a.ID)
+	if err := migrated.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info.SchemaVersion = db.SchemaVersion
+	if _, err := validateSnapshot(t.Context(), fresh, filepath.Join(stage, ledgerName), info, names, stage); err != nil {
+		t.Fatalf("upgraded ledger does not match fresh v2 schema: %v", err)
+	}
+}
+
+func assertLegacyGallery(t *testing.T, database *sql.DB, id string) {
+	t.Helper()
+	var version, tradeCount, links, order int
+	var link, cover, category, caption string
+	if err := database.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != db.SchemaVersion {
+		t.Fatalf("version %d: %v", version, err)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM trades`).Scan(&tradeCount); err != nil || tradeCount != 2 {
+		t.Fatalf("trade count %d: %v", tradeCount, err)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM trade_attachments`).Scan(&links); err != nil || links != 1 {
+		t.Fatalf("link count %d: %v", links, err)
+	}
+	if err := database.QueryRow(`SELECT a.attachment_id,t.screenshot_attachment_id,a.category,a.caption,a.sort_order FROM trade_attachments a
+		JOIN trades t ON t.id=a.trade_id WHERE t.id='tr_backup'`).Scan(&link, &cover, &category, &caption, &order); err != nil || link != id || cover != id || category != "ENTRY" || caption != "" || order != 0 {
+		t.Fatalf("legacy gallery: %q %q %q %q %d (%v)", link, cover, category, caption, order, err)
 	}
 }
 
@@ -155,6 +280,20 @@ func TestRestoreRejectsInvalidArchives(t *testing.T) {
 			alterSnapshot(t, files, "INSERT INTO stock_quotes(symbol,quote_date,close_price,source) VALUES ('MISSING','2026-05-05','100','MANUAL')")
 			rehashManifest(t, files)
 		}},
+		{"legacy_with_v2_schema", func(files map[string][]byte) {
+			alterSnapshot(t, files, "PRAGMA user_version = 1")
+			var info manifest
+			if err := json.Unmarshal(files[manifestName], &info); err != nil {
+				t.Fatal(err)
+			}
+			info.SchemaVersion = 1
+			var err error
+			files[manifestName], err = json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehashManifest(t, files)
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			files := make(map[string][]byte, len(original))
@@ -181,6 +320,7 @@ func seedBackupFixture(t *testing.T, database *sql.DB, id string) {
 	t.Helper()
 	execSQL(t, database, `INSERT INTO import_batches (id,domain,source_format,filename,row_count) VALUES ('batch','INTRADAY','CSV','mock.csv',1)`)
 	execSQL(t, database, `INSERT INTO trades (id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl,screenshot_attachment_id,import_batch_id) VALUES ('tr_backup','wb_default_live','GC','2026-06-01','2026-06-01T00:00:00Z',1,'LONG','100','12',?,'batch')`, id)
+	execSQL(t, database, `INSERT INTO trade_attachments(trade_id,attachment_id,category,sort_order) VALUES ('tr_backup',?,'ENTRY',0)`, id)
 	execSQL(t, database, `INSERT INTO trade_executions(id,trade_id,executed_at,action,qty,price) VALUES ('ex_backup','tr_backup','2026-06-01T00:00:00Z','BUY','1','100')`)
 	execSQL(t, database, `INSERT INTO daily_reviews(trading_day,workbook_id,my_chart_attachment_id) VALUES ('2026-06-01','wb_default_live',?)`, id)
 	execSQL(t, database, `INSERT INTO pattern_cards(id,title,attachment_id) VALUES ('pc_backup','Test card',?)`, id)

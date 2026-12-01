@@ -110,6 +110,20 @@ CREATE TABLE IF NOT EXISTS trade_executions (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS trade_executions_trade_time ON trade_executions(trade_id, executed_at, sort_order, id);
 
+-- schema v2: trade attachments
+CREATE TABLE IF NOT EXISTS trade_attachments (
+    trade_id TEXT NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+    attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'ENTRY' CHECK (category IN ('HTF','5M','1M','ENTRY','EXIT','REVIEW','OTHER')),
+    caption TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (trade_id, attachment_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS trade_attachments_order ON trade_attachments(trade_id, sort_order, attachment_id);
+CREATE INDEX IF NOT EXISTS trade_attachments_att ON trade_attachments(attachment_id);
+-- end schema v2: trade attachments
+
 CREATE TABLE IF NOT EXISTS daily_reviews (
     trading_day TEXT NOT NULL,
     workbook_id TEXT NOT NULL REFERENCES workbooks(id),

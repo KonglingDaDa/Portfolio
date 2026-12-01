@@ -9,21 +9,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	_ "time/tzdata"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
 )
 
 const dateLayout = "2006-01-02"
-
-var eastern = func() *time.Location {
-	loc, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		panic(err)
-	}
-	return loc
-}()
 
 type badRequest string
 

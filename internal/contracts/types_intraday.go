@@ -85,6 +85,36 @@ type TradeExecution struct {
 	SortOrder  int             `json:"sort_order"`
 }
 
+type TradeAttachmentCategory string
+
+const (
+	AttachmentCategoryHTF    TradeAttachmentCategory = "HTF"
+	AttachmentCategory5M     TradeAttachmentCategory = "5M"
+	AttachmentCategory1M     TradeAttachmentCategory = "1M"
+	AttachmentCategoryEntry  TradeAttachmentCategory = "ENTRY"
+	AttachmentCategoryExit   TradeAttachmentCategory = "EXIT"
+	AttachmentCategoryReview TradeAttachmentCategory = "REVIEW"
+	AttachmentCategoryOther  TradeAttachmentCategory = "OTHER"
+)
+
+type TradeAttachmentInput struct {
+	AttachmentID string                   `json:"attachment_id"`
+	Category     *TradeAttachmentCategory `json:"category,omitempty"`
+	Caption      *string                  `json:"caption,omitempty"`
+	SortOrder    *int                     `json:"sort_order,omitempty"`
+}
+
+type TradeAttachment struct {
+	AttachmentID string                  `json:"attachment_id"`
+	Category     TradeAttachmentCategory `json:"category"`
+	Caption      string                  `json:"caption"`
+	SortOrder    int                     `json:"sort_order"`
+	Filename     string                  `json:"filename"`
+	MimeType     string                  `json:"mime_type"`
+	SizeBytes    int64                   `json:"size_bytes"`
+	URL          string                  `json:"url"`
+}
+
 // TradeInput records either a quick entry or ordered execution legs.
 // QUICK requires OpenedAt, Direction, and NetPnL; EXECUTIONS derives them
 // from the legs. InitialStopPrice and manual RealizedR are separate R modes.
@@ -118,6 +148,8 @@ type TradeInput struct {
 	Grade                  *Grade         `json:"grade,omitempty"`
 	NotesMD                *string        `json:"notes_md,omitempty"`
 	ScreenshotAttachmentID *string        `json:"screenshot_attachment_id,omitempty"`
+	// Attachments takes precedence over the legacy screenshot. An empty array clears the gallery.
+	Attachments *[]TradeAttachmentInput `json:"attachments,omitempty"`
 }
 
 type Trade struct {
@@ -156,12 +188,14 @@ type Trade struct {
 	Grade                  Grade         `json:"grade"`
 	NotesMD                string        `json:"notes_md"`
 	ScreenshotAttachmentID *string       `json:"screenshot_attachment_id"`
+	AttachmentCount        int           `json:"attachment_count"`
 	ImportBatchID          *string       `json:"import_batch_id"`
 }
 
 type TradeDetail struct {
 	Trade
-	Executions List[TradeExecution] `json:"executions"`
+	Executions  List[TradeExecution]  `json:"executions"`
+	Attachments List[TradeAttachment] `json:"attachments"`
 }
 
 type TradeSaveResult struct {
@@ -169,6 +203,14 @@ type TradeSaveResult struct {
 }
 
 type HistoryFilter struct {
+	TradeID       *string        `json:"trade_id,omitempty"`
+	MarketCycle   *string        `json:"market_cycle,omitempty"`
+	Session       *string        `json:"session,omitempty"`
+	Weekday       *int           `json:"weekday,omitempty"`
+	HoldDuration  *string        `json:"hold_duration,omitempty"`
+	Tilt          *string        `json:"tilt,omitempty"`
+	Excursion     *string        `json:"excursion,omitempty"`
+	MissingR      *bool          `json:"missing_r,omitempty"`
 	WorkbookID    *string        `json:"workbook_id,omitempty"`
 	DateFrom      *string        `json:"date_from,omitempty"`
 	DateTo        *string        `json:"date_to,omitempty"`
