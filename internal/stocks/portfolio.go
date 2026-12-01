@@ -11,6 +11,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
+	"portfolio/internal/settings"
 )
 
 type asset struct {
@@ -18,10 +19,12 @@ type asset struct {
 	kind c.AssetClass
 }
 type snapshot struct {
-	activities []c.StockActivity
-	quotes     []c.StockQuote
-	assets     map[string]asset
-	plans      map[positionKey]*c.StockPositionPlan
+	activities      []c.StockActivity
+	quotes          []c.StockQuote
+	assets          map[string]asset
+	plans           map[positionKey]*c.StockPositionPlan
+	prefs           c.StockPrefs
+	benchmarkSplits map[string][]closeSplit
 }
 
 func (s service) snapshot(ctx context.Context, f filter, withPlans bool) (snapshot, error) {
@@ -52,6 +55,18 @@ func (s service) snapshot(ctx context.Context, f filter, withPlans bool) (snapsh
 		out.plans, err = readPlans(ctx, tx, f.account)
 		if err != nil {
 			return out, err
+		}
+	} else {
+		out.prefs, err = settings.ReadStockPrefs(ctx, tx)
+		if err != nil {
+			return out, err
+		}
+		out.benchmarkSplits = make(map[string][]closeSplit, 2)
+		for _, sym := range []string{"SPY", "QQQ"} {
+			out.benchmarkSplits[sym], err = ledgerSplits(ctx, tx, sym, f.to)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
 	return out, tx.Commit()
@@ -153,10 +168,10 @@ func (s service) holdings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	quotes := map[string]*c.StockQuote{}
+	quotes, previous := map[string]*c.StockQuote{}, map[string]*c.StockQuote{}
 	for i := range snap.quotes {
 		v := &snap.quotes[i]
-		quotes[v.Symbol] = v
+		previous[v.Symbol], quotes[v.Symbol] = quotes[v.Symbol], v
 	}
 	out := make(c.List[c.HoldingPosition], 0, len(ledger.positions))
 	market := zero()
@@ -170,6 +185,12 @@ func (s service) holdings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if v.Status == c.HoldingStatusOpen {
+			if prev := previous[key.symbol]; prev != nil && v.Quote != nil {
+				v.PrevClose = p.price(prev, fill{})
+				change := v.LatestPrice.Sub(v.PrevClose.Decimal)
+				v.DayChangePct = pct(change, v.PrevClose.Decimal)
+				v.DayPnL = ptr(v.Qty.Mul(change))
+			}
 			if v.MarketValue == nil {
 				allPriced = false
 			} else {
@@ -178,14 +199,28 @@ func (s service) holdings(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, v)
 	}
-	if allPriced && market.IsPositive() {
+	if allPriced {
+		nav := market.Add(ledger.cash)
 		for i := range out {
 			if out[i].MarketValue != nil {
 				out[i].WeightPct = pct(out[i].MarketValue.Decimal, market)
+				if nav.IsPositive() {
+					out[i].PortfolioWeightPct = pct(out[i].MarketValue.Decimal, nav)
+				}
 			}
 		}
 	}
 	slices.SortFunc(out, func(a, b c.HoldingPosition) int {
+		if a.MarketValue != nil && b.MarketValue != nil {
+			if n := b.MarketValue.Cmp(a.MarketValue.Decimal); n != 0 {
+				return n
+			}
+		} else if (a.MarketValue == nil) != (b.MarketValue == nil) {
+			if a.MarketValue == nil {
+				return 1
+			}
+			return -1
+		}
 		if n := cmp.Compare(a.Symbol, b.Symbol); n != 0 {
 			return n
 		}
@@ -231,7 +266,46 @@ func appraise(l *ledger, quotes map[string]*c.StockQuote) appraisal {
 	}
 	return out
 }
-func allocations(mark appraisal, assets map[string]asset) (c.List[c.StockAllocation], c.List[c.ConcentrationWarning]) {
+
+// Count observed US close sessions, not calendar days, so a weekend or a
+// holiday does not by itself turn a quote stale.
+func quoteFreshness(l *ledger, quotes []c.StockQuote) (*string, c.List[string]) {
+	open := map[string]int{}
+	for k := range l.open {
+		open[k.symbol] = 0
+	}
+	if len(open) == 0 {
+		return nil, nil
+	}
+	session := 0
+	latest := ""
+	for _, q := range quotes {
+		_, held := open[q.Symbol]
+		if !held && q.Symbol != "SPY" && q.Symbol != "QQQ" {
+			continue
+		}
+		if latest != q.QuoteDate {
+			session++
+			latest = q.QuoteDate
+		}
+		if held {
+			open[q.Symbol] = session
+		}
+	}
+	var stale c.List[string]
+	for sym, last := range open {
+		if last == 0 || session-last >= 2 {
+			stale = append(stale, sym)
+		}
+	}
+	slices.Sort(stale)
+	if latest == "" {
+		return nil, stale
+	}
+	return &latest, stale
+}
+
+func allocations(mark appraisal, assets map[string]asset, prefs c.StockPrefs) (c.List[c.StockAllocation], c.List[c.ConcentrationWarning]) {
 	var all c.List[c.StockAllocation]
 	var warnings c.List[c.ConcentrationWarning]
 	if mark.net == nil || !mark.net.IsPositive() {
@@ -239,7 +313,6 @@ func allocations(mark appraisal, assets map[string]asset) (c.List[c.StockAllocat
 	}
 	// Each denominator is total net worth. Include cash as its own asset class.
 	amounts := map[string]decimal.Decimal{"CASH": mark.net.Sub(mark.market.Decimal)}
-	limit := decimal.NewFromInt(15)
 	for sym, v := range mark.bySymbol {
 		name := assets[sym].name
 		if name == "" {
@@ -252,8 +325,12 @@ func allocations(mark appraisal, assets map[string]asset) (c.List[c.StockAllocat
 			cls = "STOCK"
 		}
 		amounts[cls] = amounts[cls].Add(v)
-		if weight.GreaterThan(limit) {
-			warnings = append(warnings, c.ConcentrationWarning{Symbol: sym, WeightPct: weight, ThresholdPct: dec(limit)})
+		limit := prefs.ConcentrationPct
+		if cls == string(c.AssetClassEtf) {
+			limit = prefs.ETFConcentrationPct
+		}
+		if limit != nil && weight.GreaterThan(limit.Decimal) {
+			warnings = append(warnings, c.ConcentrationWarning{Symbol: sym, WeightPct: weight, ThresholdPct: *limit})
 		}
 	}
 	for cls, v := range amounts {
@@ -308,8 +385,19 @@ func (s service) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	end := report.current
 	a := report.mark
-	alloc, warn := allocations(a, snap.assets)
+	alloc, warn := allocations(a, snap.assets, snap.prefs)
 	v := c.StockOverview{Currency: "USD", NetWorth: a.net, MarketValue: a.market, Cash: dec(end.cash), RealizedPnL: dec(end.realized.Sub(report.start.realized)), UnrealizedPnL: a.unrealized, DayPnL: report.dayPnL, Equity: report.equity, Allocations: alloc, Warnings: warn, MissingQuoteSymbols: a.missing}
+	x := report.attribution()
+	basis := zero()
+	for _, p := range end.open {
+		basis = basis.Add(p.basis)
+	}
+	v.CostBasis, v.NetDeposits, v.UnrealizedChange = ptr(basis), x.NetDeposits, x.UnrealizedChange
+	v.Income = dec(x.NetDividends.Add(x.Interest.Decimal))
+	v.Costs = dec(x.OtherFees.Add(x.Taxes.Decimal))
+	v.TWR, v.MaxDrawdownPct = report.twr, report.maxDrawdown
+	v.DayPnLDate, v.DayPnLBaseDate = report.dayDate, report.dayBase
+	v.QuoteAsOf, v.StaleQuoteSymbols = quoteFreshness(end, snap.quotes)
 	if a.net != nil {
 		v.CashPct = pct(end.cash, a.net.Decimal)
 	}
@@ -328,7 +416,7 @@ func (s service) performance(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	out := report.performance(r.Context())
+	out := report.performance(r.Context(), snap.prefs)
 	c.WriteJSON(w, 200, out)
 }
 

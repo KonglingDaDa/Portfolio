@@ -38,12 +38,13 @@ type position struct {
 	qty, basis, realized, soldBasis, dividends decimal.Decimal
 	splits                                     []split
 	traded                                     bool
+	firstOpened, lastActivity, lastSale        time.Time
 }
 type ledger struct {
-	positions, open                                            map[positionKey]*position
-	fills                                                      map[string]fill
-	serial                                                     int
-	cash, external, realized, dividends, fees, taxes, interest decimal.Decimal
+	positions, open                                                            map[positionKey]*position
+	fills                                                                      map[string]fill
+	serial                                                                     int
+	cash, external, realized, dividends, tradeFees, otherFees, taxes, interest decimal.Decimal
 }
 
 func newLedger() *ledger {
@@ -65,7 +66,9 @@ func external(a c.StockActivity) bool {
 // actual cash paid, while SELL realizes net cash received less consumed basis.
 // A combined zero-cash DRIP implicitly receives and reinvests its dividend;
 // the two legs cancel in cash and create one independently tracked lot.
-func (l *ledger) apply(a c.StockActivity) error {
+func (l *ledger) apply(a c.StockActivity) error { return l.applyWithLots(a, nil) }
+
+func (l *ledger) applyWithLots(a c.StockActivity, lots *c.List[c.StockLotUse]) error {
 	l.serial++
 	net := a.NetAmount.Decimal
 	if external(a) {
@@ -74,17 +77,21 @@ func (l *ledger) apply(a c.StockActivity) error {
 		return nil
 	}
 	l.cash = l.cash.Add(net)
-	l.fees = l.fees.Add(a.Fee.Decimal)
 	var p *position
 	key := positionKey{account: a.AccountID}
 	if a.Symbol != nil {
 		key.symbol = *a.Symbol
 		p = l.get(key)
+		p.lastActivity = a.OccurredAt
 	}
 	switch a.ActivityType {
 	case c.StockActivityTypeBuy, c.StockActivityTypeDrip:
 		if p == nil || a.Qty == nil || a.Price == nil {
 			return fmt.Errorf("missing buy fields in %s", a.ID)
+		}
+		l.tradeFees = l.tradeFees.Add(a.Fee.Decimal)
+		if !p.traded {
+			p.firstOpened = a.OccurredAt
 		}
 		basis := net.Neg()
 		if a.ActivityType == c.StockActivityTypeDrip && net.IsZero() {
@@ -107,7 +114,9 @@ func (l *ledger) apply(a c.StockActivity) error {
 		if qty.GreaterThan(p.qty) {
 			return inventoryError{a.ID, key.symbol, a.AccountID, qty, p.qty}
 		}
-		consumed := p.consume(qty)
+		l.tradeFees = l.tradeFees.Add(a.Fee.Decimal)
+		p.lastSale = a.OccurredAt
+		consumed := p.consume(qty, lots)
 		pnl := net.Sub(consumed)
 		p.realized = p.realized.Add(pnl)
 		p.soldBasis = p.soldBasis.Add(consumed)
@@ -128,7 +137,7 @@ func (l *ledger) apply(a c.StockActivity) error {
 		p.dividends = p.dividends.Add(net)
 		l.dividends = l.dividends.Add(net)
 	case c.StockActivityTypeFee:
-		l.fees = l.fees.Sub(net)
+		l.otherFees = l.otherFees.Sub(net)
 	case c.StockActivityTypeTax:
 		l.taxes = l.taxes.Sub(net)
 	case c.StockActivityTypeInterest:
@@ -146,11 +155,17 @@ func (p *position) adjustSplit(s split) {
 		lot.original = lot.original.Mul(s.ratio)
 	}
 }
-func (p *position) consume(qty decimal.Decimal) decimal.Decimal {
+func (p *position) consume(qty decimal.Decimal, uses *c.List[c.StockLotUse]) decimal.Decimal {
+	record := func(l *lot, qty, cost decimal.Decimal) {
+		if uses != nil {
+			*uses = append(*uses, c.StockLotUse{LotID: l.id, OpenedAt: l.opened, Qty: dec(qty), CostBasis: dec(cost)})
+		}
+	}
 	remaining, used := qty, zero()
 	for remaining.IsPositive() {
 		lot := p.lots[p.head]
 		if remaining.GreaterThanOrEqual(lot.remaining) {
+			record(lot, lot.remaining, lot.basis)
 			remaining = remaining.Sub(lot.remaining)
 			used = used.Add(lot.basis)
 			lot.remaining, lot.basis = zero(), zero()
@@ -161,6 +176,7 @@ func (p *position) consume(qty decimal.Decimal) decimal.Decimal {
 		// takes all residual basis rather than multiplying a rounded unit price.
 		cost := div(lot.basis.Mul(remaining), lot.remaining)
 		cost = decimal.Min(cost, lot.basis)
+		record(lot, remaining, cost)
 		lot.remaining = lot.remaining.Sub(remaining)
 		lot.basis = lot.basis.Sub(cost)
 		used = used.Add(cost)
@@ -196,13 +212,16 @@ func (p *position) price(cached *c.StockQuote, last fill) *c.Decimal {
 }
 func (p *position) holding(k positionKey, asset asset, quote *c.StockQuote, last fill, plan *c.StockPositionPlan) c.HoldingPosition {
 	out := c.HoldingPosition{AccountID: k.account, Symbol: k.symbol, Name: asset.name, Status: c.HoldingStatusClosed, Qty: dec(p.qty), CostBasis: dec(p.basis), RealizedPnL: dec(p.realized), RealizedPct: pct(p.realized, p.soldBasis), NetDividends: dec(p.dividends), Plan: plan}
+	out.FirstOpenedAt = &p.firstOpened
 	if p.qty.IsZero() {
+		out.LastActivityAt = &p.lastSale
 		for _, lot := range p.lots {
 			out.Lots = append(out.Lots, lot.dto())
 		}
 		return out
 	}
 	out.Status = c.HoldingStatusOpen
+	out.LastActivityAt = &p.lastActivity
 	out.AvgCost = ptr(div(p.basis, p.qty))
 	price := p.price(quote, last)
 	out.Quote, out.LatestPrice = quote, price

@@ -91,6 +91,37 @@ func TestInstrumentRulesAndPrefs(t *testing.T) {
 	exchange(t, mux, "PATCH", prefs, `{"theme":"light","invalid":true}`, 400)
 }
 
+func TestStockPrefsDefaultsValidationAndPersistence(t *testing.T) {
+	_, _, m := testLedger(t)
+	const path = "/settings/stock-prefs"
+	defaults := decode[c.StockPrefs](t, exchange(t, m, "GET", path, "", 200))
+	if defaults.Benchmark != "SPY" || defaults.ConcentrationPct == nil || defaults.ConcentrationPct.String() != "15" || defaults.ETFConcentrationPct == nil || defaults.ETFConcentrationPct.String() != "40" || defaults.RiskFreePct.String() != "4" {
+		t.Fatalf("stock defaults: %+v", defaults)
+	}
+	const valid = `{"concentration_pct":"25","etf_concentration_pct":null,"stop_alert_pct":"7","target_alert_pct":"4","cash_band_low_pct":"12","cash_band_high_pct":"30","benchmark":"QQQ","risk_free_pct":"3.5"}`
+	got := exchange(t, m, "PUT", path, valid, 200)
+	settings := decode[c.StockPrefs](t, got)
+	if settings.ETFConcentrationPct != nil || settings.Benchmark != "QQQ" || settings.CashBandLowPct.String() != "12" || settings.RiskFreePct.String() != "3.5" {
+		t.Fatalf("settings = %+v", settings)
+	}
+	for _, bad := range []string{
+		"null",
+		strings.Replace(valid, `"25"`, `"101"`, 1),
+		strings.Replace(valid, `"30"`, `"11"`, 1),
+		strings.Replace(valid, "QQQ", "VTI", 1),
+		strings.Replace(valid, `"3.5"`, "null", 1),
+		strings.Replace(valid, `"stop_alert_pct"`, `"unexpected"`, 1),
+	} {
+		exchange(t, m, "PUT", path, bad, 400)
+		if _, err := DecodeStockPrefs([]byte(bad)); err == nil {
+			t.Fatalf("stored settings accepted %s", bad)
+		}
+	}
+	if after := exchange(t, m, "GET", path, "", 200); !bytes.Equal(after, got) {
+		t.Fatalf("invalid update wrote data: %s", after)
+	}
+}
+
 func TestPatternCardAttachmentAndCRUD(t *testing.T) {
 	_, _, mux := testLedger(t)
 	const url = "/settings/pattern-cards"

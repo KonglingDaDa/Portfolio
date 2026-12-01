@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import http.client
+import io
 import json
 import math
 import random
 import struct
 import urllib.parse
 import zlib
+from collections import defaultdict
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
 FONT_5X7: dict[str, list[str]] = {
@@ -178,10 +182,13 @@ def render_chart_png_bytes(
 
 class Client:
     def __init__(self, base_url: str) -> None:
-        if not base_url.startswith(("http://127.0.0.1:", "http://localhost:")):
-            raise ValueError("Demo seeder only connects to local loopback Portfolio instances")
         parsed = urllib.parse.urlsplit(base_url.rstrip("/"))
-        self.host = parsed.hostname or "127.0.0.1"
+        if (
+            parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost")
+            or parsed.username is not None or parsed.path or parsed.query or parsed.fragment
+        ):
+            raise ValueError("Demo seeder only connects to local loopback Portfolio instances")
+        self.host = parsed.hostname
         self.port = parsed.port or 8791
         self.origin = f"http://{self.host}:{self.port}"
 
@@ -311,12 +318,7 @@ def qty_note(qin: list[int]) -> str:
     return f"{qin[0]} 手"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default="http://127.0.0.1:8791")
-    args = parser.parse_args()
-
-    cli = Client(args.base_url)
+def seed_intraday(cli: Client) -> None:
     existing = cli.request("GET", "/intraday/trades?limit=1")
     if int(existing["total"]) > 0:
         print(f"Ledger already has {existing['total']} intraday trades; skipping duplicate seed.")
@@ -1126,55 +1128,6 @@ def main() -> None:
             "execution_legs": build_scaled_legs(t0, 38, dirc, 69.20, round(69.20 + sgn * (0.85 if win else -0.42), 2), 2.40, [1, 1], [1, 1], winning_scale=win),
         })
 
-    # Realistic US stock portfolio (acc_us_main) across 2026-06 -> 2026-11
-    acc_main = "acc_us_main"
-    stock_acts = [
-        ("DEPOSIT", None, "2026-06-02T13:30:00Z", None, None, "0", "100000.00", None, "初始美股长波段本金转入"),
-        ("BUY", "SPY", "2026-06-05T14:00:00Z", "40", "530.00", "2.00", "-21202.00", None, "建立标普 500 核心底仓"),
-        ("BUY", "QQQ", "2026-06-10T14:15:00Z", "35", "465.00", "2.00", "-16277.00", None, "建立纳指 100 科技底仓"),
-        ("BUY", "NVDA", "2026-06-18T14:30:10Z", "12", "1180.00", "2.50", "-14162.50", None, "NVDA 拆股前首笔建仓 (Lot 1)"),
-        ("SPLIT", "NVDA", "2026-07-01T13:30:00Z", None, None, "0", "0", "10", "NVDA 1 拆 10 拆股事件（持仓自动变为 120 股，均价降至 $118.02）"),
-        ("BUY", "NVDA", "2026-08-08T15:00:25Z", "80", "106.50", "1.80", "-8521.80", None, "8 月回调逢低加仓 NVDA (Lot 2)"),
-        ("BUY", "AAPL", "2026-07-15T14:20:00Z", "70", "218.00", "1.50", "-15261.50", None, "Apple AI 换机周期配置"),
-        ("BUY", "MSFT", "2026-08-19T14:40:00Z", "35", "415.00", "1.50", "-14526.50", None, "微软云计算核心仓"),
-        ("BUY", "AMD", "2026-09-04T14:10:00Z", "90", "142.00", "2.00", "-12782.00", None, "AMD 波段试单买入"),
-        ("DEPOSIT", None, "2026-09-15T13:30:00Z", None, None, "0", "20000.00", None, "Q3 追加投资资金"),
-        ("DIVIDEND", "SPY", "2026-09-30T16:00:00Z", None, None, "0", "72.40", None, "SPY Q3 季度现金分红"),
-        ("DIVIDEND", "AAPL", "2026-10-08T16:00:00Z", None, None, "0", "38.50", None, "AAPL 季度分红"),
-        ("TAX", "AAPL", "2026-10-08T16:00:05Z", None, None, "0", "-3.85", None, "美股股息 10% 预扣税"),
-        ("SELL", "AMD", "2026-10-21T15:30:00Z", "90", "164.50", "2.00", "14803.00", None, "AMD 波段止盈清仓（实现净利 +$2,021.00，进入已清仓历史）"),
-        ("SELL", "NVDA", "2026-11-06T15:10:00Z", "40", "146.00", "1.60", "5838.40", None, "NVDA 高位减仓 40 股锁定部分利润（FIFO 优先扣减 Lot 1）"),
-        ("BUY", "META", "2026-11-12T14:50:00Z", "25", "582.00", "1.50", "-14551.50", None, "新开 META 广告与 AI 应用仓位"),
-        ("DIVIDEND", "MSFT", "2026-11-19T16:00:00Z", None, None, "0", "57.75", None, "MSFT 季度股息到账"),
-        ("INTEREST", None, "2026-11-28T17:00:00Z", None, None, "0", "142.80", None, "闲置美元现金管理月度利息"),
-    ]
-    for act_type, sym, occ, qty_s, px_s, fee_s, net_s, ratio_s, note in stock_acts:
-        cli.request("POST", "/stocks/activities", {
-            "account_id": acc_main, "symbol": sym, "activity_type": act_type,
-            "occurred_at": occ, "qty": qty_s, "price": px_s, "fee": fee_s,
-            "net_amount": net_s, "split_ratio": ratio_s, "notes_md": note,
-        })
-
-    for sym, close_px in [
-        ("SPY", "603.50"), ("QQQ", "518.40"), ("NVDA", "148.80"),
-        ("AAPL", "237.60"), ("MSFT", "438.20"), ("META", "614.50"), ("AMD", "158.00"),
-    ]:
-        cli.request("PUT", f"/stocks/quotes/{sym}", {
-            "quote_date": "2026-11-30", "close_price": close_px, "currency": "USD",
-        })
-
-    for sym, sp, tp, note in [
-        ("NVDA", "132.00", "175.00", "AI 算力龙头核心持仓，跌破 50 日均线减半，目标看财报后新高"),
-        ("AAPL", "218.00", "260.00", "稳健底仓，回踩前高平台不破持有"),
-        ("MSFT", "405.00", "480.00", "企业级 Copilot 商业化兑现跟踪"),
-        ("META", "548.00", "680.00", "估值性价比最优大科技标的"),
-        ("SPY", "575.00", "640.00", "美股大盘压舱石"),
-        ("QQQ", "488.00", "565.00", "纳指趋势跟踪仓"),
-    ]:
-        cli.request("PUT", f"/stocks/accounts/{acc_main}/position-plans/{sym}", {
-            "stop_price": sp, "target_price": tp, "notes_md": note,
-        })
-
     ov = cli.request("GET", "/analytics/overview?unit=R")
     ov_usd = cli.request("GET", "/analytics/overview?unit=%24")
     d30 = cli.request("GET", f"/journal/workbooks/{wb_main}/days/2026-11-30")
@@ -1190,6 +1143,308 @@ def main() -> None:
         "nov24_trades": len(d24["trades"]),
         "nov24_legs": sum(len(t["executions"]) for t in d24["trades"]),
     }, ensure_ascii=False, indent=2))
+
+
+DEMO_START = dt.date(2026, 3, 31)
+DEMO_END = dt.date(2026, 11, 30)
+DEMO_SPLIT = dt.date(2026, 6, 10)
+DEMO_HOLIDAYS = {dt.date(2026, m, d) for m, d in [(4, 3), (5, 25), (6, 19), (7, 3), (9, 7), (11, 26)]}
+DEMO_MAIN = "美股主账户"
+DEMO_DCA = "长期定投账户"
+CENT = Decimal("0.01")
+FRACTION = Decimal("0.0001")
+FILL_FEE = Decimal("1.00")
+
+DEMO_WAYPOINTS = {
+    "SPY": "03-31 523.0|04-17 495.2|04-30 501.0|05-29 527.4|06-30 544.2|07-15 564.9|07-31 550.8|08-05 517.4|08-31 563.7|09-30 573.8|10-30 568.6|11-30 603.5",
+    "QQQ": "03-31 444.0|04-17 414.6|04-30 425.4|05-29 450.7|06-30 479.1|07-10 502.0|07-31 470.0|08-05 436.0|08-31 476.3|09-30 488.1|10-30 483.9|11-30 518.4",
+    "NVDA": "03-31 90.3|04-17 76.2|04-30 86.4|05-29 109.6|06-17 135.6|06-30 123.5|07-31 117.0|08-07 98.9|08-31 119.4|09-30 121.4|10-30 132.8|11-20 146.7|11-30 148.8",
+    "AAPL": "03-31 171.5|04-17 165.0|04-30 170.3|05-29 192.3|06-30 210.6|07-15 234.4|07-31 222.1|08-05 209.3|08-31 229.0|09-30 233.0|10-30 225.9|11-30 237.6",
+    "MSFT": "03-31 420.7|04-17 399.1|04-30 389.3|05-29 415.1|06-30 446.9|07-08 467.6|07-31 418.4|08-05 395.2|08-31 417.1|09-30 430.3|10-30 406.4|11-30 438.2",
+    "META": "03-31 485.6|04-22 496.0|04-24 441.4|04-30 430.2|05-29 466.8|06-30 504.2|07-08 539.9|07-31 474.8|08-05 475.7|08-31 521.3|09-30 572.4|10-30 567.6|11-30 614.5",
+    "AMZN": "03-31 180.4|04-17 174.6|04-30 175.0|05-29 176.4|06-30 193.3|07-08 199.3|07-31 186.9|08-05 161.0|08-31 178.5|09-30 186.3|10-30 186.4|11-30 207.4",
+    "GOOGL": "03-31 150.9|04-17 155.7|04-24 171.9|04-30 162.8|05-29 172.5|06-30 182.2|07-10 191.2|07-31 171.5|08-05 158.3|08-31 163.4|09-09 148.7|09-30 165.9|10-30 171.1|11-30 168.9",
+    "AVGO": "03-31 132.6|04-17 122.0|04-30 130.0|05-29 140.8|06-17 172.0|06-30 160.6|07-31 160.4|08-05 142.0|08-31 162.4|09-30 172.5|10-30 169.0|11-30 162.1",
+    "TSLA": "03-31 175.8|04-17 147.1|04-30 183.3|05-29 178.1|06-30 197.9|07-10 263.3|07-31 232.1|08-05 198.9|08-31 214.1|09-30 261.6|10-30 249.9|11-30 345.2",
+}
+DEMO_VOL = {"SPY": .009, "QQQ": .012, "NVDA": .03, "AAPL": .015, "MSFT": .014, "META": .02, "AMZN": .019, "GOOGL": .018, "AVGO": .026, "TSLA": .035}
+DEMO_BETA = {"SPY": 1, "QQQ": .95, "NVDA": .7, "AAPL": .6, "MSFT": .65, "META": .6, "AMZN": .65, "GOOGL": .6, "AVGO": .65, "TSLA": .5}
+
+DEMO_MAIN_PLAN = [
+    ("04-01", "DEPOSIT", None, None, 150000), ("04-01", "BUY", "SPY", 100, None), ("04-02", "BUY", "QQQ", 50, None),
+    ("04-08", "BUY", "MSFT", 30, None), ("04-15", "BUY", "AAPL", 60, None), ("04-17", "BUY", "AAPL", 40, None),
+    ("04-22", "BUY", "NVDA", 15, None), ("04-29", "BUY", "GOOGL", 80, None), ("05-01", "BUY", "AMZN", 70, None),
+    ("05-20", "BUY", "META", 15, None), ("06-01", "DEPOSIT", None, None, 25000), ("06-03", "BUY", "NVDA", 8, None),
+    ("06-10", "SPLIT", "NVDA", 10, None), ("07-08", "BUY", "TSLA", 40, None), ("07-13", "SELL", "NVDA", 50, None),
+    ("08-05", "SELL", "TSLA", 40, None), ("08-06", "BUY", "NVDA", 80, None), ("08-07", "BUY", "AMZN", 30, None),
+    ("08-14", "BUY", "AVGO", 50, None), ("09-01", "DEPOSIT", None, None, 25000), ("09-03", "BUY", "MSFT", 15, None),
+    ("09-11", "BUY", "GOOGL", 40, None), ("10-15", "WITHDRAWAL", None, None, -10000), ("10-21", "SELL", "AAPL", 50, None),
+    ("11-06", "SELL", "GOOGL", 40, None), ("11-12", "BUY", "META", 8, None), ("11-16", "BUY", "AVGO", 20, None),
+    ("11-20", "BUY", "QQQ", 10, None),
+]
+DEMO_DIVIDENDS = {  # pay date: (sym, per-share gross); 10% withholding recorded as TAX
+    "04-30": ("SPY", 1.59), "05-15": ("AAPL", .25), "06-12": ("MSFT", .75), "06-17": ("GOOGL", .20), "06-26": ("META", .50),
+    "06-30": ("QQQ", .76), "07-31": ("SPY", 1.76), "08-14b": ("AAPL", .25), "09-11b": ("MSFT", .83),
+    "09-16": ("GOOGL", .20), "09-25": ("META", .50), "09-30": ("QQQ", .68), "09-30b": ("AVGO", .59),
+    "11-13": ("AAPL", .26),
+}
+
+DEMO_PLANS = {
+    "NVDA": ("128", "175", "算力底仓。拆股后按新股本设价，控制单票集中度。"),
+    "AMZN": ("199", "230", "云服务与零售利润率改善。跌回支撑就减仓。"),
+    "META": ("560", "625", "跟踪广告利润与资本开支，接近目标分批兑现。"),
+    "AAPL": ("215", "260", "分批建仓；以换机需求和服务收入为观察线。"),
+    "MSFT": ("405", "480", "跟踪云业务增长及企业软件续费。"),
+    "GOOGL": ("155", "195", "观察搜索份额及云服务利润，保留回撤加仓余地。"),
+    "SPY": ("560", "640", "美股大盘核心配置，按目标带再平衡。"),
+    "QQQ": ("480", "560", "成长配置，留意与个股持仓的行业重叠。"),
+    "AVGO": (None, None, "观察网络设备需求；暂不设置价格线。"),
+}
+
+
+def demo_day(month_day: str) -> dt.date:
+    return dt.date.fromisoformat(f"2026-{month_day}")
+
+
+def demo_prices(days: list[dt.date]) -> dict[str, dict[dt.date, Decimal]]:
+    """Pin log prices to waypoints with a deterministic correlated Brownian bridge."""
+    rng = random.Random(20261130)
+    market = [rng.gauss(0, 1) for _ in days]
+    ix = {day: i for i, day in enumerate(days)}
+    prices = {}
+    for sym, waypoints in DEMO_WAYPOINTS.items():
+        points = [(ix[demo_day(day)], math.log(float(px))) for day, px in (p.split() for p in waypoints.split("|"))]
+        beta, vol = DEMO_BETA[sym], DEMO_VOL[sym] * 0.5
+        independent = math.sqrt(1 - beta * beta)
+        path = {}
+        for (i0, x0), (i1, x1) in zip(points[:-1], points[1:], strict=True):
+            walk = [0.0]
+            for i in range(i0 + 1, i1 + 1):
+                walk.append(walk[-1] + vol * (beta * market[i] + independent * rng.gauss(0, 1)))
+            for j, noise in enumerate(walk):
+                t = j / (i1 - i0)
+                day = days[i0 + j]
+                close = Decimal(f"{math.exp(x0 + (x1 - x0) * t + noise - t * walk[-1]):.2f}")
+                path[day] = close * 10 if sym == "NVDA" and day < DEMO_SPLIT else close
+        prices[sym] = path
+    return prices
+
+
+def money(x: Decimal) -> Decimal:
+    return x.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+class DemoStockLedger:
+    def __init__(self, prices: dict[str, dict[dt.date, Decimal]]) -> None:
+        self.prices = prices
+        self.rng = random.Random(20261201)
+        self.qty: dict[str, Decimal] = defaultdict(Decimal)
+        self.cash = Decimal(0)
+        self.rows: list[dict[str, Any]] = []
+
+    def add(
+        self, day: dt.date, kind: str, net: Decimal, note: str, *, hour: int = 15, seconds: int = 0,
+        sym: str | None = None, qty: Decimal | None = None, px: Decimal | None = None,
+        fee: Decimal = Decimal(0), ratio: Decimal | None = None,
+    ) -> None:
+        when = dt.datetime.combine(day, dt.time(hour), tzinfo=dt.UTC) + dt.timedelta(seconds=seconds)
+        self.cash += net
+        assert self.cash >= 0, (day, kind, self.cash)
+        if kind == "SPLIT" and sym and ratio is not None:
+            self.qty[sym] *= ratio
+        if sym and qty is not None:
+            self.qty[sym] += -qty if kind == "SELL" else qty
+            assert self.qty[sym] >= 0, (day, sym, self.qty[sym])
+        self.rows.append({
+            "symbol": sym, "activity_type": kind, "occurred_at": iso_z(when),
+            "qty": None if qty is None else str(qty), "price": None if px is None else str(px),
+            "fee": str(fee), "net_amount": str(net), "split_ratio": None if ratio is None else str(ratio), "notes_md": note,
+        })
+
+    def trade(self, day: dt.date, kind: str, sym: str, qty: Decimal, note: str, *, dca: bool = False) -> None:
+        raw = self.prices[sym][day]
+        px = raw if dca else money(raw * (1 + Decimal(str(self.rng.uniform(-0.003, 0.003)))))
+        net = money(qty * px) * (1 if kind == "SELL" else -1) - FILL_FEE
+        self.add(day, kind, net, note, sym=sym, qty=qty, px=px, fee=FILL_FEE)
+
+    def drip(self, day: dt.date, sym: str, qty: Decimal, seconds: int = 0) -> None:
+        px = self.prices[sym][day]
+        self.add(day, "DRIP", Decimal(0), "股息自动再投资", hour=17, seconds=seconds, sym=sym, qty=qty, px=px)
+
+
+def demo_main_activities(days: list[dt.date], prices: dict[str, dict[dt.date, Decimal]]) -> list[dict[str, Any]]:
+    ledger = DemoStockLedger(prices)
+    plan: dict[dt.date, list[tuple[Any, ...]]] = defaultdict(list)
+    dividends: dict[dt.date, list[tuple[str, float]]] = defaultdict(list)
+    for day, *event in DEMO_MAIN_PLAN:
+        plan[demo_day(day)].append(tuple(event))
+    for label, value in DEMO_DIVIDENDS.items():
+        dividends[demo_day(label[:5])].append(value)
+    month_ends = {day.month: day for day in days if day > DEMO_START}
+    for day in days:
+        for kind, sym, qty, cash in plan[day]:
+            if kind in ("DEPOSIT", "WITHDRAWAL"):
+                ledger.add(day, kind, Decimal(cash), "组合本金转入" if cash > 0 else "季度资金调拨转出", hour=13)
+            elif kind == "SPLIT":
+                ledger.add(day, kind, Decimal(0), "NVDA 10:1 拆股，税批成本不变", sym=sym, ratio=Decimal(qty), hour=13)
+            else:
+                note = "分批建仓" if kind == "BUY" else "减仓锁定利润，按 FIFO 扣税批"
+                if sym == "TSLA":
+                    note = "动量突破试单，跌破计划价即退出" if kind == "BUY" else "跌破计划止损，按纪律清仓；不补仓"
+                ledger.trade(day, kind, sym, Decimal(qty), note)
+        for i, (sym, per_share) in enumerate(dividends[day]):
+            gross = money(ledger.qty[sym] * Decimal(str(per_share)))
+            ledger.add(day, "DIVIDEND", gross, "季度毛额股息", sym=sym, hour=17, seconds=i * 10)
+            ledger.add(day, "TAX", -money(gross / 10), "股息预扣税 10%", sym=sym, hour=17, seconds=i * 10 + 5)
+        if day == demo_day("10-30"):
+            qty = Decimal("0.3077")
+            ledger.drip(day, "SPY", qty)
+            ledger.add(day, "TAX", -money(qty * prices["SPY"][day] / 10), "再投股息预扣税 10%", sym="SPY", hour=17, seconds=5)
+        if day in (demo_day("05-15"), demo_day("08-14"), demo_day("11-13")):
+            ledger.add(day, "FEE", Decimal("-4.50"), "市场数据订阅", hour=18)
+        if month_ends.get(day.month) == day:
+            interest = money(ledger.cash * Decimal("0.045") / 12)
+            ledger.add(day, "INTEREST", interest, "闲置美元现金月息（年率 4.5%）", hour=20)
+    return ledger.rows
+
+
+def demo_dca_activities(days: list[dt.date], prices: dict[str, dict[dt.date, Decimal]]) -> list[dict[str, Any]]:
+    ledger = DemoStockLedger(prices)
+    first_days: dict[int, dt.date] = {}
+    for day in days:
+        if day > DEMO_START:
+            first_days.setdefault(day.month, day)
+    dividends = {demo_day("06-30"): ("1.68", "0.76"), demo_day("09-30"): ("1.73", "0.68")}
+    for day in days:
+        if first_days.get(day.month) == day:
+            ledger.add(day, "DEPOSIT", Decimal(3000), "月初定投本金", hour=13)
+            for sym in ("SPY", "QQQ"):
+                # Each $1,500 budget includes the $1 fee. Round down to stay fully funded.
+                qty = ((Decimal(1500) - FILL_FEE) / prices[sym][day]).quantize(FRACTION, rounding=ROUND_DOWN)
+                ledger.trade(day, "BUY", sym, qty, "月初等额定投，买入小数股", dca=True)
+        if day in dividends:
+            for i, (sym, per_share) in enumerate(zip(("SPY", "QQQ"), dividends[day], strict=True)):
+                qty = (ledger.qty[sym] * Decimal(per_share) / prices[sym][day]).quantize(FRACTION, rounding=ROUND_HALF_UP)
+                ledger.drip(day, sym, qty, i * 5)
+    return ledger.rows
+
+
+def seed_stocks(cli: Client, reset: bool) -> None:
+    if cli.request("GET", "/intraday/trades?limit=1")["total"] != 197:
+        raise RuntimeError("Expected the 197-trade demo ledger; refusing to modify stock accounts")
+    day_span = (DEMO_START + dt.timedelta(days=n) for n in range((DEMO_END - DEMO_START).days + 1))
+    days = [d for d in day_span if d.weekday() < 5 and d not in DEMO_HOLIDAYS]
+    assert len(days) == 169
+    prices = demo_prices(days)
+    plans = {DEMO_MAIN: demo_main_activities(days, prices), DEMO_DCA: demo_dca_activities(days, prices)}
+    accounts: dict[str, str] = {}
+    existing: dict[str, list[dict[str, Any]]] = {}
+    for account in cli.request("GET", "/stocks/accounts"):
+        name = account["name"]
+        if name not in plans:
+            continue
+        if account["is_archived"] or name in accounts or (name == DEMO_MAIN and account["id"] != "acc_us_main"):
+            raise RuntimeError(f"Expected one active demo account named {name!r}")
+        key = account["id"]
+        accounts[name] = key
+        existing[name] = cli.request("GET", f"/stocks/activities?account_id={key}")["activities"]
+    if DEMO_MAIN not in accounts:
+        raise RuntimeError(f"Expected seeded account acc_us_main named {DEMO_MAIN!r}")
+    if not reset and any(existing.values()):
+        verify_stock_demo(cli, accounts)
+        print("Stock demo already seeded; no writes performed.")
+        return
+    if reset:
+        for activities in existing.values():
+            # The endpoint orders by occurred_at, created_at and ID descending.
+            for row in activities:
+                cli.request("DELETE", f"/stocks/activities/{row['id']}")
+    if DEMO_DCA not in accounts:
+        account = cli.request("POST", "/stocks/accounts", {"name": DEMO_DCA, "currency": "USD", "is_archived": False})
+        accounts[DEMO_DCA] = account["id"]
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(("date", "symbol", "close"))
+    writer.writerows((day.isoformat(), sym, px) for sym, path in prices.items() for day, px in sorted(path.items()))
+    imported = cli.request("POST", "/stocks/quotes/import", {"filename": "stock-demo-2026.csv", "csv": buf.getvalue()})
+    assert not imported["issues"] and imported["rows"] == imported["upserted"] + imported["kept_manual"] == 1690, imported
+    names = {
+        "AMZN": "Amazon.com", "GOOGL": "Alphabet A", "AVGO": "Broadcom", "TSLA": "Tesla",
+        "META": "Meta Platforms", "MSFT": "Microsoft", "AMD": "Advanced Micro Devices",
+    }
+    instruments = {i["symbol"]: i for i in cli.request("GET", "/settings/instruments")}
+    for sym, name in names.items():
+        if sym not in instruments:
+            cli.request("POST", "/settings/instruments", {
+                "symbol": sym, "name": name, "asset_class": "STOCK", "root_symbol": sym, "multiplier": "1",
+                "tick_size": "0.01", "default_fee_per_unit": "0", "currency": "USD", "is_active": True,
+            })
+        elif instruments[sym]["name"] != name:
+            fields = {k: v for k, v in instruments[sym].items() if k != "created_at"}
+            cli.request("PUT", f"/settings/instruments/{sym}", {**fields, "name": name})
+    for name, rows in plans.items():
+        for row in rows:
+            cli.request("POST", "/stocks/activities", {**row, "account_id": accounts[name]})
+    for sym, (stop, target, thesis) in DEMO_PLANS.items():
+        cli.request("PUT", f"/stocks/accounts/{accounts[DEMO_MAIN]}/position-plans/{sym}", {
+            "stop_price": stop, "target_price": target, "notes_md": thesis,
+        })
+    verify_stock_demo(cli, accounts)
+    print(f"Stock demo rows: {len(plans[DEMO_MAIN])} main, {len(plans[DEMO_DCA])} DCA; "
+          f"{imported['upserted']} imported closes, {imported['kept_manual']} manual closes preserved.")
+
+
+def verify_stock_demo(cli: Client, accounts: dict[str, str]) -> None:
+    assert cli.request("GET", "/intraday/trades?limit=1")["total"] == 197, "Expected 197 unchanged intraday trades"
+    main = accounts[DEMO_MAIN]
+    assert DEMO_DCA in accounts, "Existing stock data is not the eight-month demo: rerun with --reset-stocks"
+    scope = f"account_id={main}&date_from=2026-04-01&date_to={DEMO_END}"
+    overview = cli.request("GET", f"/stocks/overview?{scope}")
+    equity = overview["equity"]
+    assert len(equity) >= 165 and all(p["spy_return_pct"] is not None for p in equity[1:]), "Incomplete daily equity/benchmark"
+    perf = cli.request("GET", f"/stocks/performance?{scope}")
+    months = perf["monthly_returns"]
+    assert [m["month"] for m in months] == [f"2026-{m:02d}" for m in range(4, 12)], "Incorrect month coverage"
+    assert all(m["return_pct"] is not None for m in months) and sum(Decimal(m["return_pct"]) < 0 for m in months) >= 2, months
+    twr, drawdown = Decimal(perf["twr"]), Decimal(perf["max_drawdown_pct"])
+    assert 18 <= twr <= 32 and 6 <= drawdown <= 16, (twr, drawdown)
+    a = perf["attribution"]
+    with localcontext() as ctx:
+        ctx.prec = 64
+        reconstructed = sum(Decimal(a[k]) for k in (
+            "start_value", "net_deposits", "realized_pnl", "unrealized_change", "net_dividends", "interest",
+        )) - Decimal(a["other_fees"]) - Decimal(a["taxes"])
+        assert reconstructed == Decimal(a["end_value"]), f"Attribution residual: {reconstructed - Decimal(a['end_value'])}"
+    holdings = cli.request("GET", f"/stocks/holdings?status=OPEN&account_id={main}")
+    opened = {p["symbol"]: p for p in holdings}
+    assert len(holdings) == len(opened) == 9 and set(opened) == set(DEMO_PLANS), opened.keys()
+    closed = cli.request("GET", f"/stocks/holdings?status=CLOSED&account_id={main}")
+    assert any(p["symbol"] == "TSLA" and Decimal(p["realized_pnl"]) < 0 for p in closed), closed
+    assert {w["symbol"] for w in overview["warnings"]} == {"NVDA"}, overview["warnings"]
+    assert 0 < Decimal(opened["AMZN"]["stop_distance_pct"]) < 5, opened["AMZN"]["stop_distance_pct"]
+    assert 0 < Decimal(opened["META"]["target_distance_pct"]) < 3, opened["META"]["target_distance_pct"]
+    merged = cli.request("GET", "/stocks/holdings?status=OPEN")
+    dca = [p for p in merged if p["account_id"] == accounts[DEMO_DCA]]
+    assert len(dca) == 2 and {p["symbol"] for p in dca} == {"SPY", "QQQ"}, dca
+    assert all(Decimal(p["qty"]) % 1 != 0 for p in dca), dca
+    quotes = cli.request("GET", f"/stocks/quotes?symbols=NVDA,SPY&date_from={DEMO_START}&date_to={DEMO_END}&adjust=splits")
+    assert len(quotes) == 338 and Decimal(quotes[0]["close_price"]) == Decimal("903.00"), "Missing quote history"
+    assert quotes[0]["symbol"] == "NVDA" and Decimal(quotes[0]["adjusted_close"]) == Decimal("90.30"), "Bad split normalization"
+    print(f"Stock self-check passed: {len(equity)} equity points, {len(months)} months, TWR {twr:.2f}%, "
+          f"drawdown {drawdown:.2f}%, zero attribution residual; intraday total 197.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8791")
+    parser.add_argument("--stocks-only", action="store_true", help="Do not write any intraday data")
+    parser.add_argument("--reset-stocks", action="store_true", help="Replace activities of the two named stock demo accounts")
+    args = parser.parse_args()
+    cli = Client(args.base_url)
+    if not args.stocks_only:
+        seed_intraday(cli)
+    seed_stocks(cli, args.reset_stocks)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ func RegisterRoutes(mux *http.ServeMux, database *sql.DB, stateDir string) {
 		"PUT /instruments/{symbol}": updateInstrument, "DELETE /instruments/{symbol}": deleteInstrument,
 		"GET /red-lines": getRedLines, "PUT /red-lines": putRedLines,
 		"GET /app-prefs": getPrefs, "PATCH /app-prefs": patchPrefs,
+		"GET /stock-prefs": getStockPrefs, "PUT /stock-prefs": putStockPrefs,
 		"GET /pattern-cards": listPatternCards, "POST /pattern-cards": createPatternCard,
 		"PUT /pattern-cards/{id}": updatePatternCard, "DELETE /pattern-cards/{id}": deletePatternCard,
 	} {

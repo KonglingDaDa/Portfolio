@@ -280,6 +280,10 @@ func TestRestoreRejectsInvalidArchives(t *testing.T) {
 			alterSnapshot(t, files, "INSERT INTO stock_quotes(symbol,quote_date,close_price,source) VALUES ('MISSING','2026-05-05','100','MANUAL')")
 			rehashManifest(t, files)
 		}},
+		{"invalid_stock_prefs", func(files map[string][]byte) {
+			alterSnapshot(t, files, `INSERT OR REPLACE INTO app_settings(key,value_json) VALUES ('stock_prefs','{"benchmark":"BAD"}')`)
+			rehashManifest(t, files)
+		}},
 		{"legacy_with_v2_schema", func(files map[string][]byte) {
 			alterSnapshot(t, files, "PRAGMA user_version = 1")
 			var info manifest

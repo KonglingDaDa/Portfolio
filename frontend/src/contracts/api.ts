@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -87,6 +87,8 @@ export const api = {
   updateRedLines: (input: DTO.RedLines, signal?: AbortSignal) => request<DTO.RedLines>('PUT', '/settings/red-lines', input, signal),
   getAppPrefs: (signal?: AbortSignal) => request<DTO.AppPrefs>('GET', '/settings/app-prefs', undefined, signal),
   updateAppPrefs: (input: DTO.AppPrefsPatch, signal?: AbortSignal) => request<DTO.AppPrefs>('PATCH', '/settings/app-prefs', input, signal),
+  getStockPrefs: (signal?: AbortSignal) => request<DTO.StockPrefs>('GET', '/settings/stock-prefs', undefined, signal),
+  updateStockPrefs: (input: DTO.StockPrefs, signal?: AbortSignal) => request<DTO.StockPrefs>('PUT', '/settings/stock-prefs', input, signal),
   listPatternCards: (signal?: AbortSignal) => request<DTO.PatternCard[]>('GET', '/settings/pattern-cards', undefined, signal),
   createPatternCard: (input: DTO.PatternCardInput, signal?: AbortSignal) => request<DTO.PatternCard>('POST', '/settings/pattern-cards', input, signal),
   updatePatternCard: (id: string, input: DTO.PatternCardInput, signal?: AbortSignal) => request<DTO.PatternCard>('PUT', `/settings/pattern-cards/${segment(id)}`, input, signal),
@@ -134,6 +136,7 @@ export const api = {
   createStockAccount: (input: DTO.StockAccountInput, signal?: AbortSignal) => request<DTO.StockAccount>('POST', '/stocks/accounts', input, signal),
   updateStockAccount: (id: string, input: DTO.StockAccountInput, signal?: AbortSignal) => request<DTO.StockAccount>('PUT', `/stocks/accounts/${segment(id)}`, input, signal),
   listStockActivities: (filter: DTO.StockActivityFilter = {}, signal?: AbortSignal) => request<DTO.StockActivityPage>('GET', withQuery('/stocks/activities', filter), undefined, signal),
+  dryRunStockActivity: (input: DTO.StockActivityDryRunInput, signal?: AbortSignal) => request<DTO.StockActivityImpact>('POST', '/stocks/activities/dry-run', input, signal),
   createStockActivity: (input: DTO.StockActivityInput, signal?: AbortSignal) => request<DTO.StockActivity>('POST', '/stocks/activities', input, signal),
   updateStockActivity: (id: string, input: DTO.StockActivityInput, signal?: AbortSignal) => request<DTO.StockActivity>('PUT', `/stocks/activities/${segment(id)}`, input, signal),
   deleteStockActivity: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/stocks/activities/${segment(id)}`, undefined, signal, 'void'),
@@ -144,6 +147,9 @@ export const api = {
   getHoldings: (filter: DTO.HoldingFilter = {}, signal?: AbortSignal) => request<DTO.HoldingPosition[]>('GET', withQuery('/stocks/holdings', filter), undefined, signal),
   getStockOverview: (filter: DTO.StockFilter = {}, signal?: AbortSignal) => request<DTO.StockOverview>('GET', withQuery('/stocks/overview', filter), undefined, signal),
   getStockPerformance: (filter: DTO.StockFilter = {}, signal?: AbortSignal) => request<DTO.StockPerformance>('GET', withQuery('/stocks/performance', filter), undefined, signal),
+  listQuotes: (filter: DTO.StockQuoteFilter = {}, signal?: AbortSignal) => request<DTO.StockQuotePoint[]>('GET', withQuery('/stocks/quotes', filter), undefined, signal),
+  backfillQuotes: (input: DTO.QuoteBackfillRequest, signal?: AbortSignal) => request<DTO.QuoteBackfillItem[]>('POST', '/stocks/quotes/backfill', input, signal),
+  importQuotes: (input: DTO.QuoteImportInput, signal?: AbortSignal) => request<DTO.QuoteImportResult>('POST', '/stocks/quotes/import', input, signal),
   refreshQuotes: (input: DTO.QuoteRefreshRequest, signal?: AbortSignal) => request<DTO.QuoteRefresh>('POST', '/stocks/quotes/refresh', input, signal),
   updateQuote: (symbol: string, input: DTO.StockQuoteInput, signal?: AbortSignal) => request<DTO.StockQuote>('PUT', `/stocks/quotes/${segment(symbol)}`, input, signal),
   updatePositionPlan: (id: string, symbol: string, input: DTO.StockPositionPlanInput, signal?: AbortSignal) => request<DTO.StockPositionPlan>('PUT', `/stocks/accounts/${segment(id)}/position-plans/${segment(symbol)}`, input, signal),
