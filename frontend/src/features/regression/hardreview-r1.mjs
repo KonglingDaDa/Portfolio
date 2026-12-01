@@ -587,6 +587,126 @@ try {
   assert.equal(await impact.getAttribute('aria-busy'), 'false');
   console.log('PASS T07-01c: dry-run hides the stale 1-share impact while the 2-share replay is pending, then shows only the new result');
 
+  // T08-01 (a): #history is a natural page scroll. Filters and summary leave the viewport, the table header
+  // sticks to the viewport top, and the table box itself never scrolls vertically.
+  for (let i = 0; i < 30; i++) {
+    const minute = String(i).padStart(2, '0');
+    await api('POST', '/intraday/trades', {
+      mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: i % 2 ? 'SHORT' : 'LONG', opened_at: `2026-07-01T14:${minute}:00Z`,
+      trading_day: '2026-07-01', total_qty: '1', avg_entry_price: '6300', avg_exit_price: i % 2 ? '6296' : '6304', initial_stop_price: i % 2 ? '6305' : '6295',
+    });
+  }
+  await open('history');
+  const historyTable = page.locator('.ix-history-table');
+  await page.locator('tr.ix-row').nth(25).waitFor();
+  await page.waitForFunction(() => document.querySelector('.ix-history-table')?.getAttribute('data-fit') === 'true');
+  const boxModel = () => historyTable.evaluate((el) => ({ overflowY: getComputedStyle(el).overflowY, scrollH: el.scrollHeight, clientH: el.clientHeight }));
+  const box = await boxModel();
+  assert.ok(!['auto', 'scroll'].includes(box.overflowY), `history table must not be a vertical scroller: ${box.overflowY}`);
+  assert.ok(box.scrollH <= box.clientH + 1, `history table has an inner vertical scroll: ${box.scrollH} > ${box.clientH}`);
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await page.waitForFunction(() => window.scrollY >= 499);
+  for (const selector of ['.ix-history-filters', '.ix-history-summary']) {
+    const rect = await page.locator(selector).boundingBox();
+    assert.ok(rect && rect.y < 0 && rect.y + rect.height <= 0, `${selector} must scroll out above the viewport: ${JSON.stringify(rect)}`);
+  }
+  const headCell = page.locator('.ix-history-table thead th').first();
+  const stuck = await headCell.boundingBox();
+  assert.ok(stuck && Math.abs(stuck.y) <= 2, `history header must stick to the viewport top: ${JSON.stringify(stuck)}`);
+  // Opening a row whose dossier would run past the window parks the row right under the sticky header.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const lowRow = page.locator('tr.ix-row').nth(8);
+  await lowRow.locator('td').nth(1).click();
+  await page.locator('.ix-detail-row article.dz').waitFor();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('tr.ix-row.is-open');
+    const head = document.querySelector('.ix-history-table thead th');
+    if (!row || !head || window.scrollY === 0) return false;
+    return Math.abs(head.getBoundingClientRect().y) <= 2 && Math.abs(row.getBoundingClientRect().y - head.getBoundingClientRect().bottom) <= 4;
+  });
+  const dossier = await page.locator('.ix-detail-row').boundingBox();
+  assert.ok(dossier && dossier.y + dossier.height <= 1000, `the opened dossier must fit on one screen: ${JSON.stringify(dossier)}`);
+  console.log('PASS T08-01a: #history scrolls as a page, the header sticks to the viewport and an opened dossier lands fully on screen');
+
+  // T08-01 (b): topbar binary switches are one button each; any click flips the value, even on the active glyph.
+  const html = page.locator('html');
+  const themeToggle = page.locator('.topbar .pill-toggle[aria-label^="界面主题"]');
+  const unitToggle = page.locator('.topbar .pill-toggle[aria-label^="计价单位"]');
+  const clickSide = async (toggle, side) => {
+    const rect = await toggle.boundingBox();
+    assert.ok(rect, 'toggle must be visible');
+    await toggle.click({ position: { x: side === 'start' ? 8 : rect.width - 8, y: rect.height / 2 } });
+  };
+  assert.equal(await html.getAttribute('data-theme'), 'light');
+  assert.equal(await page.locator('.topbar .pill-toggle').count(), 2);
+  await clickSide(themeToggle, 'start'); // the sun half, already active in light mode
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.locator('.topbar .pill-toggle[aria-label^="界面主题"]:enabled:not([aria-busy])').waitFor();
+  await clickSide(themeToggle, 'end'); // the moon half, already active in dark mode
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  assert.equal((await api('GET', '/settings/app-prefs')).theme, 'light');
+  const unitBefore = (await api('GET', '/settings/app-prefs')).unit;
+  const activeSide = await unitToggle.getAttribute('data-active');
+  await page.locator('.topbar .pill-toggle[aria-label^="计价单位"]:enabled:not([aria-busy])').waitFor();
+  await clickSide(unitToggle, activeSide); // the highlighted unit itself
+  await page.waitForFunction((side) => document.querySelector('.topbar .pill-toggle[aria-label^="计价单位"]')?.getAttribute('data-active') !== side, activeSide);
+  assert.notEqual((await api('GET', '/settings/app-prefs')).unit, unitBefore);
+  await page.locator('.topbar .pill-toggle[aria-label^="计价单位"]:enabled:not([aria-busy])').waitFor();
+  await clickSide(unitToggle, activeSide === 'start' ? 'end' : 'start');
+  await page.waitForFunction((side) => document.querySelector('.topbar .pill-toggle[aria-label^="计价单位"]')?.getAttribute('data-active') === side, activeSide);
+  assert.equal((await api('GET', '/settings/app-prefs')).unit, unitBefore);
+  console.log('PASS T08-01b: theme and R/$ pills flip on a click anywhere, including the already-active glyph');
+
+  // T08-01 (c): native selects carry the chevron with a real end gutter; the entry direction control splits
+  // its track 50/50 and shows long green / short red.
+  for (const selector of ['.topbar select.workbook-control', '.ix-history-filters select.ix-select']) {
+    const style = await page.locator(selector).first().evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { appearance: cs.appearance, padEnd: parseFloat(cs.paddingRight), image: cs.backgroundImage };
+    });
+    assert.equal(style.appearance, 'none', `${selector} must drop the native arrow`);
+    assert.ok(style.padEnd >= 30, `${selector} needs a chevron gutter: ${style.padEnd}px`);
+    assert.ok(style.image.includes('svg'), `${selector} must draw the shared chevron`);
+  }
+  await open('entry');
+  await page.getByRole('button', { name: /QUICK/ }).click();
+  const direction = page.locator('fieldset.ix-seg[aria-label="方向"]');
+  const segment = await direction.evaluate((track) => {
+    const cs = getComputedStyle(track);
+    const inner = track.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const widths = [...track.querySelectorAll(':scope > button')].map((b) => b.getBoundingClientRect().width);
+    return { inner, widths, gap: parseFloat(cs.columnGap) || 0 };
+  });
+  assert.equal(segment.widths.length, 2);
+  assert.ok(Math.abs(segment.widths[0] - segment.widths[1]) <= 1, `long / short must be equal halves: ${segment.widths}`);
+  assert.ok(Math.abs(segment.widths[0] + segment.widths[1] + segment.gap - segment.inner) <= 1, `long / short must fill the track: ${JSON.stringify(segment)}`);
+  const tokenColor = (token) => page.evaluate((name) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, token);
+  const longButton = direction.getByRole('button', { name: /做多/ });
+  const shortButton = direction.getByRole('button', { name: /做空/ });
+  // Segments animate background-color, so wait for the settled colour instead of sampling mid-transition.
+  const settles = async (button, prop, expected) => {
+    const handle = await button.elementHandle();
+    await page.waitForFunction(({ el, key, value }) => getComputedStyle(el)[key] === value, { el: handle, key: prop, value: expected })
+      .catch(async () => assert.fail(`${prop} never became ${expected}: ${await button.evaluate((el, key) => getComputedStyle(el)[key], prop)}`));
+    await handle.dispose();
+  };
+  await longButton.click();
+  await settles(longButton, 'backgroundColor', await tokenColor('--positive'));
+  await settles(longButton, 'color', await tokenColor('--on-positive'));
+  await shortButton.click();
+  await settles(shortButton, 'backgroundColor', await tokenColor('--negative'));
+  await settles(shortButton, 'color', await tokenColor('--on-negative'));
+  await page.mouse.move(0, 0);
+  await settles(longButton, 'backgroundColor', 'rgba(0, 0, 0, 0)');
+  console.log('PASS T08-01c: selects keep a chevron gutter; #entry direction splits 50/50 with long green and short red');
+
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
 } finally {

@@ -87,7 +87,8 @@ export function IntradayFilterBar({ state, onChange, instruments, children }: {
       <div className="ix-filter-group">
         <span className="ix-filter-label">方向</span>
         <Segmented<Direction | ''> label="多空方向" size="sm" value={state.direction} onChange={(direction) => set({ direction })} options={[
-          { value: '', label: '全部' }, { value: 'LONG', label: <><ArrowUpRight size={13} aria-hidden="true" />做多</> }, { value: 'SHORT', label: <><ArrowDownRight size={13} aria-hidden="true" />做空</> },
+          { value: '', label: '全部' }, { value: 'LONG', label: <><ArrowUpRight size={13} aria-hidden="true" />做多</>, tone: 'positive' },
+          { value: 'SHORT', label: <><ArrowDownRight size={13} aria-hidden="true" />做空</>, tone: 'negative' },
         ]} />
       </div>
       {children}

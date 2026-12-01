@@ -301,7 +301,7 @@ function OpenTable({ rows, sort, onSort, ...ctx }: RowCtx & { rows: HoldingPosit
   };
   const maxWeight = Math.max(...rows.map((h) => num(h.portfolio_weight_pct) ?? 0), (limits.concentration ?? 15) * 1.25, 1);
   return (
-    <TableRegion label="当前持仓表" className="pf-table-wrap--flat pf-holdings-wrap">
+    <TableRegion label="当前持仓表" className="pf-table-wrap--flat pf-holdings-wrap" sticky>
       <table className="pf-table pf-holdings">
         <caption className="pf-sr">当前持仓，按{sortPills.find((s) => s.value === sort.key)?.label ?? '代码'}{sort.dir === 'descending' ? '降序' : '升序'}；点击行或按 → 展开档案，Shift 点击可同时展开多行</caption>
         <thead><tr>
@@ -385,7 +385,7 @@ function RowShell({ h, ctx, children }: { h: HoldingPosition; ctx: RowCtx; child
 function ClosedTable({ rows, ...ctx }: RowCtx & { rows: HoldingPosition[] }) {
   const { zen } = ctx;
   return (
-    <TableRegion label="已清仓历史表" className="pf-table-wrap--flat">
+    <TableRegion label="已清仓历史表" className="pf-table-wrap--flat pf-holdings-wrap" sticky>
       <table className="pf-table pf-holdings">
         <thead><tr>
           <th scope="col">代码 / 名称</th>

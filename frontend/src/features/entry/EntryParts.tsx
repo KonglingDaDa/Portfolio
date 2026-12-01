@@ -7,12 +7,17 @@ import { DirectionBadge, Segmented } from '../statistics/shared/ui';
 import type { LegDraft, Preview } from './preview';
 
 const qtyText = (value: string | null) => { const d = parseDec(value); return d ? toPlain(d, 4) : '0'; };
+/** The action that opens (`same`) or closes a position in `direction`; null before the first fill. */
+const legAction = (direction: Preview['direction'], same: boolean): 'BUY' | 'SELL' | null => {
+  if (!direction) return null;
+  return (direction === 'LONG') === same ? 'BUY' : 'SELL';
+};
 
 /** Remaining open quantity and the action that closes it, from the time-ordered preview. */
 export function legBalance(preview: Preview) {
   const open = parseDec(preview.openQty), closed = parseDec(preview.closeQty);
   const remaining = open && closed ? sub(open, closed) : null;
-  const closing: 'BUY' | 'SELL' | null = preview.direction === 'LONG' ? 'SELL' : preview.direction === 'SHORT' ? 'BUY' : null;
+  const closing = legAction(preview.direction, false);
   return { remaining, closing, canFlatten: Boolean(remaining && closing && sign(remaining) > 0) };
 }
 
@@ -22,7 +27,10 @@ export function LegsEditor({ legs, inst, zen, preview, onChange, onAdd, onAddAct
   onFlatten: () => void; onChain: (key: number) => void; onRemove: (key: number) => void;
 }) {
   const balance = legBalance(preview);
-  const opening = preview.direction === 'LONG' ? 'BUY' : preview.direction === 'SHORT' ? 'SELL' : null;
+  const opening = legAction(preview.direction, true);
+  let balanceState = { tone: '', text: '等待首条成交' };
+  if (balance.canFlatten) balanceState = { tone: ' is-open', text: '持仓中 · 可一键配平' };
+  else if (preview.direction) balanceState = { tone: ' is-flat', text: '已配平' };
   return (
     <section className="ix-card" aria-labelledby="ix-legs">
       <div className="ix-card-head">
@@ -52,7 +60,7 @@ export function LegsEditor({ legs, inst, zen, preview, onChange, onAdd, onAddAct
                   aria-label={`第 ${i + 1} 腿：接上一腿时间 +1 分钟`} title="接上一腿时间 +1 分钟">+1m</button>
               </span></td>
               <td><Segmented<'BUY' | 'SELL'> label={`第 ${i + 1} 腿方向`} size="sm" value={l.action} onChange={(action) => onChange(l.key, { action })}
-                options={[{ value: 'BUY', label: 'BUY' }, { value: 'SELL', label: 'SELL' }]} /></td>
+                options={[{ value: 'BUY', label: 'BUY', tone: 'positive' }, { value: 'SELL', label: 'SELL', tone: 'negative' }]} /></td>
               <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿手数`} value={l.qty} onChange={(e) => onChange(l.key, { qty: e.target.value })} /></td>
               <td><input className="ix-input ix-num-input" inputMode="decimal" aria-label={`第 ${i + 1} 腿价格`} value={l.price} onChange={(e) => onChange(l.key, { price: e.target.value })}
                 {...(i === 0 ? { 'data-first-price': '' } : {})} /></td>
@@ -63,13 +71,13 @@ export function LegsEditor({ legs, inst, zen, preview, onChange, onAdd, onAddAct
           </tbody>
         </table>
       </section>
-      <dl className={`ix-balance${balance.canFlatten ? ' is-open' : preview.direction ? ' is-flat' : ''}`} aria-label="仓位配平">
+      <dl className={`ix-balance${balanceState.tone}`} aria-label="仓位配平">
         <div><dt>方向</dt><dd>{preview.direction ? <DirectionBadge direction={preview.direction} /> : '—'}</dd></div>
         <div><dt>累计开仓</dt><dd>{qtyText(preview.openQty)} 手 <small>@ {fmtPrice(preview.avgEntry, zen)}</small></dd></div>
         <div><dt>已平仓</dt><dd>{qtyText(preview.closeQty)} 手 <small>@ {fmtPrice(preview.avgExit, zen)}</small></dd></div>
         <div><dt>剩余未平</dt><dd className={balance.canFlatten ? 'ix-warn-text' : ''}>{balance.remaining ? toPlain(balance.remaining, 4) : '0'} 手</dd></div>
         <div><dt>预估净盈亏</dt><dd className={toneClass(preview.net)}>{preview.openQty ? fmtMoney(preview.net, zen) : '—'}</dd></div>
-        <div className="ix-balance-state"><dt className="ix-visually-hidden">状态</dt><dd>{!preview.direction ? '等待首条成交' : balance.canFlatten ? '持仓中 · 可一键配平' : '已配平'}</dd></div>
+        <div className="ix-balance-state"><dt className="ix-visually-hidden">状态</dt><dd>{balanceState.text}</dd></div>
       </dl>
     </section>
   );

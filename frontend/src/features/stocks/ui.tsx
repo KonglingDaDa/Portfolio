@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Inbox, X, XCircle } from 'lucide-react';
 import { AsciiStandby } from '../../components/ascii/AsciiStandby';
+import { useStickyTableFit } from '../../components/ui/stickyTable';
 import './stocks.css';
 
 // Shared feature primitives for the stock section and the settings center.
@@ -135,9 +136,14 @@ export function Modal({ open, title, subtitle, onClose, children, size = 'md', l
   );
 }
 
-/** Keyboard-scrollable, labelled table region (sticky header lives in CSS). */
-export function TableRegion({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
-  return <div className={`pf-table-wrap${className ? ` ${className}` : ''}`} role="region" aria-label={label} tabIndex={0}>{children}</div>;
+/**
+ * Keyboard-scrollable, labelled table region (sticky header lives in CSS). `sticky` marks a main list:
+ * natural page height with a viewport-sticky header, horizontally scrollable only when it must be.
+ */
+export function TableRegion({ label, children, className, sticky = false }: { label: string; children: ReactNode; className?: string; sticky?: boolean }) {
+  const fitRef = useStickyTableFit<HTMLDivElement>();
+  return <div ref={sticky ? fitRef : undefined} className={`pf-table-wrap${sticky ? ' sticky-table' : ''}${className ? ` ${className}` : ''}`}
+    role="region" aria-label={label} tabIndex={0}>{children}</div>;
 }
 
 const prefersReduced = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

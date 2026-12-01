@@ -111,6 +111,9 @@
 .ix-submit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; font-size: .84rem; color: var(--muted); }
 .ix-submit-summary b { font-size: 1.05rem; font-weight: 650; }
 .ix-submitbar .ix-error { flex: 1 1 18rem; }
+/* Keyboard focus and scrollIntoView keep fields clear of the floating submit bar (two rows on phones). */
+:root:has(.ix-submitbar) { scroll-padding-block-end: 5.5rem; }
+@media (max-width: 48rem) { :root:has(.ix-submitbar) { scroll-padding-block-end: 9rem; } }
 .ix-saved-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; color: var(--text); }
 
 /* CSV */
@@ -136,6 +139,9 @@
 .ix-batches b { font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ix-batches small { font-size: .74rem; color: var(--quiet); }
 .ix-scroll-y { max-block-size: 26rem; }
+/* Title of a capped preview table, kept outside its scroll box so the box starts at the sticky header. */
+.ix-scroll-title { font-size: .76rem; font-weight: 600; color: var(--muted); }
+.ix-csv .ix-card > .ix-scroll-title + .ix-table-wrap { margin-block-start: .4rem; }
 .ix-csv .ix-card > .ix-table-wrap + .ix-table-wrap, .ix-csv .ix-notice + .ix-table-wrap { margin-block-start: .6rem; }
 
 @media (max-width: 72rem) { .ix-entry-grid, .ix-csv-grid { grid-template-columns: minmax(0, 1fr); } }

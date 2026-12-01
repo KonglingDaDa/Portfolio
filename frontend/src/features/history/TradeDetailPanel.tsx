@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, Check, Copy, Images, Layers, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { AttachmentLightbox } from '../../components/attachments/AttachmentLightbox';
 import { AttachmentStrip } from '../../components/attachments/AttachmentStrip';
@@ -18,15 +18,22 @@ interface Props {
   id: string; zen: boolean; workbooks: readonly Workbook[];
   onEdit: (id: string) => void; onDeleted: (id: string) => void; onOpenDay: (trade: TradeDetail) => void;
   onUpdated: (trade: TradeDetail) => void; onFilter: (patch: Record<string, string>) => void;
+  /** Called once, after the loaded dossier has rendered (the list uses it to scroll the dossier into view). */
+  onReady?: (id: string) => void;
 }
 
 const negR = (value: Decimal | null) => { const d = parseDec(value); return d && sign(d) > 0 ? fmtR(toFixed(neg(d), 6)) : fmtR(value); };
+/** How the realized R was obtained (or why it is missing). */
+function rModeLabel(t: TradeDetail) {
+  if (t.realized_r !== null) return t.is_manual_r ? '手填 R' : '按首仓止损精算';
+  return t.closed_at ? '缺 R：未填初始止损' : '持仓中';
+}
 
 /**
  * Flat Bento dossier of one trade: every TradeDetail field (38) grouped into an eyebrow, three core
  * tiles, the scale-in split, the fill timeline with position path, rendered notes and the gallery.
  */
-export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpenDay, onUpdated, onFilter }: Props) {
+export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpenDay, onUpdated, onFilter, onReady }: Props) {
   const [trade, setTrade] = useState<TradeDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
@@ -41,6 +48,11 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
       (e: unknown) => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
   }, [id]);
+
+  const loaded = trade !== null;
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  useEffect(() => { if (loaded) ready.current?.(id); }, [loaded, id]);
 
   useEffect(() => {
     if (!flash) return;
@@ -67,7 +79,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
   const crossDay = t.closed_at !== null && etDate(t.opened_at) !== etDate(t.closed_at);
   const session = sessionOf(t.opened_at);
   const hold = holdBucketOf(t.opened_at, t.closed_at);
-  const rMode = t.realized_r === null ? (t.closed_at ? '缺 R：未填初始止损' : '持仓中') : t.is_manual_r ? '手填 R' : '按首仓止损精算';
+  const rMode = rModeLabel(t);
   const qtyStory = path.firstQty && path.maxQty && path.firstQty !== path.maxQty ? `${path.firstQty} → ${path.maxQty} 手` : `${fmtQty(t.total_qty)} 手`;
   const titleId = `dz-${t.id}`;
 

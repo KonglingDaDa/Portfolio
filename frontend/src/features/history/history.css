@@ -23,9 +23,14 @@
 .ix-history-summary dd { font-size: 1.05rem; font-weight: 650; }
 .ix-history-summary small { font-size: .76rem; color: var(--quiet); font-weight: 500; }
 
-.ix-history-table { container: history / inline-size; max-block-size: calc(100vh - 14rem); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+/* Main list: natural page height (no inner scroll box) so filters and summary scroll away and the
+   header sticks to the viewport; overflow is owned by .sticky-table (styles.css) via useStickyTableFit. */
+.ix-history-table { container: history / inline-size; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+.ix-history-table > .ix-table > thead th { z-index: 3; }
+.ix-history-table > .ix-table > * > tr > :is(th, td) { padding-inline: .5rem; }
 .ix-history-table .ix-table td { padding-block: .45rem; }
-.ix-row { cursor: pointer; scroll-margin-block-start: 2.6rem; }
+/* Lands right under the viewport-sticky header when scrolled into view. */
+.ix-row { cursor: pointer; scroll-margin-block-start: 2.75rem; }
 .ix-row.is-open > td { background: var(--accent-bg); }
 /* Secondary text on the tinted open row takes its hue from the tint, never plain grey. */
 .ix-row.is-open :is(small, .ix-quiet) { color: color-mix(in oklab, var(--accent) 45%, var(--text)); }
@@ -45,6 +50,12 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 .ix-att-count { display: inline-flex; align-items: center; gap: .15rem; padding: 0 .35rem; border-radius: .35rem; font-size: .7rem; font-weight: 650; color: var(--accent); background: var(--accent-bg); }
 .ix-att-count.is-pin { color: var(--warning); background: var(--ix-warn-bg); }
 .ix-cell-tags { display: inline-flex; gap: .2rem; align-items: center; }
+/* Entry over exit, right-aligned, in the same two-line rhythm as the time and symbol cells. */
+.ix-cell-px { display: grid; justify-items: end; line-height: 1.2; color: var(--muted); }
+.ix-cell-px small { font-size: .72rem; color: var(--quiet); }
+.ix-row.is-open .ix-cell-px { color: color-mix(in oklab, var(--accent) 60%, var(--text)); }
+/* Tag sets may wrap so the table keeps fitting (and its header keeps sticking to the viewport). */
+.ix-history-table .ix-cell-tags { display: flex; flex-wrap: wrap; max-inline-size: 15rem; white-space: normal; }
 .ix-tag-btn { cursor: pointer; }
 .ix-tag-btn:hover { background: var(--accent-bg); color: var(--accent); }
 .ix-muted-strong { color: var(--muted); }

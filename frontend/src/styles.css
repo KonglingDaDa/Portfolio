@@ -44,6 +44,9 @@
   --positive-bg: #dff4ea;
   --negative: #b5261e;
   --negative-bg: #fae5e4;
+  /* Text on a solid long / short fill (US convention: long green, short red); both ≥ 6:1. */
+  --on-positive: #ffffff;
+  --on-negative: #ffffff;
   --warning: #7d5100;
   --warning-bg: #fcf0d7;
   --indigo: #3944b8;
@@ -59,6 +62,8 @@
   --seg-on: #141221;
   --on-seg: #ffffff;
   --seg-shadow: 0 1px 2px rgb(18 17 29 / .18);
+  /* Native select chevron (stroke = --quiet). Data URIs cannot read currentColor, so each theme scope restates it. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2354506b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --shadow-card: none;
   --shadow-pop: 0 2px 6px rgb(18 17 29 / .07), 0 24px 56px -20px rgb(18 17 29 / .32);
   --scrim: rgb(18 17 29 / .42);
@@ -113,6 +118,8 @@
   --positive-bg: #0f2a1c;
   --negative: #f2645a;
   --negative-bg: #35191a;
+  --on-positive: #06180d;
+  --on-negative: #1c0706;
   --warning: #e8b65a;
   --warning-bg: #2e2513;
   --indigo: #8e9cff;
@@ -128,6 +135,7 @@
   --seg-on: #edf1f7;
   --on-seg: #0b0f14;
   --seg-shadow: 0 1px 2px rgb(0 0 0 / .45);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238591a3' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --shadow-card: none;
   --shadow-pop: 0 2px 8px rgb(0 0 0 / .35), 0 28px 64px -20px rgb(0 0 0 / .75);
   --scrim: rgb(3 5 8 / .65);
@@ -157,6 +165,9 @@
   --positive-bg: #0f2a1c;
   --negative: var(--hero-negative);
   --negative-bg: #3a1a1a;
+  --on-positive: #06180d;
+  --on-negative: #1c0706;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23898da6' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --warning: var(--hero-warning);
   --violet: var(--hero-compare);
   --violet-bg: #1e2350;
@@ -190,6 +201,46 @@ p { text-wrap: pretty; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--quiet); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/*
+ * Native selects: one quiet chevron with a comfortable gutter, identical on every page. Feature rules set
+ * colour, border, radius and block / start padding only — never the `background` or `padding` shorthands,
+ * which would wipe the chevron or its gutter. A pill-shaped select tunes the two variables below.
+ */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--select-chevron-inset, .75rem) center;
+  background-size: .9rem .9rem;
+  padding-inline-end: var(--select-pad-end, 2.2rem);
+}
+/* Date / time pickers: the calendar glyph is a quiet, clearly clickable affordance with breathing room. */
+input:is([type="date"], [type="month"], [type="datetime-local"], [type="time"])::-webkit-calendar-picker-indicator {
+  margin-inline-start: .45rem; padding: .15rem; border-radius: 4px; cursor: pointer; opacity: .6; transition: opacity 140ms ease, background-color 140ms ease;
+}
+input:is([type="date"], [type="month"], [type="datetime-local"], [type="time"]):hover::-webkit-calendar-picker-indicator { opacity: 1; background-color: var(--raised); }
+
+/*
+ * Long / short semantics on segmented controls (US convention): long and buy are green, short and sell
+ * are red. Idle segments carry a soft hint (icon + hover tint); the selected one is a solid AA pill.
+ */
+:is(.ix-seg, .jr-seg) > button[data-tone="positive"] { --tone: var(--positive); --on-tone: var(--on-positive); }
+:is(.ix-seg, .jr-seg) > button[data-tone="negative"] { --tone: var(--negative); --on-tone: var(--on-negative); }
+:is(.ix-seg, .jr-seg) > button[data-tone] > svg { color: var(--tone); }
+:is(.ix-seg, .jr-seg) > button[data-tone]:hover { color: var(--tone); background: color-mix(in oklab, var(--tone) 11%, transparent); }
+:is(.ix-seg, .jr-seg) > button[data-tone][aria-pressed="true"] { color: var(--on-tone); background: var(--tone); box-shadow: var(--seg-shadow); }
+:is(.ix-seg, .jr-seg) > button[data-tone][aria-pressed="true"] > svg { color: inherit; }
+
+/*
+ * Main list tables (useStickyTableFit): the page scrolls and the header sticks to the viewport. Any
+ * overflow:auto ancestor would capture that sticky header, so while the table fits, the wrapper only
+ * clips to its rounded frame (overflow: clip is not a scroll container); it becomes a horizontal
+ * scroller only when the table is genuinely wider than the wrapper.
+ */
+.sticky-table { max-block-size: none; overflow: auto hidden; }
+.sticky-table[data-fit="true"] { overflow: clip; }
 
 /* ---------- shell ---------- */
 .app-shell { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); min-block-size: 100vh; background: linear-gradient(to right, var(--sidebar) calc(15.5rem - 1px), var(--border) calc(15.5rem - 1px) 15.5rem, transparent 15.5rem); }
@@ -306,23 +357,41 @@ p { text-wrap: pretty; }
 .breadcrumb strong { color: var(--text); font-weight: 650; }
 .toolbar { gap: .5rem; flex-wrap: wrap; min-inline-size: 0; }
 .toolbar > input, .workbook-control, .icon-button {
-  min-block-size: 2.3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+  min-block-size: 2.3rem; border: 1px solid var(--border); border-radius: 999px; background-color: var(--surface); color: var(--text);
   transition: border-color 140ms ease, background-color 140ms ease;
 }
-.toolbar > input, .workbook-control { padding-inline: .8rem; font-size: .8rem; max-inline-size: 100%; }
-.workbook-control { max-inline-size: min(12rem, 100%); }
+.toolbar > input { padding-inline: .8rem; font-size: .8rem; max-inline-size: 100%; }
+/* 「全部实盘合并」: the pill's round end needs the chevron set a little further in. */
+.workbook-control {
+  --select-chevron-inset: .85rem; --select-pad-end: 2.25rem;
+  padding-inline-start: .9rem; font-size: .8rem; max-inline-size: min(14.5rem, 100%); text-overflow: ellipsis;
+}
 .icon-button { display: inline-grid; place-items: center; inline-size: 2.3rem; flex: none; color: var(--muted); }
 .icon-button:hover:not(:disabled), .toolbar > input:hover, .workbook-control:hover { border-color: var(--border-strong); color: var(--text); }
 .icon-button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 
-/* Pill-in-track control shared by the unit and theme switches. */
-.track-control { display: inline-flex; align-items: center; gap: .15rem; padding: .2rem; border-radius: 999px; background: var(--seg-track); }
-.track-control button {
-  display: inline-grid; place-items: center; min-inline-size: 2.05rem; block-size: 1.9rem; padding-inline: .55rem; border-radius: 999px;
-  color: var(--quiet); font-size: .82rem; font-weight: 650; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+/*
+ * Topbar binary switches (unit R / $, theme): a single button whose whole pill is the hit area — any
+ * click flips the value. Both glyphs stay visible and the thumb slides under the active one.
+ */
+.pill-toggle {
+  position: relative; isolation: isolate; display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(2.05rem, 1fr);
+  gap: .15rem; padding: .2rem; border-radius: 999px; background: var(--seg-track); color: var(--quiet);
+  font-size: .82rem; font-weight: 650; line-height: 1;
 }
-.track-control button:hover:not(:disabled) { color: var(--text); }
-.track-control button[aria-pressed="true"] { color: var(--on-seg); background: var(--seg-on); box-shadow: var(--seg-shadow); }
+.pill-toggle::before {
+  content: ""; position: absolute; z-index: -1; inset-block: .2rem; inset-inline-start: .2rem; inline-size: calc((100% - .55rem) / 2);
+  border-radius: 999px; background: var(--seg-on); box-shadow: var(--seg-shadow);
+}
+.pill-toggle[data-active="end"]::before { translate: calc(100% + .15rem) 0; }
+.pill-toggle > span { display: inline-grid; place-items: center; block-size: 1.9rem; padding-inline: .55rem; border-radius: 999px; pointer-events: none; transition: color 160ms ease; }
+.pill-toggle > span[data-on] { color: var(--on-seg); }
+.pill-toggle:hover:not(:disabled) > span:not([data-on]) { color: var(--text); }
+.pill-toggle:focus-visible { border-radius: 999px; }
+.pill-toggle[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .pill-toggle::before { transition: translate 200ms cubic-bezier(.3, .7, .4, 1); }
+}
 .mobile-menu { display: none; }
 .load-error { display: flex; flex-wrap: wrap; gap: .7rem; align-items: baseline; margin: .75rem clamp(.9rem, 2.5vw, 2.25rem) 0; border-radius: var(--radius-sm); color: var(--warning); background: var(--warning-bg); padding: .65rem .85rem; font-size: .85rem; }
 .load-error button { text-decoration: underline; }
@@ -348,7 +417,9 @@ p { text-wrap: pretty; }
   .toolbar, .topbar { gap: .45rem; }
 }
 @media (forced-colors: active) {
-  .main-navigation a[aria-current="page"], .icon-button[aria-pressed="true"], .track-control button[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .main-navigation a[aria-current="page"], .icon-button[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .pill-toggle > span[data-on] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  select:not([multiple]):not([size]) { appearance: auto; background-image: none; }
   :focus-visible { outline-color: Highlight; }
 }
 dialog:modal { overscroll-behavior: contain; }

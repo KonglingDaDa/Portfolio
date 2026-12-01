@@ -5,10 +5,12 @@ import { useAppShell } from './AppShellContext';
 import { CommandPalette } from './CommandPalette';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
 import type { PageID } from './navigation';
+import { PillToggle } from './PillToggle';
 import { QuantPulse } from './QuantPulse';
 import './shell.css';
 
 const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+const themeName = { light: '亮色', dark: '深色' } as const;
 
 /**
  * Which global controls actually drive the current page. Controls a page ignores are not rendered,
@@ -33,6 +35,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const section = page === 'settings' ? '工作区' : page.startsWith('stocks-') ? '股票投资' : '日内交易';
   const controlsDisabled = !prefsReady || savingPrefs;
   const scope = topbarScope(page);
+  const nextUnit = prefs.unit === 'R' ? '$' : 'R';
+  const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -93,7 +97,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <span>{section}</span><ChevronRight size={14} aria-hidden="true" /><strong>{current?.label}</strong>
             </nav>
           </div>
-          <div className="toolbar" aria-label="全局视图设置">
+          <div className="toolbar" role="group" aria-label="全局视图设置">
             <button type="button" className="shell-cmdk" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
               aria-label="命令面板：跳转页面、切换模式、日期直达与搜索交易" onClick={() => setPaletteOpen(true)}>
               <Search size={15} aria-hidden="true" /><span className="shell-cmdk-text">搜索 / 跳转</span>
@@ -103,10 +107,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <option value="">全部实盘合并</option>
               {workbooks.filter((book) => !book.is_archived).map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
             </select>}
-            {scope.unit && <div className="track-control" role="group" aria-label="计价单位">
-              {(['R', '$'] as const).map((unit) => <button key={unit} type="button" aria-pressed={prefs.unit === unit}
-                disabled={controlsDisabled} onClick={() => { if (unit !== prefs.unit) void updatePrefs({ unit }); }}>{unit}</button>)}
-            </div>}
+            {scope.unit && <PillToggle active={prefs.unit === 'R' ? 'start' : 'end'} start="R" end="$" disabled={!prefsReady} busy={savingPrefs}
+              label={`计价单位：${prefs.unit}，点击切换为 ${nextUnit}`} title={`切换为 ${nextUnit === '$' ? '$ 美元' : 'R 倍数'}`}
+              onToggle={() => void updatePrefs({ unit: nextUnit })} />}
             {scope.month && <input type="month" aria-label="月份" title="月份（YYYY-MM）" placeholder="YYYY-MM" value={month} onChange={(event) => setMonth(event.target.value)} />}
             {scope.date && <input type="date" aria-label="日期" title="日期" value={date} onChange={(event) => setDate(event.target.value)} />}
             <button className="icon-button" type="button" aria-label="专注模式" title="专注模式（Ctrl+Shift+\）" aria-controls="sidebar"
@@ -117,12 +120,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
               disabled={controlsDisabled} onClick={() => void updatePrefs({ zen_mode: !prefs.zen_mode })}>
               {prefs.zen_mode ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
             </button>
-            <div className="track-control" role="group" aria-label="界面主题">
-              <button type="button" aria-label="亮色主题" title="亮色主题" aria-pressed={prefs.theme === 'light'} disabled={controlsDisabled}
-                onClick={() => { if (prefs.theme !== 'light') void updatePrefs({ theme: 'light' }); }}><Sun size={16} aria-hidden="true" /></button>
-              <button type="button" aria-label="深色主题" title="深色主题" aria-pressed={prefs.theme === 'dark'} disabled={controlsDisabled}
-                onClick={() => { if (prefs.theme !== 'dark') void updatePrefs({ theme: 'dark' }); }}><Moon size={16} aria-hidden="true" /></button>
-            </div>
+            <PillToggle active={prefs.theme === 'dark' ? 'end' : 'start'} start={<Sun size={16} />} end={<Moon size={16} />} disabled={!prefsReady} busy={savingPrefs}
+              label={`界面主题：${themeName[prefs.theme]}，点击切换为${themeName[nextTheme]}`} title={`切换为${themeName[nextTheme]}主题`}
+              onToggle={() => void updatePrefs({ theme: nextTheme })} />
           </div>
         </header>
         {error && <div className="load-error" role="status">{error}<button type="button" onClick={retry} disabled={savingPrefs}>重试</button></div>}

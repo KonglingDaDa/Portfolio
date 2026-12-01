@@ -4,13 +4,16 @@ import { AsciiStandby } from '../../../components/ascii/AsciiStandby';
 import type { Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
 import { adherenceLabel, directionLabel } from './labels';
 
+/** `tone` marks long / buy (positive) and short / sell (negative) segments: solid green or red when selected. */
+export type SegmentTone = 'positive' | 'negative';
+
 export function Segmented<T extends string | number>({ label, value, options, onChange, size = 'md' }: {
-  label: string; value: T; options: readonly { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; size?: 'sm' | 'md';
+  label: string; value: T; options: readonly { value: T; label: ReactNode; title?: string; tone?: SegmentTone }[]; onChange: (value: T) => void; size?: 'sm' | 'md';
 }) {
   return (
     <fieldset className={`ix-seg ix-seg-${size}`} aria-label={label}>
       {options.map((option) => <button key={String(option.value)} type="button" aria-pressed={option.value === value}
-        title={option.title} onClick={() => onChange(option.value)}>{option.label}</button>)}
+        title={option.title} data-tone={option.tone} onClick={() => onChange(option.value)}>{option.label}</button>)}
     </fieldset>
   );
 }

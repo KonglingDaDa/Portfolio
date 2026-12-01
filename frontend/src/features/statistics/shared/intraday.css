@@ -54,6 +54,9 @@
 .ix-seg-sm button { padding: .22rem .6rem; font-size: .75rem; }
 .ix-seg button:hover { color: var(--text); }
 .ix-seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--on-seg); box-shadow: var(--seg-shadow); }
+/* Inside a form field the control spans the field and its options share the row equally from the centre. */
+.ix-field > .ix-seg { display: flex; inline-size: 100%; }
+.ix-field > .ix-seg > button { flex: 1 1 0; }
 .ix-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .ix-chip {
   display: inline-flex; align-items: center; gap: .3rem; padding: .22rem .7rem; min-block-size: 1.85rem;
@@ -117,11 +120,12 @@
 .ix-empty-icon { color: var(--accent); background: var(--accent-bg); border-radius: var(--radius-sm); padding: .5rem; display: inline-grid; }
 .ix-busy { opacity: .62; transition: opacity 120ms ease; }
 
-/* Form controls */
+/* Form controls (selects: chevron and end gutter come from styles.css — only longhands here). */
 .ix-input, .ix-select, .ix-textarea {
-  inline-size: 100%; min-inline-size: 0; min-block-size: 2.25rem; padding: .35rem .65rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text); font-size: .85rem; font-variant-numeric: tabular-nums; transition: border-color 140ms ease;
+  inline-size: 100%; min-inline-size: 0; min-block-size: 2.25rem; padding-block: .35rem; padding-inline: .65rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background-color: var(--surface); color: var(--text); font-size: .85rem; font-variant-numeric: tabular-nums; transition: border-color 140ms ease;
 }
+.ix-select { padding-inline-start: .75rem; }
 .ix-input, .ix-select { block-size: 2.25rem; }
 .ix-input-compact { inline-size: auto; min-inline-size: 8rem; }
 .ix-select-compact { inline-size: auto; }
@@ -148,6 +152,15 @@ fieldset.ix-field { border: 0; margin: 0; padding: 0; }
 .ix-table th.ix-num, .ix-table td.ix-num { text-align: end; }
 .ix-table tbody tr:last-child > * { border-block-end: none; }
 .ix-table tbody tr:hover > * { background: var(--sunken); }
+/* Scroll boxes with an in-box sticky header: tint the scrollbar gutter beside the header so the header band
+   runs edge to edge (the track is transparent). --thead-h = header height without its 1px rule; it must not
+   exceed the real header or the band would show under the first row. */
+.an-board-wrap, .dz-lower .ix-table-wrap, .ix-scroll-y {
+  --thead-h: 2.21rem;
+  background-image: linear-gradient(var(--sunken), var(--sunken)); background-repeat: no-repeat; background-size: 100% var(--thead-h);
+}
+.an-board-wrap { --thead-h: 2.6rem; }
+.dz-lower .ix-table-wrap { --thead-h: 1.81rem; }
 
 @media (prefers-reduced-motion: reduce) { .ix-spin { animation: none; } }
 @media (forced-colors: active) {

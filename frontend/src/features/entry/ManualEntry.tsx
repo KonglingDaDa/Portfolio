@@ -314,7 +314,8 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
                 <datalist id="ix-instruments">{instruments.filter((i) => i.is_active).map((i) => <option key={i.symbol} value={i.symbol}>{i.name}</option>)}</datalist></label>
               {draft.mode === 'QUICK' && <div className="ix-field"><span>方向</span>
                 <Segmented<Direction> label="方向" value={draft.direction} onChange={(v) => set('direction', v)} options={[
-                  { value: 'LONG', label: <><ArrowUpRight size={13} aria-hidden="true" />做多</> }, { value: 'SHORT', label: <><ArrowDownRight size={13} aria-hidden="true" />做空</> }]} /></div>}
+                  { value: 'LONG', label: <><ArrowUpRight size={13} aria-hidden="true" />做多</>, tone: 'positive' },
+                  { value: 'SHORT', label: <><ArrowDownRight size={13} aria-hidden="true" />做空</>, tone: 'negative' }]} /></div>}
               <div className="ix-field"><span>交易风格</span>
                 <Segmented<TradeStyle> label="交易风格" value={draft.style} onChange={(v) => set('style', v)} options={[
                   { value: 'SWING', label: 'SWING 波段' }, { value: 'SCALP', label: 'SCALP 剥头皮' }]} /></div>

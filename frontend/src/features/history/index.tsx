@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search
 import { api } from '../../contracts/api';
 import type { PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { useStickyTableFit } from '../../components/ui/stickyTable';
 import { cmp, div, fromInt, parseDec, sumDecimals, toFixed } from '../statistics/shared/decimal';
 import { useInstruments } from '../statistics/shared/filters';
 import { fmtETTime, fmtMoney, fmtPct, fmtPrice, fmtQty, fmtR, toneClass } from '../statistics/shared/format';
@@ -69,6 +70,9 @@ export function HistoryPage() {
   const [drawer, setDrawer] = useState(false);
   const instruments = useInstruments();
   const status = useRef<HTMLParagraphElement>(null);
+  const tableRef = useStickyTableFit<HTMLElement>();
+  // A row the user just opened: once its dossier has rendered, bring the whole dossier into view.
+  const reveal = useRef<string | null>(null);
 
   // Legacy sessionStorage preset (older callers) → URL params, once.
   useEffect(() => {
@@ -143,9 +147,22 @@ export function HistoryPage() {
 
   const toggleRow = useCallback((id: string) => {
     const next = expanded === id ? null : id;
+    reveal.current = next;
     setExpanded(next);
     setParams({ expand: next });
   }, [expanded, setParams]);
+
+  /** If the freshly opened dossier runs past the bottom of the window, park its row right under the sticky header. */
+  const revealDetail = useCallback((id: string) => {
+    if (reveal.current !== id) return;
+    reveal.current = null;
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`trade-row-${id}`);
+      const detail = row?.nextElementSibling;
+      if (!row || !detail || detail.getBoundingClientRect().bottom <= window.innerHeight) return;
+      row.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    });
+  }, []);
 
   const columns = useMemo(() => [
     col.display({ id: 'expand', header: () => <span className="ix-visually-hidden">展开</span>, cell: ({ row }) => (
@@ -161,7 +178,9 @@ export function HistoryPage() {
     col.accessor('direction', { header: '方向', enableSorting: false, cell: ({ getValue }) => <DirectionBadge direction={getValue()} /> }),
     col.accessor('trade_style', { header: '风格', enableSorting: false, cell: ({ getValue }) => <StyleBadge style={getValue()} /> }),
     col.accessor((t) => t.total_qty ?? '', { id: 'qty', header: '手数', enableSorting: false, meta: { num: true }, cell: ({ row: { original: t } }) => fmtQty(t.total_qty) }),
-    col.display({ id: 'prices', header: '入场 → 出场', meta: { num: true }, cell: ({ row: { original: t } }) => <span className="ix-muted-strong">{fmtPrice(t.avg_entry_price, zen)} → {fmtPrice(t.avg_exit_price, zen)}</span> }),
+    col.display({ id: 'prices', header: '入场 → 出场', meta: { num: true }, cell: ({ row: { original: t } }) =>
+      // Stacked like the time and symbol cells: a narrow, steady column that keeps the table fitting.
+      <span className="ix-cell-px"><span>{fmtPrice(t.avg_entry_price, zen)}</span><small>→ {fmtPrice(t.avg_exit_price, zen)}</small></span> }),
     col.accessor('net_pnl', { id: 'net', header: '净盈亏', sortingFn: decimalSort('net_pnl'), meta: { num: true },
       cell: ({ row: { original: t } }) => <b className={toneClass(t.net_pnl)}>{t.closed_at ? fmtMoney(t.net_pnl, zen) : '持仓中'}</b> }),
     col.accessor((t) => t.realized_r ?? undefined, { id: 'r', header: 'R', sortingFn: decimalSort('realized_r'), sortUndefined: 'last', meta: { num: true },
@@ -272,7 +291,7 @@ export function HistoryPage() {
         action={filtered ? <button type="button" className="ix-btn ix-btn-sm" onClick={clearAll}>清空筛选</button>
           : <button type="button" className="ix-btn ix-btn-primary ix-btn-sm" onClick={() => navigate('entry')}>去录入第一笔交易</button>} />}
 
-      {data.length > 0 && <section className={`ix-table-wrap ix-history-table${loading ? ' ix-busy' : ''}`} aria-labelledby="ix-history-cap">
+      {data.length > 0 && <section ref={tableRef} className={`ix-table-wrap ix-history-table sticky-table${loading ? ' ix-busy' : ''}`} aria-labelledby="ix-history-cap">
         <table className="ix-table">
           <caption id="ix-history-cap" className="ix-visually-hidden">交易历史，可按列排序，展开行查看交易档案</caption>
           <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>
@@ -294,7 +313,7 @@ export function HistoryPage() {
               })}
             </tr>
             {expanded === row.id && <tr className="ix-detail-row"><td colSpan={colCount}>
-              <TradeDetailPanel key={row.id} id={row.id} zen={zen} workbooks={workbooks}
+              <TradeDetailPanel key={row.id} id={row.id} zen={zen} workbooks={workbooks} onReady={revealDetail}
                 onOpenDay={(t) => navigate('journal', { date: t.trading_day, workbookId: t.workbook_id, params: { jview: 'day', trade: t.id } })}
                 onEdit={(id) => navigate('entry', { params: { edit: id } })}
                 onFilter={applyFilter}

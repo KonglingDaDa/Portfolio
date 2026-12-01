@@ -218,17 +218,17 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
         </div>
         {preview.issues.length > 0 && <>
           <p className="ix-notice">存在异常时不能导入。请修正源文件、调整映射或在设置中补充品种后重新试算。</p>
+          <h3 id="ix-issue-cap" className="ix-scroll-title">异常告警</h3>
           <section className="ix-table-wrap ix-scroll-y" aria-labelledby="ix-issue-cap">
-            <table className="ix-table">
-              <caption id="ix-issue-cap">异常告警</caption>
+            <table className="ix-table" aria-labelledby="ix-issue-cap">
               <thead><tr><th scope="col" className="ix-num">行号</th><th scope="col">字段</th><th scope="col">代码</th><th scope="col">说明</th></tr></thead>
               <tbody>{preview.issues.map((i, n) => <tr key={`${i.row}-${n}`}><td className="ix-num">{i.row}</td><td>{i.field || '—'}</td><td><span className="ix-tag ix-tag-warn">{i.code}</span></td><td>{i.message}</td></tr>)}</tbody>
             </table>
           </section>
         </>}
-        {preview.trades.length > 0 && <section className="ix-table-wrap ix-scroll-y" aria-labelledby="ix-trip-cap">
-          <table className="ix-table">
-            <caption id="ix-trip-cap">聚合后的交易（未写入）</caption>
+        {preview.trades.length > 0 && <><h3 id="ix-trip-cap" className="ix-scroll-title">聚合后的交易（未写入）</h3>
+        <section className="ix-table-wrap ix-scroll-y" aria-labelledby="ix-trip-cap">
+          <table className="ix-table" aria-labelledby="ix-trip-cap">
             <thead><tr><th scope="col">开仓 (ET)</th><th scope="col">品种</th><th scope="col">方向</th><th scope="col" className="ix-num">手数</th>
               <th scope="col" className="ix-num">入场 → 出场</th><th scope="col" className="ix-num">手续费</th><th scope="col" className="ix-num">净盈亏</th><th scope="col" className="ix-num">R</th><th scope="col" className="ix-num">成交腿</th></tr></thead>
             <tbody>{preview.trades.map((t, n) => <tr key={`${t.opened_at}-${n}`}>
@@ -238,7 +238,7 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
               <td className={`ix-num ${toneClass(t.net_pnl)}`}>{t.closed_at ? fmtMoney(t.net_pnl, zen) : '持仓中'}</td><td className="ix-num">{fmtR(t.realized_r)}</td>
               <td className="ix-num">{t.executions.length}</td></tr>)}</tbody>
           </table>
-        </section>}
+        </section></>}
       </section>}
     </div>
   );

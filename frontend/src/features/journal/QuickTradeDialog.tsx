@@ -108,8 +108,8 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
         </label>
         <fieldset className="jr-field"><legend className="jr-field-label">方向</legend>
           <div className="jr-seg">
-            <button type="button" aria-pressed={form.direction === 'LONG'} onClick={() => set('direction', 'LONG')}><ArrowUpRight size={14} aria-hidden="true" />做多</button>
-            <button type="button" aria-pressed={form.direction === 'SHORT'} onClick={() => set('direction', 'SHORT')}><ArrowDownRight size={14} aria-hidden="true" />做空</button>
+            <button type="button" aria-pressed={form.direction === 'LONG'} data-tone="positive" onClick={() => set('direction', 'LONG')}><ArrowUpRight size={14} aria-hidden="true" />做多</button>
+            <button type="button" aria-pressed={form.direction === 'SHORT'} data-tone="negative" onClick={() => set('direction', 'SHORT')}><ArrowDownRight size={14} aria-hidden="true" />做空</button>
           </div>
         </fieldset>
         <fieldset className="jr-field"><legend className="jr-field-label">风格</legend>

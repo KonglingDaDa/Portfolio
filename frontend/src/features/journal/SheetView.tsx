@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ImageIcon, Loader2, NotebookPen, Plus, Search } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { useStickyTableFit } from '../../components/ui/stickyTable';
 import type { HistoryResult, Trade, TradeDetail, Workbook } from '../../contracts/types';
 import { etClock, money, pctText, qtyText, rText, toneClass, WEEKDAY_CN } from './format';
 import type { GalleryItem } from './JournalGallery';
@@ -43,6 +44,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
   const [sort, setSort] = useState<Sort>('OPENED_DESC');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
+  const tableRef = useStickyTableFit<HTMLElement>();
   const [revision, setRevision] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -134,7 +136,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
     {flash && <Notice tone="ok" onDismiss={() => setFlash(null)}>{flash}</Notice>}
     {error && <Notice tone="error">{error} <button type="button" className="jr-link" onClick={() => setRevision((v) => v + 1)}>重试</button></Notice>}
 
-    <section className="jr-table-wrap jr-table-main" aria-labelledby="jr-sheet-title">
+    <section ref={tableRef} className="jr-table-wrap jr-table-main sticky-table" aria-labelledby="jr-sheet-title">
       <table className="jr-table jr-table-trades">
         <thead>{header}</thead>
         <tbody>

@@ -21,9 +21,11 @@
 .pf-icon-btn { display: inline-grid; place-items: center; inline-size: 1.95rem; block-size: 1.95rem; border-radius: var(--radius-sm); color: var(--muted); }
 .pf-icon-btn:hover:not(:disabled) { color: var(--accent); background: var(--raised); }
 
+/* Selects take their chevron and end gutter from styles.css; only longhands here. */
 .pf-input, .pf-form input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .pf-form select, .pf-form textarea, .pf-filters input, .pf-filters select {
-  inline-size: 100%; min-block-size: 2.25rem; padding: .35rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text); font-size: .85rem; font-weight: 450; font-variant-numeric: tabular-nums; transition: border-color 140ms ease; }
+  inline-size: 100%; min-block-size: 2.25rem; padding-block: .35rem; padding-inline: .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background-color: var(--surface); color: var(--text); font-size: .85rem; font-weight: 450; font-variant-numeric: tabular-nums; transition: border-color 140ms ease; }
+.pf-form select, .pf-filters select { padding-inline-start: .7rem; }
 .pf-form textarea { min-block-size: 5.5rem; resize: vertical; line-height: 1.55; }
 .pf-form input:user-invalid, .pf-form select:user-invalid { border-color: var(--negative); }
 .pf-input:hover, .pf-form :is(input, select, textarea):hover, .pf-filters :is(input, select):hover { border-color: var(--border-strong); }
@@ -76,8 +78,14 @@ input[type="checkbox"] { accent-color: var(--accent); inline-size: 1rem; block-s
 .pf-seg button:hover { color: var(--text); }
 .pf-seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--on-seg); box-shadow: var(--seg-shadow); }
 
-/* Tables: a standalone region is a card; inside a card or dialog it goes flat. */
-.pf-table-wrap { overflow: auto; max-inline-size: 100%; max-block-size: min(70vh, 44rem); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
+/* Tables: a standalone region is a card; inside a card or dialog it goes flat. A capped region scrolls
+   inside; the header band is painted behind its scrollbar gutter (--thead-h = header without its rule). */
+.pf-table-wrap {
+  --thead-h: 2.225rem;
+  overflow: auto; max-inline-size: 100%; max-block-size: min(70vh, 44rem); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card);
+  background-color: var(--surface); background-image: linear-gradient(var(--sunken), var(--sunken)); background-repeat: no-repeat; background-size: 100% var(--thead-h);
+}
+.pf-table-wrap:has(> .pf-table--dense) { --thead-h: 1.93rem; }
 .pf-card .pf-table-wrap, .pf-dialog .pf-table-wrap { border: 0; border-radius: var(--radius-sm); box-shadow: none; }
 .pf-table { inline-size: 100%; border-collapse: separate; border-spacing: 0; font-size: .82rem; }
 .pf-table caption { text-align: start; padding: .55rem .7rem; font-size: .76rem; color: var(--quiet); caption-side: bottom; }
@@ -194,7 +202,10 @@ input[type="checkbox"] { accent-color: var(--accent); inline-size: 1rem; block-s
 .pf-cmdbar-wrap { display: grid; gap: .6rem; }
 .pf-cmdbar { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .8rem; padding: .45rem .55rem .45rem .9rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
 .pf-cmd-account { display: inline-flex; align-items: center; gap: .45rem; font-size: .74rem; font-weight: 600; color: var(--quiet); }
-.pf-cmd-account select { min-block-size: 1.95rem; padding-inline: .55rem 1.6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--sunken); color: var(--text); font-size: .8rem; font-weight: 600; max-inline-size: 14rem; }
+.pf-cmd-account select {
+  --select-chevron-inset: .7rem; --select-pad-end: 2.05rem;
+  min-block-size: 1.95rem; padding-inline-start: .7rem; border: 1px solid var(--border); border-radius: 999px; background-color: var(--sunken); color: var(--text); font-size: .8rem; font-weight: 600; max-inline-size: 14rem;
+}
 .pf-cmd-account select:hover { border-color: var(--border-strong); }
 .pf-cmd-range { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .pf-cmd-custom { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; color: var(--quiet); }
@@ -383,12 +394,16 @@ button.pf-chip[aria-pressed="true"] { background: var(--ink); border-color: var(
 .pf-search input { inline-size: 11rem; border: 0; background: transparent; color: var(--text); font-size: .8rem; outline: none; }
 .pf-sort-pills { display: inline-flex; align-items: center; gap: .4rem; color: var(--quiet); }
 .pf-table-wrap--flat { border: 0; border-radius: var(--radius-sm); box-shadow: none; }
-.pf-holdings-wrap { max-block-size: none; overflow-y: visible; }
+/* Main holdings list: natural height, viewport-sticky header (.sticky-table + useStickyTableFit). */
+.pf-holdings-wrap > .pf-holdings > thead { z-index: 3; }
 .pf-table--dense th, .pf-table--dense td, .pf-table--dense tbody th { padding: .38rem .55rem; font-size: .78rem; }
 .pf-holdings { font-size: .8rem; }
 /* Holdings / ledger cell rules use child combinators so they stop at the outer table and never leak
    into the nested tables and forms of an expanded dossier or ledger detail row. */
-.pf-holdings > * > tr > :is(th, td) { padding: .5rem .5rem; }
+.pf-holdings > * > tr > :is(th, td) { padding: .5rem .45rem; }
+/* A sortable header's button carries the cell padding itself (the rule above must not double it). */
+.pf-holdings > thead > tr > th:has(> .pf-th-sort) { padding: 0; }
+.pf-holdings .pf-th-sort { padding-inline: .45rem; }
 .pf-hrow > td small, .pf-lrow > td small { display: block; font-size: .75rem; color: var(--quiet); }
 .pf-hrow > td:is(.is-pos, .is-neg) small { color: inherit; opacity: .85; }
 .pf-holdings > * > tr > .num { font-family: var(--font-mono); font-size: .78rem; }
@@ -421,12 +436,18 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 .pf-wbar i { display: block; block-size: 100%; border-radius: 999px; background: var(--accent-line); margin-inline-start: 0; }
 .pf-wbar b { position: absolute; inset-block: -2px; inline-size: 1px; background: var(--muted); }
 .pf-wbar.is-over i { background: var(--warning); }
-.pf-ruler-cell { min-inline-size: 12rem; }
+.pf-ruler-cell { min-inline-size: 11rem; }
+/* In the holdings row the ruler uses the compact track so the list keeps fitting (viewport-sticky header). */
+.pf-ruler-cell .pf-ruler { grid-template-columns: 2.9rem minmax(4rem, 1fr) 2.9rem; min-inline-size: 0; }
+.pf-holdings .pf-sym small { max-inline-size: 7.5rem; }
 .pf-holdings tfoot td { font-family: var(--font-mono); font-size: .78rem; }
 .pf-dossier-row > td { padding: 0 !important; border-block-end: 0 !important; background: var(--sunken); }
 .pf-dossier-row[data-open="true"] > td { border-block-end: 1px solid var(--border) !important; }
 .pf-dossier-row:hover > * { background: var(--sunken) !important; }
-@container (width < 64rem) { .pf-holdings .col-day, .pf-holdings .col-real { display: none; } }
+/* Below the width where the full row fits (min-content ≈ 65.5rem + card padding), drop 今日 / 已实现 (both
+   stay in the summary band and the dossier) instead of pushing them off-screen behind a horizontal scroll
+   that would also unstick the header. */
+@container (width < 68rem) { .pf-holdings .col-day, .pf-holdings .col-real { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
   .is-pulse > * { animation: pf-row-pulse 900ms ease-out; }
   @keyframes pf-row-pulse { from { background: var(--accent-bg); } }
@@ -506,7 +527,8 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 .pf-editor-grid .pf-field--when { grid-column: span 2; }
 .pf-editor-grid .pf-field--when code { font-family: var(--font-mono); font-size: .7rem; }
 .pf-editor-note { grid-column: span 2; align-self: center; }
-.pf-editor :is(input:not([type="checkbox"]), select, textarea) { inline-size: 100%; min-block-size: 2.1rem; padding: .3rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.pf-editor :is(input:not([type="checkbox"]), select, textarea) { inline-size: 100%; min-block-size: 2.1rem; padding-block: .3rem; padding-inline: .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.pf-editor select { padding-inline-end: var(--select-pad-end, 2.2rem); }
 .pf-editor textarea { min-block-size: 2.4rem; resize: vertical; line-height: 1.5; }
 .pf-editor .pf-field--num input { font-family: var(--font-mono); }
 .pf-editor :is(input, select, textarea):hover { border-color: var(--border-strong); }
@@ -543,8 +565,10 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 }
 .pf-toolbar--wrap { row-gap: .6rem; }
 .pf-symchips { display: flex; flex-wrap: wrap; gap: .3rem; margin-block-end: .7rem; }
-.pf-ledger-wrap { max-block-size: min(78vh, 62rem); }
-.pf-ledger .pf-month-row th { position: sticky; inset-block-start: 2.15rem; z-index: 1; display: table-cell; background: var(--raised); color: var(--text); font-size: .76rem; padding: .42rem .7rem; }
+/* Main ledger: natural height, viewport-sticky header; month rows stick right beneath it. */
+.pf-ledger-wrap > .pf-ledger > thead { z-index: 3; }
+.pf-ledger > * > tr:not(.pf-month-row) > :is(th, td) { padding-inline: .55rem; }
+.pf-ledger .pf-month-row th { position: sticky; inset-block-start: calc(var(--thead-h) + 1px); z-index: 1; display: table-cell; background: var(--raised); color: var(--text); font-size: .76rem; padding: .42rem .7rem; }
 .pf-ledger .pf-month-row th > span:first-child { font-family: var(--font-mono); font-weight: 650; margin-inline-end: .8rem; }
 .pf-ledger .pf-month-row th b { font-family: var(--font-mono); font-weight: 600; }
 .pf-lrow > td.num { font-family: var(--font-mono); font-size: .78rem; }
@@ -573,7 +597,7 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 @container (width < 56rem) { .pf-import-grid { grid-template-columns: minmax(0, 1fr); } }
 .pf-mapping { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: .5rem .7rem; padding: .7rem .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .pf-mapping legend { padding-inline: .3rem; font-size: .78rem; font-weight: 650; color: var(--muted); }
-.pf-mapping select { min-block-size: 2rem; padding-inline: .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .78rem; }
+.pf-mapping select { min-block-size: 2rem; padding-inline-start: .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text); font-size: .78rem; }
 .pf-source { display: grid; gap: 1px; max-block-size: 16rem; overflow: auto; padding: .4rem; border-radius: var(--radius-sm); background: var(--sunken); font-size: .74rem; }
 .pf-source > div { display: grid; gap: .1rem; padding: .15rem .35rem; border-radius: 4px; }
 .pf-source > div.is-issue { background: var(--negative-bg); }

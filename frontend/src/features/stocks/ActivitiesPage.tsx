@@ -235,7 +235,7 @@ function LedgerTable({ items, zen, merged, accountName, rows, setMode, pulse, ac
   }, [items]);
   const cols = merged ? 11 : 10;
   return (
-    <TableRegion label="股票流水表" className="pf-table-wrap--flat pf-ledger-wrap">
+    <TableRegion label="股票流水表" className="pf-table-wrap--flat pf-ledger-wrap" sticky>
       <table className="pf-table pf-ledger">
         <thead><tr>
           <th scope="col">时间（美东）</th>
