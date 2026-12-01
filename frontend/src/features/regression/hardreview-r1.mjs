@@ -10,6 +10,72 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { deflateSync } from 'node:zlib';
+import { createServer } from 'node:http';
+
+// Only the external AI boundary is simulated. Browser -> Go -> SQLite -> HTTP stays real.
+const upstreamRequests = [], upstreamErrors = [];
+const reasoningSentinel = 'PRIVATE_REASONING_MUST_NEVER_RENDER';
+let chapterGate = null;
+const mockAI = createServer(async (request, response) => {
+  try {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    const record = { path: request.url, raw, body };
+    upstreamRequests.push(record);
+    let result;
+    if (request.url === '/v1/systemone') {
+      assert.equal(body.model, 'jev-latest');
+      result = { answers: Object.fromEntries(Object.entries(body.questions).map(([id, q]) => [id,
+        q.type === 'choice' ? { choice: Object.keys(q.criteria)[0], confidence: 0.99 }
+          : q.type === 'noul' ? { noul: /injection|^inj_/.test(id) ? 0.01 : 0.99 } : { score: 0.95 }])) };
+    } else {
+      assert.equal(request.url, '/v1/chat/completions');
+      assert.equal(body.model, 'deepseek-v4-pro');
+      const system = body.messages.find((m) => m.role === 'system').content;
+      const user = body.messages.find((m) => m.role === 'user').content;
+      const connection = system.includes('connection test');
+      const evidence = connection ? {} : JSON.parse(user);
+      const section = system.match(/（(OVERVIEW_CONCLUSION|EXECUTION_DISCIPLINE|KEY_TRADES)）/)?.[1];
+      record.section = section;
+      assert.equal(body.max_tokens, connection ? 512 : 8192);
+      const draftOf = (t) => ({ trade_id: t.id, expected_revision: t.revision, evidence: '成交记录与已保存心得',
+        insufficient_evidence: false, notes_md: 'AI 单笔心得：核对实际成交顺序。', lesson_summary_md: 'AI 单笔总结：补全执行记录。',
+        setup_tags: ['回踩'], mistake_tags: [], grade: 'B', plan_adherence: 'UNRATED' });
+      let output;
+      if (connection) output = { ok: true };
+      else if (section) {
+        const t = evidence.trades[0];
+        assert.ok(t?.id, 'diagnosis needs real ledger evidence');
+        output = { market_phases: [], market_phases_insufficient_evidence: true, worked_items: [], didnt_items: [],
+          lessons: [], suggested_pattern_ids: [], reflection_prompts: [], execution_notes: [], trade_drafts: [] };
+        if (section === 'OVERVIEW_CONCLUSION') Object.assign(output, {
+          grade_comment: 'AI 评级：核对实际执行。',
+          executive_summary: t.net_pnl ? `已核实净收益 $${t.net_pnl}；已记录 ${t.realized_r}R，样本占比 50%。` : `隐私复盘：已记录 ${t.realized_r}R，样本占比 50%。`,
+          edge_note: '优势：保留成交记录。', danger_note: '风险：检查缺失的执行证据。',
+          lessons: [{ title: '核对成交', action: '复盘时逐项核对执行记录。', trade_id: t.id }],
+          reflection_prompts: [{ question: '成交顺序与心得是否一致？', evidence: '已保存分批成交。', trade_id: t.id, facet: 'legs' }],
+        });
+        if (section === 'EXECUTION_DISCIPLINE') output.execution_notes = [{ category: '出场与利润保护', comment: '核对出场记录与复盘描述。', trade_id: t.id }];
+        if (section === 'KEY_TRADES') output.trade_drafts = [draftOf(t)];
+        if (chapterGate) await chapterGate(section);
+      } else if (system.includes('交易记录审阅助手')) output = { trade_drafts: evidence.trades.map(draftOf) };
+      else if (system.includes('CSV 映射')) output = { column_mapping: { symbol: 'Symbol', executed_at: 'Time', action: 'Side', qty: 'Qty', price: 'Price', account: 'Account' }, date_time_zone: 'America/New_York', warnings: [] };
+      else if (system.includes('结构化读书卡片')) output = { cards: [{ title: '止损后反手复盘', category: '执行复盘', summary: '止损后秒反手与逆价亏损加仓需分别记录证据。', book_name: '', chapter_ref: '', print_page: '', pdf_page: '', is_book_explicit: false, attachment_id: null }], warnings: [] };
+      else if (system.includes('五个复盘维度')) output = { summary: '五维体检：已核对当前筛选范围。', findings: [{ title: '记录完整度', detail: '继续补录缺失的复盘标签。' }], lessons: [{ title: '补全标签', action: '逐笔核对未填写项。' }], insufficient_evidence: false };
+      else if (system.includes('当前组合记录')) output = { summary: '组合体检：已核对当前账户。', findings: [{ title: '计划完整度', detail: '核对未填写的计划字段。' }], insufficient_evidence: false };
+      else throw new Error(`Unexpected AI prompt: ${system.slice(0, 180)}`);
+      result = { model: body.model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', reasoning_content: reasoningSentinel,
+        content: '```json\n' + JSON.stringify(output) + '\n```' } }] };
+    }
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(result));
+  } catch (error) {
+    upstreamErrors.push(error.message);
+    response.writeHead(500, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: error.message }));
+  }
+});
 
 function tinyPNG(r, g, b) {
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -44,6 +110,9 @@ const exited = once(child, 'exit');
 const lines = createInterface({ input: child.stderr });
 let browser;
 try {
+  mockAI.listen(0, '127.0.0.1');
+  await once(mockAI, 'listening');
+  const mockURL = `http://127.0.0.1:${mockAI.address().port}/v1`;
   const base = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Portfolio binary never announced readiness')), 10_000);
     child.once('error', reject);
@@ -110,13 +179,14 @@ try {
   const apiPath = (resource, method) => (request) => new URL(request.url()).pathname === `/api/v1${resource}` && request.method() === method;
   const submit = async (button, resource, method) => {
     const predicate = apiPath(resource, method);
-    const sent = page.waitForRequest(predicate);
-    const response = page.waitForResponse((res) => predicate(res.request()));
-    await button.click();
-    const result = await response;
+    const [sent, result] = await Promise.all([
+      page.waitForRequest(predicate),
+      page.waitForResponse((res) => predicate(res.request())),
+      button.click(),
+    ]);
     const data = await result.json();
     assert.ok(result.ok(), JSON.stringify(data));
-    return { input: (await sent).postDataJSON(), data };
+    return { input: sent.postDataJSON(), data };
   };
   const noAmountsInDOM = async (amounts) => {
     const strings = await page.evaluate(() => [document.body.textContent,
@@ -133,27 +203,33 @@ try {
   // P1-04: switch dates while a stale draft is mounted; switch workbook on the same date as well.
   await open('journal', `?jview=day&date=${dayA}`);
   const comment = page.getByRole('textbox', { name: '评级点评' });
+  const waitComment = async (value) => {
+    await page.getByRole('button', { name: /^(完成)?编辑评级点评$/ }).waitFor();
+    const edit = page.getByRole('button', { name: '编辑评级点评', exact: true });
+    if (await edit.count()) await edit.click();
+    await waitValue(comment, value);
+  };
   const pickDay = (day) => page.locator(`.jr-week [title^="${day} "]`).click();
   const draftA = 'A unsaved — must remain with workbook A and date A';
-  await waitValue(comment, '');
+  await waitComment('');
   await comment.fill(draftA);
   const dayBResponse = page.waitForResponse((res) => apiPath(`/journal/workbooks/${book}/days/${dayB}`, 'GET')(res.request()));
   await pickDay(dayB);
   await dayBResponse;
-  await waitValue(comment, '');
+  await waitComment('');
   await comment.fill('independent workbook A / date B');
   await pickDay(dayA);
-  await waitValue(comment, draftA);
+  await waitComment(draftA);
   await page.getByRole('tab', { name: /另一张审查工作表/ }).click();
-  await waitValue(comment, '');
+  await waitComment('');
   await page.getByRole('tab', { name: /实盘主账本/ }).click();
-  await waitValue(comment, draftA);
+  await waitComment(draftA);
   await pickDay(dayB);
-  await waitValue(comment, 'independent workbook A / date B');
+  await waitComment('independent workbook A / date B');
 
   // Save A through the real backend, but release the response only after B mounts.
   await pickDay(dayA);
-  await waitValue(comment, draftA);
+  await waitComment(draftA);
   const dayAPath = `/journal/workbooks/${book}/days/${dayA}`;
   const dayAPattern = `**/api/v1${dayAPath}`;
   let releaseSave, markSaveCommitted;
@@ -172,13 +248,13 @@ try {
     await page.getByRole('button', { name: '保存本日复盘', exact: true }).first().click();
     await saveCommitted;
     await pickDay(dayB);
-    await waitValue(comment, 'independent workbook A / date B');
+    await waitComment('independent workbook A / date B');
   } finally {
     releaseSave();
   }
   assert.ok((await saveAResponse).ok());
   await page.unroute(dayAPattern, holdSave);
-  await waitValue(comment, 'independent workbook A / date B');
+  await waitComment('independent workbook A / date B');
   assert.equal((await api('GET', dayAPath)).overview.grade_comment, draftA);
   assert.equal((await api('GET', `/journal/workbooks/${book}/days/${dayB}`)).overview.grade_comment, '');
   console.log('PASS P1-04: drafts and a delayed save response stay scoped to the original date and workbook');
@@ -201,7 +277,7 @@ try {
   assert.equal(await page.getByRole('button', { name: '保存修改', exact: true }).count(), 0);
   await noAmountsInDOM(historicalAmounts);
   await setZen(false);
-  await page.getByRole('textbox', { name: /交易笔记/ }).fill('notes-only manual edit');
+  await page.getByRole('textbox', { name: /交易心得/ }).fill('notes-only manual edit');
   const manual = await submit(page.getByRole('button', { name: '保存修改', exact: true }), `/intraday/trades/${historical.id}`, 'PUT');
   assert.equal(manual.input.trading_day, dayA);
   assert.equal(manual.data.trades[0].trading_day, dayA);
@@ -217,10 +293,10 @@ try {
   await page.getByRole('button', { name: /打开 .*MES 单笔复盘/ }).click();
   await privacyCards.waitFor();
   await noAmountsInDOM(historicalAmounts);
-  await page.getByLabel('单笔复盘笔记', { exact: true }).fill('notes-only drawer edit');
-  const drawer = await submit(page.getByRole('button', { name: '保存复盘', exact: true }), `/intraday/trades/${historical.id}`, 'PUT');
-  assert.equal(drawer.data.trades[0].trading_day, dayA);
-  assert.equal(drawer.data.trades[0].net_pnl, historical.net_pnl);
+  await page.getByRole('textbox', { name: '交易心得', exact: true }).fill('notes-only drawer edit');
+  const drawer = await submit(page.getByRole('button', { name: '保存复盘', exact: true }), `/intraday/trades/${historical.id}/review`, 'PATCH');
+  assert.equal(drawer.data.trading_day, dayA);
+  assert.equal(drawer.data.net_pnl, historical.net_pnl);
   await closeModal();
   await setZen(false);
   // The same override is deliberately removable.
@@ -1026,12 +1102,259 @@ try {
   await page.locator('.pf-cmd-account select').selectOption('');
   console.log('PASS T09-02b: PerformancePage DRIP parity, interleaved account-switch anti-mixing, and ActivitiesPage stale inert Tab isolation');
 
+  // T10-01: configure through the UI, then cross the real HTTP AI boundary.
+  await open('settings');
+  await page.getByRole('tab', { name: 'AI 与界面偏好', exact: true }).click();
+  const mainAI = page.locator('article.pf-card').filter({ has: page.getByRole('heading', { name: /主推理 \/ 对话模型/ }) });
+  await mainAI.getByLabel('Base URL', { exact: false }).fill(mockURL);
+  await mainAI.getByLabel('模型名称', { exact: true }).fill('deepseek-v4-pro');
+  await mainAI.getByLabel('最大输出 Token（max_tokens）', { exact: true }).fill('8192');
+  await submit(mainAI.getByRole('button', { name: '保存配置', exact: true }), '/settings/ai', 'PUT');
+  const connection = await submit(mainAI.getByRole('button', { name: '测试连通性', exact: true }), '/settings/ai/test', 'POST');
+  assert.equal(connection.data.reachable, true);
+  await api('PUT', '/settings/ai', { jev: { enabled: true, base_url: mockURL, model: 'jev-latest' } });
+  const aiDay = '2026-07-10';
+  const checklist = '<!-- entry-checklist -->\n- [x] 已核对初始止损';
+  const aiTrade = (await api('POST', '/intraday/trades', {
+    ...fillsSaved.input, trading_day: aiDay,
+    execution_legs: fillsSaved.input.execution_legs.map((leg) => ({ ...leg, executed_at: leg.executed_at.replace('2026-06-08', aiDay) })),
+    notes_md: `手写成交心得：入场均价 $7002，净收益 ⟦$:195⟧。\n\n${checklist}`,
+    attachments: savedMulti.attachments.map((a) => ({ attachment_id: a.attachment_id, category: a.category, caption: a.caption, sort_order: a.sort_order })),
+  })).trades[0];
+  const aiDayPath = `/journal/workbooks/${book}/days/${aiDay}`;
+  const openAIDay = () => open('journal', `?jview=day&date=${aiDay}&workbook=${book}`);
+  await openAIDay();
+  await waitComment('');
+  const handwritten = '手写评级：必须保留我的原始判断。';
+  await comment.fill(handwritten);
+  await submit(page.getByRole('button', { name: '保存本日复盘', exact: true }).first(), aiDayPath, 'PUT');
+  const diagnose = async (concurrent = false) => {
+    const start = upstreamRequests.length;
+    const sections = ['OVERVIEW_CONCLUSION', 'EXECUTION_DISCIPLINE', 'KEY_TRADES'];
+    // Every chapter must reach the external server before any response is released.
+    const waiting = [];
+    if (concurrent) chapterGate = (section) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Chapter concurrency barrier timed out: ${section}`)), 5000);
+      waiting.push({ section, release: () => { clearTimeout(timer); resolve(); } });
+      if (waiting.length === 3) waiting.forEach((entry) => entry.release());
+    });
+    const responses = sections.map((section) => page.waitForResponse((res) => apiPath('/ai/diagnose-day', 'POST')(res.request()) && res.request().postDataJSON().section === section));
+    await page.getByRole('button', { name: 'AI 诊断本日', exact: true }).click();
+    try {
+      for (const response of await Promise.all(responses)) {
+        const data = await response.json();
+        assert.equal(response.status(), 200, JSON.stringify(data));
+        assert.ok(data.run_id);
+        assert.equal(data.jev_used, true, data.jev_degraded_reason);
+      }
+      await page.getByText(/AI 诊断完成 3\/3 章/).waitFor();
+      if (concurrent) assert.deepEqual(waiting.map((entry) => entry.section).sort(), [...sections].sort());
+    } finally {
+      chapterGate = null;
+      waiting.forEach((entry) => entry.release());
+    }
+    return upstreamRequests.slice(start);
+  };
+  await diagnose(true);
+  await page.locator('.jr-ai-tag').first().waitFor();
+  await waitValue(comment, handwritten);
+  await page.getByRole('group', { name: '评级点评 的 AI 建议', exact: true }).waitFor();
+  assert.ok(!(await page.locator('body').innerText()).includes(reasoningSentinel));
+  const noteCount = await page.locator('.jr-note-item').count();
+  assert.equal(noteCount, 1);
+  await diagnose();
+  assert.equal(await page.locator('.jr-note-item').count(), noteCount, 'repeat diagnosis must merge categories, never append duplicates');
+  const persistedRun = (await api('GET', aiDayPath)).latest_ai_run;
+  assert.ok(persistedRun?.output?.trade_drafts.some((draft) => draft.trade_id === aiTrade.id));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('.jr-ai-status').filter({ hasText: /上次诊断/ }).waitFor();
+  await page.getByRole('button', { name: '填入上次诊断的空白字段', exact: true }).click();
+  await page.locator('.jr-ai-tag').first().waitFor();
+  await waitText(page.locator('.jr-comment-card'), handwritten);
+  assert.equal((await api('GET', aiDayPath)).latest_ai_run.run_id, persistedRun.run_id);
+  await submit(page.getByRole('button', { name: '保存本日复盘', exact: true }).first(), aiDayPath, 'PUT');
+  console.log('PASS T10-01: DeepSeek reasoning/fenced JSON, concurrent chapters, handwritten protection, category merge and durable ai_runs');
+
+  // T10-02: the intercepted bytes are the actual Go -> upstream HTTP body, not browser mocks.
+  const summary = page.locator('.jr-ai-field').filter({ has: page.getByRole('button', { name: '编辑Executive Summary', exact: true }) });
+  await summary.locator('.tx-num.is-money').waitFor();
+  const clearSummary = await summary.innerText();
+  assert.ok(clearSummary.includes('$'));
+  await setZen(true);
+  await summary.locator('.tx-num.is-money.is-masked').waitFor();
+  assert.equal(await summary.locator('.tx-num.is-money:not(.is-masked)').count(), 0);
+  assert.equal(await summary.locator('.tx-num.is-money').innerText(), '$••••');
+  assert.ok(!/⟦\$:|\$[+−-]?\d/.test(await summary.innerText()), 'AI prose must contain no raw money markers or dollar amounts');
+  assert.ok((await summary.innerText()).includes('1.95R') && (await summary.innerText()).includes('50%'));
+  await setZen(false);
+  await summary.locator('.tx-num.is-money:not(.is-masked)').waitFor();
+  assert.ok((await summary.innerText()).includes('$195.00'));
+  await setZen(true);
+  const privateRequests = await diagnose();
+  assert.equal(privateRequests.filter((request) => request.path === '/v1/chat/completions').length, 3);
+  assert.ok(privateRequests.some((request) => request.path === '/v1/systemone'));
+  for (const request of privateRequests) {
+    for (const secret of [aiTrade.net_pnl, aiTrade.avg_entry_price, aiTrade.avg_exit_price, ...historicalAmounts, '$']) {
+      assert.ok(!request.raw.includes(secret), `Privacy leak ${secret} in ${request.path}`);
+    }
+  }
+  assert.ok(!/⟦\$:|\$[+−-]?\d/.test(await summary.innerText()));
+  await setZen(false);
+  console.log('PASS T10-02: captured upstream bytes contain no money/prices/dollar signs; AI money chips mask and restore while R/% stay visible');
+
+  // T10-03: narrow PATCH and stale optimistic lock preserve every execution and image byte-for-byte.
+  const beforeReview = await api('GET', `/intraday/trades/${aiTrade.id}`);
+  const patched = await api('PATCH', `/intraday/trades/${aiTrade.id}/review`, {
+    expected_revision: beforeReview.revision, lesson_summary_md: '手写经验总结：核对成交顺序。', setup_tags: ['回踩'], mistake_tags: ['复盘待核对'],
+  });
+  assert.equal(patched.revision, beforeReview.revision + 1);
+  assert.equal(patched.lesson_summary_md, '手写经验总结：核对成交顺序。');
+  assert.deepEqual(patched.setup_tags, ['回踩']);
+  assert.deepEqual(patched.mistake_tags, ['复盘待核对']);
+  for (const key of ['executions', 'attachments', 'notes_md', 'net_pnl', 'avg_entry_price', 'avg_exit_price']) assert.deepEqual(patched[key], beforeReview[key], `${key} changed in review PATCH`);
+  assert.ok(patched.notes_md.includes(checklist));
+  const conflict = await fetch(`${base}/api/v1/intraday/trades/${aiTrade.id}/review`, { method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expected_revision: beforeReview.revision, lesson_summary_md: 'stale overwrite' }) });
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await api('GET', `/intraday/trades/${aiTrade.id}`), patched, '409 must leave the whole trade unchanged');
+  await openAIDay();
+  const timeline = page.locator(`#jr-trade-${aiTrade.id}`);
+  await timeline.locator('.jr-tl-row').click();
+  await timeline.getByRole('heading', { name: '交易心得', exact: true }).waitFor();
+  await timeline.getByRole('heading', { name: '经验总结', exact: true }).waitFor();
+  await waitText(timeline.locator('.tx-note-card.is-lesson'), patched.lesson_summary_md);
+  assert.equal(await timeline.locator('.tx-note-card:not(.is-lesson) .tx-num.is-money').count(), 2, 'both bare dollars and marked amounts must render as chips');
+  await setZen(true);
+  assert.equal(await timeline.locator('.tx-note-card:not(.is-lesson) .tx-num.is-money.is-masked').count(), 2);
+  await noAmountsInDOM([aiTrade.avg_entry_price, aiTrade.net_pnl]);
+  await setZen(false);
+  await page.locator('#jr-reflect-0 .jr-reflect-jump').click();
+  await page.locator(`#jr-trade-${aiTrade.id}.is-focused .jr-tl-row[aria-expanded="true"]`).waitFor();
+  await page.getByRole('group', { name: '返回复盘结论', exact: true }).waitFor();
+  await page.getByRole('button', { name: '回到 05 复盘结论', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'jr-reflect-0');
+  assert.equal(await page.locator('.jr-backpill').count(), 0);
+  console.log('PASS T10-03: review PATCH/409 preserves legs/images/checklist, 02 dual cards and 05 trade jump/return focus');
+
+  // T10-04: real ultrawide layout measurements, content-driven rich/bare dossiers.
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  assert.equal(await page.locator('.jr-seq').count(), 1);
+  const journalWidth = await page.locator('#page-content').evaluate((el) => el.getBoundingClientRect().width);
+  await open('history', `?expand=${aiTrade.id}`);
+  const richDossier = page.locator(`article[aria-labelledby="dz-${aiTrade.id}"]`);
+  await richDossier.locator('.dz-fills tbody tr').nth(2).waitFor();
+  const historyWidth = await page.locator('#page-content').evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(historyWidth > journalWidth + 400, `history ${historyWidth}px vs journal ${journalWidth}px`);
+  assert.equal(await richDossier.locator('.dz-lower[data-legs="1"][data-notes="1"][data-media="1"]').count(), 1);
+  const overflow = await richDossier.locator('.dz-legs').evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth }));
+  assert.ok(overflow.scroll <= overflow.client + 1, `multi-leg table overflows: ${JSON.stringify(overflow)}`);
+  const bareTrade = (await api('POST', '/intraday/trades', { mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', opened_at: `${aiDay}T16:00:00Z`,
+    total_qty: '1', avg_entry_price: '6500', avg_exit_price: '6501' })).trades[0];
+  await open('history', `?expand=${bareTrade.id}`);
+  const bareDossier = page.locator(`article[aria-labelledby="dz-${bareTrade.id}"]`);
+  await bareDossier.getByRole('group', { name: '待补全复盘', exact: true }).waitFor();
+  assert.equal(await bareDossier.locator('.dz-lower, .dz-fills, .dz-media').count(), 0);
+  assert.ok((await bareDossier.locator('.dz-todo').boundingBox()).height <= 64);
+  // Exercise standalone draft generation too (all three Jev answer types).
+  const singleDraft = await submit(bareDossier.getByRole('button', { name: 'AI 起草本笔', exact: true }), '/ai/diagnose-trade', 'POST');
+  assert.equal(singleDraft.data.trade_id, bareTrade.id);
+  await waitText(bareDossier, 'AI 单笔心得');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  console.log('PASS T10-04: ultrawide history/journal width hierarchy, multi-leg Bento fit, compact bare trade, one daily PnL sparkline');
+
+  // T10-05: Chinese FTS -> Jev, reference SSRF, CSV, book cards and both audits.
+  await open('settings');
+  await page.getByRole('tab', { name: '知识库与长期记忆', exact: true }).click();
+  await page.locator('summary').filter({ hasText: '批量导入原书 / 读书笔记 Markdown' }).click();
+  await page.getByLabel('书名 / 合集标题', { exact: true }).fill('回归执行笔记');
+  await page.getByLabel('Markdown 正文', { exact: false }).fill('## 执行复盘\n止损后秒反手需要核对成交顺序；逆价亏损加仓需要补全当时的决策证据。');
+  const imported = await submit(page.getByRole('button', { name: '导入知识库', exact: true }), '/memory/import-markdown', 'POST');
+  assert.ok(imported.data.imported > 0);
+  await page.getByRole('searchbox', { name: '关键词', exact: true }).fill('反手');
+  const searchResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/v1/memory/search' && new URL(res.url()).searchParams.get('q') === '反手');
+  const searchStart = upstreamRequests.length;
+  await page.getByRole('button', { name: '检索', exact: true }).click();
+  const search = await (await searchResponse).json();
+  assert.equal(search.jev_used, true, search.jev_degraded_reason);
+  assert.ok(search.hits.some((hit) => hit.entry.content_md.includes('止损后秒反手')));
+  assert.ok(upstreamRequests.slice(searchStart).some((request) => request.path === '/v1/systemone'));
+  await page.getByText('已经 Jev 重排', { exact: true }).waitFor();
+  await waitText(page.locator('.st-hits'), '止损后秒反手');
+  const ssrf = await fetch(`${base}/api/v1/ai/fetch-reference`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'https://127.0.0.1:8791/api/v1/health', trading_day: aiDay }) });
+  const ssrfBody = await ssrf.json();
+  assert.equal(ssrf.status, 400, JSON.stringify(ssrfBody));
+  await open('entry');
+  await page.getByRole('tab', { name: '交割单 CSV 批量导入', exact: true }).click();
+  const csv = 'Symbol,Time,Side,Qty,Price,Account\nMES,2026-07-10 10:00:00,BUY,1,6500,987654321012345678\nMES,2026-07-10 10:05:00,SELL,1,6501,987654321012345678';
+  await page.locator('input[type="file"][accept=".csv,.txt,text/csv"]').setInputFiles({ name: 't10.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  const csvStart = upstreamRequests.length;
+  const mapped = await submit(page.getByRole('button', { name: 'AI 智能识别表头映射', exact: true }), '/ai/suggest-csv-mapping', 'POST');
+  assert.equal(mapped.input.sample_rows[0][5], '***', 'browser must redact account before calling Go');
+  assert.equal(mapped.data.column_mapping.account, 'Account');
+  const csvRequest = upstreamRequests.slice(csvStart).find((request) => request.path === '/v1/chat/completions');
+  assert.ok(csvRequest && !csvRequest.raw.includes('987654321012345678'));
+  // The browser emits ***, then Go reduces every sample cell to a format-only token.
+  assert.equal(JSON.parse(csvRequest.body.messages.find((m) => m.role === 'user').content).sample_rows[0][5], 'TEXT');
+  await page.getByText(/已切换到「通用 \/ 自定义映射」并填入 6 个字段/).waitFor();
+  await open('settings');
+  await page.getByRole('tab', { name: '形态卡片库', exact: true }).click();
+  await page.getByRole('button', { name: '从读书笔记一键拆卡', exact: true }).click();
+  const extract = page.getByRole('dialog');
+  await extract.getByLabel('读书笔记', { exact: false }).fill('止损后秒反手与逆价亏损加仓需分别记录证据。');
+  const cards = await submit(extract.getByRole('button', { name: '开始拆卡', exact: true }), '/ai/extract-pattern-card', 'POST');
+  assert.equal(cards.data.cards.length, 1);
+  await waitValue(extract.getByLabel('标题', { exact: true }), '止损后反手复盘');
+  await submit(extract.getByRole('button', { name: '保存选中 1 张入库', exact: true }), '/settings/pattern-cards', 'POST');
+  await extract.getByText('已保存', { exact: true }).waitFor();
+  await closeModal();
+  await page.getByRole('heading', { name: '止损后反手复盘', exact: true }).waitFor();
+  for (const [hash, button, path, expected] of [
+    ['analytics', 'AI 漏水点体检', '/ai/audit-analytics', '五维体检：已核对当前筛选范围。'],
+    ['stocks-holdings', '纪律与风控盲区体检', '/ai/audit-stocks', '组合体检：已核对当前账户。'],
+  ]) {
+    await open(hash);
+    const audit = await submit(page.getByRole('button', { name: button, exact: true }), path, 'POST');
+    assert.ok(audit.data.run_id);
+    assert.equal(audit.data.summary, expected);
+    await page.getByText(expected, { exact: true }).waitFor();
+  }
+  assert.deepEqual(upstreamErrors, []);
+  console.log('PASS T10-05: Chinese FTS + Jev rerank, SSRF rejection, redacted CSV mapping, persisted book card and analytics/stock audits');
+
+  // Final privacy sweep includes the newly persisted AI drafts and expanded trade content.
+  const sweepAmounts = [...historicalAmounts, ...stockAmounts, aiTrade.net_pnl, aiTrade.avg_entry_price, aiTrade.avg_exit_price];
+  for (const hash of ['journal', 'history', 'analytics', 'stocks-holdings', 'stocks-overview', 'stocks-performance', 'stocks-activities']) {
+    const query = hash === 'journal' ? `?jview=day&date=${aiDay}&workbook=${book}` : hash === 'history' ? `?expand=${aiTrade.id}` : '';
+    await open(hash, query);
+    await page.waitForLoadState('networkidle');
+    await setZen(true);
+    const showSweepContent = async () => {
+      if (hash === 'journal') await page.locator(`#jr-trade-${aiTrade.id} .jr-tl-row`).click();
+      if (hash === 'analytics' || hash === 'stocks-holdings') {
+        await submit(page.locator('button.ai-trigger').filter({ hasText: hash === 'analytics' ? 'AI 漏水点体检' : '纪律与风控盲区体检' }),
+          hash === 'analytics' ? '/ai/audit-analytics' : '/ai/audit-stocks', 'POST');
+        await page.getByText(hash === 'analytics' ? '五维体检：已核对当前筛选范围。' : '组合体检：已核对当前账户。', { exact: true }).waitFor();
+      }
+    };
+    await showSweepContent();
+    await noAmountsInDOM(sweepAmounts);
+    await page.reload({ waitUntil: 'networkidle' });
+    await showSweepContent();
+    await noAmountsInDOM(sweepAmounts);
+    await setZen(false);
+  }
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
 } finally {
   await browser?.close();
   child.kill('SIGTERM');
   await exited.catch(() => undefined);
+  // The Go transport can keep its upstream socket alive until process shutdown.
+  await new Promise((resolve) => {
+    mockAI.close(resolve);
+    mockAI.closeAllConnections();
+  });
   lines.close();
   await rm(state, { recursive: true, force: true });
 }

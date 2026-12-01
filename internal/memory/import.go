@@ -94,7 +94,7 @@ func ImportMarkdown(ctx context.Context, db *sql.DB, in c.MemoryImportMarkdownRe
 }
 func (e *Engine) ImportMarkdown(ctx context.Context, db *sql.DB, in c.MemoryImportMarkdownRequest) (c.MemoryImportMarkdownResult, error) {
 	out, err := importMarkdown(ctx, db, in, e.embed)
-	if err == nil && e.embed != nil && len(out.Entries) > 0 {
+	if err == nil && len(out.Entries) > 0 && out.Entries[0].EmbeddingModel != "" {
 		e.recordEmbeddingModel(out.Entries[0].EmbeddingModel, out.Entries[0].EmbeddingDims)
 	}
 	return out, err
@@ -137,7 +137,7 @@ func importMarkdown(ctx context.Context, db *sql.DB, in c.MemoryImportMarkdownRe
 		if err != nil {
 			return out, err
 		}
-		if embed != nil {
+		if model != "" {
 			if _, err = tx.ExecContext(ctx, `UPDATE memory_entries SET embedding_model=?,embedding_dims=?,embedding_blob=? WHERE id=?`, model, dims[i], blobs[i], entry.ID); err != nil {
 				return out, err
 			}
@@ -156,6 +156,10 @@ func embedTexts(ctx context.Context, embed Embedder, texts []string) (string, []
 	model, vectors, err := embed(ctx, texts)
 	if err != nil {
 		return "", nil, nil, err
+	}
+	if model == "" && vectors == nil {
+		// Explicitly disabled optional capability; not an upstream failure.
+		return "", nil, nil, nil
 	}
 	if model == "" || len(vectors) != len(texts) {
 		return "", nil, nil, invalid("embedder returned mismatched vectors")
@@ -185,7 +189,7 @@ func (e *Engine) CreateEntry(ctx context.Context, db *sql.DB, in c.MemoryEntryIn
 	if err != nil {
 		return c.MemoryEntry{}, err
 	}
-	if e.embed != nil {
+	if model != "" {
 		e.recordEmbeddingModel(model, dims[0])
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -197,7 +201,7 @@ func (e *Engine) CreateEntry(ctx context.Context, db *sql.DB, in c.MemoryEntryIn
 	if err != nil {
 		return entry, err
 	}
-	if e.embed != nil {
+	if model != "" {
 		if _, err = tx.ExecContext(ctx, `UPDATE memory_entries SET embedding_model=?,embedding_dims=?,embedding_blob=? WHERE id=?`, model, dims[0], blobs[0], entry.ID); err != nil {
 			return entry, err
 		}

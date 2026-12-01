@@ -16,6 +16,8 @@ import (
 	c "portfolio/internal/contracts"
 )
 
+// Embedder returns ("", nil, nil) when explicitly disabled. All enabled-provider
+// failures must return errors; malformed successful responses are rejected.
 type Embedder func(context.Context, []string) (string, [][]float32, error)
 type Reranker func(context.Context, string, []c.MemorySearchHit) ([]c.MemorySearchHit, string, error)
 type Option func(*Engine)

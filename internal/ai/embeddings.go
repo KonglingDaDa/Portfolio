@@ -7,6 +7,8 @@ import (
 	"math"
 )
 
+// Embed returns ("", nil, nil) only when the optional module is disabled.
+// Enabled but misconfigured/unreachable providers always return an error.
 func Embed(ctx context.Context, database *sql.DB, stateDir string, texts []string) (string, [][]float32, error) {
 	s := newService(database, stateDir)
 	p, err := loadProvider(ctx, database)
@@ -14,7 +16,7 @@ func Embed(ctx context.Context, database *sql.DB, stateDir string, texts []strin
 		return "", nil, err
 	}
 	if !p.Embedding.Enabled {
-		return "", nil, unavailable("Embedding 未启用")
+		return "", nil, nil
 	}
 	vectors, err := s.embed(ctx, p.Embedding, texts)
 	if err != nil {

@@ -151,11 +151,18 @@ func (e *Engine) Search(ctx context.Context, db *sql.DB, q c.MemorySearchQuery) 
 	}
 	rank(lexical)
 	combined := lexical
+	var model string
+	var vectors [][]float32
 	if e.embed != nil {
-		model, vectors, err := e.embed(ctx, []string{query})
+		model, vectors, err = e.embed(ctx, []string{query})
 		if err != nil {
 			return out, fmt.Errorf("embed query: %w", err)
 		}
+		if model == "" && vectors == nil {
+			e.recordEmbeddingModel("", 0)
+		}
+	}
+	if model != "" || vectors != nil {
 		if model == "" || len(vectors) != 1 {
 			return out, errors.New("embedder returned invalid query shape")
 		}
