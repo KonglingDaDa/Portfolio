@@ -14,6 +14,7 @@ import (
 // later evidence. The outbound privacy boundary also sanitizes hook results.
 type HistoryBundle struct {
 	Payload           any
+	CoachContext      any
 	MemoryHitCount    int
 	RetrievalMode     string
 	JevUsed           bool

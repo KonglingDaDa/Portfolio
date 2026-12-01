@@ -93,13 +93,16 @@ func writeReviewMeta(ctx context.Context, tx *sql.Tx, t *c.Trade) error {
 
 func preserveChecklist(old, next string) string {
 	const marker = "<!-- entry-checklist -->"
-	if !strings.Contains(next, marker) {
-		if i := strings.Index(old, marker); i >= 0 {
-			if next != "" && !strings.HasSuffix(next, "\n") {
-				next += "\n\n"
-			}
-			next += old[i:]
+	// The ledger owns the immutable checklist, including when the client
+	// supplies a forged, truncated, or duplicate marker.
+	if i := strings.Index(next, marker); i >= 0 {
+		next = next[:i]
+	}
+	if i := strings.Index(old, marker); i >= 0 {
+		if next != "" && !strings.HasSuffix(next, "\n") {
+			next += "\n\n"
 		}
+		next += old[i:]
 	}
 	return next
 }

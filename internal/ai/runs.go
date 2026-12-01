@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	c "portfolio/internal/contracts"
+	"portfolio/internal/memory"
 )
 
 func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input []byte, p provider) ([]byte, int, []c.ExternalContextItem, error) {
@@ -46,18 +47,27 @@ func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input [
 		return nil, 0, nil, err
 	}
 	ev["prior_20_days"] = history
-	rows, err = s.database.QueryContext(ctx, `SELECT trading_day,lessons_json FROM daily_reviews WHERE workbook_id=? AND trading_day<? ORDER BY trading_day DESC LIMIT 20`, in.WorkbookID, in.TradingDay)
+	rows, err = s.database.QueryContext(ctx, `SELECT d.trading_day,d.lessons_json,COALESCE(m.ai_provenance_json,'{}') FROM daily_reviews d LEFT JOIN daily_review_meta m USING(workbook_id,trading_day) WHERE d.workbook_id=? AND d.trading_day<? ORDER BY d.trading_day DESC LIMIT 20`, in.WorkbookID, in.TradingDay)
 	if err != nil {
 		return nil, 0, nil, err
 	}
 	lessons := []map[string]any{}
 	for rows.Next() {
-		var day, raw string
-		if err = rows.Scan(&day, &raw); err != nil {
+		var day, raw, provenanceJSON string
+		if err = rows.Scan(&day, &raw, &provenanceJSON); err != nil {
 			rows.Close()
 			return nil, 0, nil, err
 		}
-		lessons = append(lessons, map[string]any{"trading_day": day, "lessons": json.RawMessage(raw)})
+		var items []c.Lesson
+		var provenance map[string]c.AIProvenanceEntry
+		if err = json.Unmarshal([]byte(raw), &items); err == nil {
+			err = json.Unmarshal([]byte(provenanceJSON), &provenance)
+		}
+		if err != nil {
+			rows.Close()
+			return nil, 0, nil, err
+		}
+		lessons = append(lessons, map[string]any{"trading_day": day, "lessons": memory.ConfirmedLessons(items, provenance)})
 	}
 	err = errors.Join(rows.Err(), rows.Close())
 	if err != nil {
@@ -90,6 +100,7 @@ func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input [
 		}
 		hits = bundle.MemoryHitCount
 		ev["memory"] = bundle.Payload
+		ev["coach_context"] = bundle.CoachContext
 		ev["history_metadata"] = map[string]any{"retrieval_mode": bundle.RetrievalMode, "jev_used": bundle.JevUsed, "jev_degraded_reason": bundle.JevDegradedReason}
 	}
 	if s.macro != nil {
@@ -155,7 +166,7 @@ func (s service) saveDayRun(ctx context.Context, in c.DiagnoseDayRequest, sectio
 	if section != c.DiagnoseSectionAll {
 		var raw, previousHash string
 		err = tx.QueryRowContext(ctx, `SELECT output_json,evidence_hash FROM ai_runs WHERE workbook_id=? AND trading_day=? AND scope='DAY_DIAGNOSIS' AND zen_redacted=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, in.WorkbookID, in.TradingDay, out.ZenRedacted).Scan(&raw, &previousHash)
-		var previous c.DiagnoseDayResponse
+		previous := c.DiagnoseDayResponse{MarketPhasesInsufficientEvidence: true}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -197,8 +208,6 @@ func copyRunMetadata(dst *c.DiagnoseDayResponse, src c.DiagnoseDayResponse) {
 	dst.RetrievalMode = src.RetrievalMode
 	dst.MemoryHitCount = src.MemoryHitCount
 	dst.ExternalSources = src.ExternalSources
-	dst.MarketPhasesInsufficientEvidence = true
-	dst.MarketPhases = nil
 }
 func (s service) persistRun(ctx context.Context, scope, model string, evidence []byte, zen bool, out any, tradeID *string) (string, error) {
 	id := newRunID()

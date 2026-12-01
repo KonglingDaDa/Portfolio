@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"portfolio/internal/ai"
+	"portfolio/internal/aicoach"
 	"portfolio/internal/analytics"
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
@@ -91,7 +93,20 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 	}
 
 	onReviewSaved := func(ctx context.Context, db *sql.DB, wb, day string) {
-		if err := memory.SyncConfirmedDay(ctx, db, wb, day); err != nil {
+		if err := memory.SyncConfirmedDayWithGate(ctx, db, wb, day, func(ctx context.Context, content string) (bool, error) {
+			result, used, degraded := ai.EvaluateJev(ctx, db, stateDir,
+				aicoach.MemoryWorthinessInput{WorkbookID: wb, TradingDay: day, Title: day + " Trading Lessons", Content: content},
+				ai.CoachJevQuestions(aicoach.BuildMemoryWorthinessQuestions()))
+			if degraded != "" {
+				return false, errors.New(degraded)
+			}
+			if !used {
+				return true, nil
+			}
+			return *result.Answers["has_reusable_pattern"].Noul >= 0.60 &&
+				*result.Answers["is_anchored_in_facts"].Noul >= 0.55 &&
+				*result.Answers["contains_sensitive_secret"].Noul < 0.30, nil
+		}); err != nil {
 			slog.WarnContext(ctx, "sync confirmed day into memory", "workbook", wb, "day", day, "error", err)
 		}
 	}
@@ -186,21 +201,25 @@ func buildAIHistoryBundle(ctx context.Context, database *sql.DB, memEngine *memo
 	if err := rows.Close(); err != nil {
 		return ai.HistoryBundle{}, err
 	}
-	hist, err := memory.BuildDayHistoryContext(ctx, database, req.WorkbookID, req.TradingDay, symbols, strings.Join(hints, " "))
+	if memEngine == nil {
+		return ai.HistoryBundle{}, errors.New("memory engine unavailable")
+	}
+	hist, mode, jevUsed, jevDegraded, err := memEngine.BuildDayHistoryContextWithMeta(ctx, database, req.WorkbookID, req.TradingDay, symbols, strings.Join(hints, " "))
 	if err != nil {
 		return ai.HistoryBundle{}, err
 	}
-	mode := "FTS5_SQL"
-	if memEngine != nil {
-		if st, err := memEngine.Status(ctx, database); err == nil && st.RetrievalMode != "" {
-			mode = st.RetrievalMode
-		}
+	coach, err := buildCoachContext(ctx, database, req)
+	if err != nil {
+		return ai.HistoryBundle{}, err
 	}
 	hits := len(hist.SimilarTrades) + len(hist.BookNotes)
 	return ai.HistoryBundle{
-		Payload:        hist,
-		MemoryHitCount: hits,
-		RetrievalMode:  mode,
+		Payload:           hist,
+		CoachContext:      coach,
+		MemoryHitCount:    hits,
+		RetrievalMode:     mode,
+		JevUsed:           jevUsed,
+		JevDegradedReason: jevDegraded,
 	}, nil
 }
 
@@ -229,6 +248,9 @@ func rerankWithJev(ctx context.Context, database *sql.DB, stateDir, query string
 	}
 	res, used, degraded := ai.EvaluateJev(ctx, database, stateDir, map[string]any{"query": query, "candidates": cands}, questions)
 	if !used {
+		if degraded == "" {
+			return hits, "", memory.ErrRerankerDisabled
+		}
 		return hits, degraded, nil
 	}
 	type scored struct {
@@ -263,7 +285,8 @@ func enrichDiagnosisPrompt(pc ai.PromptContext) string {
 1. 拒绝万金油空话（严禁“保持良好心态、严格守纪、控制风险”等套话）：每条点评必须点名具体 trade_id、时间或偏离幅度；每条 lessons.action 必须写成盘中可机械执行的「触发条件 → 量化动作/手数公式」。
 2. 执行评语（execution_notes）优先围绕四大经典维度分类输出：结构识别与入场时机、出场与利润保护、仓位与名义止损匹配、止损后的反手节奏。
 3. 历史对账：结合 memory.recent_lessons / prior_commitments 与 memory.execution_trend，若今日交易再次违背近期立下的规矩，必须在 danger_note、didnt_items 与 reflection_prompts 中直接点名对账。
-4. 关键交易草稿（trade_drafts）：notes_md 写「交易心得（盘中客观信号与执行复盘）」，lesson_summary_md 写「经验总结（下次同场景可复用应对准则）」。`
+4. coach_context.position_sizing_formulas 使用账本品种乘数；先评估入场时风险与过程，再评估结果。盈利不抵消违规，按计划止损不等于决策错误；不得凭结果美化超限仓位或批评合规小亏。只有有记录的初始止损才可推算名义风险。jev_judgments 是按 trade_id 对应的候选判断，只有对应 has_*_evidence 概率足够且账本确有证据时才能采纳，不得把缺证据的 Choice 结果当事实。
+5. 关键交易草稿（trade_drafts）：notes_md 写「交易心得（盘中客观信号与执行复盘）」，lesson_summary_md 写「经验总结（下次同场景可复用应对准则）」。`
 	switch pc.Scope {
 	case string(c.DiagnoseSectionOverviewConclusion):
 		extra += "\n当前仅聚焦生成第 1 组章节（OVERVIEW_CONCLUSION）：重点高质量填充 grade_comment, executive_summary, edge_note, danger_note, market_phases, worked_items, didnt_items, lessons, suggested_pattern_ids, reflection_prompts；execution_notes 与 trade_drafts 返回 []。"

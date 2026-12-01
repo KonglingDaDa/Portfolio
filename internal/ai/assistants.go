@@ -11,7 +11,7 @@ import (
 	c "portfolio/internal/contracts"
 )
 
-const draftPrompt = `你是交易记录审阅助手。只复盘已发生的行为，不提出买卖建议。只用证据中的 trade_id、revision 和行为事实，不能因盈亏倒推心理状态或行情。持仓时间、方向、止损是否记录是物理事实，缺乏盘面时不能臆造形态或信号质量。给出可供用户确认的中文笔记与经验总结，绝不直接改账本。金额及 R 只能引用证据。返回 {"trade_drafts":[{"trade_id":"已知ID","evidence":"实际记录证据","insufficient_evidence":false,"notes_md":"深度心得","lesson_summary_md":"下次复盘的可核验动作","setup_tags":[],"mistake_tags":[],"grade":"NONE","plan_adherence":"UNRATED"}]}，每个输入交易恰好一条。`
+const draftPrompt = `你是交易记录审阅助手。只复盘已发生的行为，不提出买卖建议。只用证据中的 trade_id、revision 和行为事实，不能因盈亏倒推心理状态或行情。持仓时间、方向、止损是否记录是物理事实，缺乏盘面时不能臆造形态或信号质量。给出可供用户确认的中文笔记与经验总结，绝不直接改账本。金额及 R 只能引用证据。jev_judgments 按 trade_id 提供闭合词库候选；缺乏对应 has_*_evidence 支持时不得把 Choice 猜测当事实，候选不能覆盖已记录的行为证据。返回 {"trade_drafts":[{"trade_id":"已知ID","evidence":"实际记录证据","insufficient_evidence":false,"notes_md":"深度心得","lesson_summary_md":"下次复盘的可核验动作","setup_tags":[],"mistake_tags":[],"grade":"NONE","plan_adherence":"UNRATED"}]}，每个输入交易恰好一条。`
 
 func (s service) generate(ctx context.Context, prompt string, input any, out any) (provider, []byte, bool, error) {
 	p, err := s.resolve(ctx)
@@ -101,11 +101,7 @@ func (s service) makeDrafts(ctx context.Context, ids []string, external *bool) (
 		}
 		state["external_sources"] = sources
 	}
-	judgments, used, degraded := s.jev(ctx, state, map[string]JevQuestion{
-		"evidence":               {Type: "choice", Instructions: "当前交易记录的行为证据完整度如何？", Criteria: map[string]string{"sufficient": "有明确执行记录", "insufficient": "只有结果或缺少执行依据"}},
-		"discipline":             {Type: "score", Instructions: "记录中的计划执行程度（未知不应当成违规）", Criteria: []string{"明确偏离计划", "信息不足或部分执行", "明确遵守计划"}},
-		"has_execution_evidence": {Type: "noul", Instructions: "是否有记录明确的执行行为，超出仅盈亏结果？"},
-	})
+	judgments, used, degraded := s.tradeTagJudgments(ctx, evidence)
 	if used {
 		state["jev_judgments"] = judgments
 	} else {
