@@ -146,3 +146,20 @@
 
 @media (max-width: 72rem) { .ix-entry-grid, .ix-csv-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .ix-switch input, .ix-switch input::after { transition: none; } }
+
+/* CSV → AI 智能表头映射 */
+.ix-ai-map { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; }
+.ix-ai-btn { color: var(--violet); background: var(--violet-bg); border-color: color-mix(in oklab, var(--violet) 30%, transparent); }
+.ix-ai-btn:hover:not(:disabled) { border-color: var(--violet); background: var(--violet-bg); }
+.ix-ai-note { display: grid; gap: .3rem; padding: .65rem .85rem; border-radius: var(--radius-sm); font-size: .8rem; color: var(--text); background: var(--violet-bg); border-inline-start: 3px solid var(--violet); }
+.ix-ai-note b { display: inline-flex; align-items: center; gap: .35rem; font-weight: 650; }
+.ix-ai-note b svg { color: var(--violet); }
+.ix-ai-note ul { display: grid; gap: .15rem; padding-inline-start: 1.1rem; list-style: disc; color: var(--warning); }
+.ix-ai-note .ix-tag { justify-self: start; }
+
+/* Manual entry → 经验总结与执行细节 */
+.ix-lesson-fold { border-radius: var(--radius-sm); background: var(--sunken); margin-block-start: .8rem; }
+.ix-lesson-fold > summary { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .6rem .8rem; cursor: pointer; font-size: .84rem; font-weight: 650; }
+.ix-lesson-fold > summary em { font-style: normal; font-weight: 500; font-size: .74rem; color: var(--quiet); }
+.ix-lesson-fold > summary .ix-tag { margin-inline-start: auto; }
+.ix-lesson-body { display: grid; gap: .7rem; padding: 0 .8rem .8rem; }

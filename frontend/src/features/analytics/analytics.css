@@ -152,3 +152,6 @@
 @media (max-width: 72rem) {
   .an-pair, .an-pair-l1, .ix-mae-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* AI leak audit trigger sits at the right end of the shared filter bar. */
+.ix-analytics .an-audit-trigger { margin-inline-start: auto; flex: none; }

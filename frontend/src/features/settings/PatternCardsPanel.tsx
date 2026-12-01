@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { ClipboardEvent, FormEvent } from 'react';
 import { InfoTip } from '../../components/ui/InfoTip';
-import { BookOpen, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, ImagePlus, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import type { PatternCard, PatternCardInput } from '../../contracts/types';
 import { errorText } from '../stocks/lib/format';
 import { useLoader } from '../stocks/lib/hooks';
 import { Empty, Modal, Notice, Skeleton } from '../stocks/ui';
+import '../stocks/ai/aiAudit.css';
 
 const blank: PatternCardInput = { title: '', category: '', summary: '', book_name: '', chapter_ref: '', print_page: '', pdf_page: '', is_book_explicit: true, attachment_id: null };
 
@@ -15,6 +16,7 @@ export function PatternCardsPanel() {
   const [editing, setEditing] = useState<PatternCard | 'new' | null>(null);
   const [deleting, setDeleting] = useState<PatternCard | null>(null);
   const [category, setCategory] = useState('');
+  const [extracting, setExtracting] = useState(false);
   const [query, setQuery] = useState('');
   const cards = list.data ?? [];
   const categories = [...new Set(cards.map((c) => c.category).filter(Boolean))].sort();
@@ -26,7 +28,10 @@ export function PatternCardsPanel() {
     <article className="pf-card">
       <div className="pf-card-head">
         <div><h2 className="st-heading">标准形态 / 原书战法卡片库<InfoTip content="复盘日志「复盘结论」引用这些卡片；区分原书明确观点与个人推论，附章节与双页码方便回查。" label="标准形态 / 原书战法卡片库说明" /></h2></div>
-        <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />新建卡片</button>
+        <span className="pf-inline">
+          <button type="button" className="ai-trigger" onClick={() => setExtracting(true)}><Sparkles size={14} aria-hidden="true" />从读书笔记一键拆卡</button>
+          <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />新建卡片</button>
+        </span>
       </div>
       {cards.length > 0 && <div className="pf-filters" role="search" aria-label="筛选卡片" style={{ marginBlockEnd: '.8rem' }}>
         <label className="pf-field">分类
@@ -69,7 +74,134 @@ export function PatternCardsPanel() {
       <CardDialog key={editing === null ? 'closed' : editing === 'new' ? 'new' : editing.id} target={editing} categories={categories}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />
       <DeleteCard card={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); list.reload(); }} />
+      <ExtractDialog key={extracting ? 'open' : 'closed'} open={extracting} categories={categories} onClose={() => setExtracting(false)} onSaved={list.reload} />
     </article>
+  );
+}
+
+interface Draft { card: PatternCardInput; selected: boolean; saved: boolean; error: string | null }
+
+/**
+ * 「从读书笔记一键拆卡」: the model proposes structured cards; nothing is stored until the user
+ * reviews, edits and explicitly saves the selected ones. Saves run one by one so a single
+ * failure is reported on its card instead of aborting the batch.
+ */
+function ExtractDialog({ open, categories, onClose, onSaved }: { open: boolean; categories: string[]; onClose: () => void; onSaved: () => void }) {
+  const [text, setText] = useState('');
+  const [bookName, setBookName] = useState('');
+  const [chapterRef, setChapterRef] = useState('');
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [busy, setBusy] = useState<'extract' | 'save' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const selected = drafts.filter((d) => d.selected && !d.saved);
+  const savedCount = drafts.filter((d) => d.saved).length;
+
+  async function extract(event: FormEvent) {
+    event.preventDefault();
+    setBusy('extract'); setError(null); setWarnings([]);
+    try {
+      const r = await api.extractPatternCard({ text: text.trim(), ...(bookName.trim() ? { book_name: bookName.trim() } : {}), ...(chapterRef.trim() ? { chapter_ref: chapterRef.trim() } : {}) });
+      setDrafts(r.cards.map((card) => ({ card: { ...card, attachment_id: null, book_name: card.book_name || bookName.trim(), chapter_ref: card.chapter_ref || chapterRef.trim() }, selected: true, saved: false, error: null })));
+      setWarnings(r.warnings);
+      if (r.cards.length === 0) setError('模型没有从这段笔记中拆出可用的形态卡，试着补充上下文或按章节分段粘贴。');
+    } catch (e) {
+      setError(errorText(e));
+    } finally { setBusy(null); }
+  }
+
+  async function saveSelected() {
+    setBusy('save'); setError(null);
+    let ok = 0;
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i];
+      if (!d || !d.selected || d.saved) continue;
+      const input = { ...d.card, title: d.card.title.trim(), category: d.card.category.trim() };
+      try {
+        await api.createPatternCard(input);
+        ok++;
+        setDrafts((list) => list.map((x, j) => (j === i ? { ...x, saved: true, error: null } : x)));
+      } catch (e) {
+        const message = errorText(e);
+        setDrafts((list) => list.map((x, j) => (j === i ? { ...x, error: message } : x)));
+      }
+    }
+    setBusy(null);
+    if (ok > 0) onSaved();
+  }
+
+  const update = (i: number, patch: Partial<PatternCardInput>) => setDrafts((list) => list.map((d, j) => (j === i ? { ...d, card: { ...d.card, ...patch } } : d)));
+  const toggle = (i: number, value: boolean) => setDrafts((list) => list.map((d, j) => (j === i ? { ...d, selected: value } : d)));
+
+  return (
+    <Modal open={open} size="lg" title="从读书笔记一键拆卡" subtitle="粘贴一段中英文价格行为学笔记，AI 拆成结构化卡片；逐张核对后再入库。" onClose={onClose}>
+      <form className="pf-form" onSubmit={extract}>
+        <div className="pf-form-grid">
+          <label className="pf-field"><span>原书名 <small>可选，帮助准确引用</small></span>
+            <input value={bookName} placeholder="Trading Price Action Reversals" onChange={(e) => setBookName(e.target.value)} />
+          </label>
+          <label className="pf-field"><span>章节 <small>可选</small></span>
+            <input value={chapterRef} placeholder="Chapter 5" onChange={(e) => setChapterRef(e.target.value)} />
+          </label>
+          <label className="pf-field pf-field--wide">读书笔记
+            <textarea rows={7} required maxLength={20000} value={text} onChange={(e) => setText(e.target.value)}
+              placeholder={'A wedge is a three-push pattern… 第三推动能衰竭，信号K收在低位…\n我的理解：开盘后的楔形更容易失败…'} />
+            <small>{text.length.toLocaleString()} / 20,000 字符 · 原书观点与个人推论会被分别标注</small>
+          </label>
+        </div>
+        <div className="pf-dialog-foot">
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy !== null || !text.trim()}>
+            {busy === 'extract' ? <Loader2 size={14} className="ai-spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}{busy === 'extract' ? '拆解中…' : drafts.length ? '重新拆解' : '开始拆卡'}
+          </button>
+        </div>
+      </form>
+      {error && <Notice tone="error">{error}</Notice>}
+      {warnings.length > 0 && <Notice tone="warn" title="校对提示">{warnings.join('；')}</Notice>}
+      {drafts.length > 0 && <>
+        <h3 className="pf-section-title" style={{ marginBlock: '.9rem .5rem' }}>预览 {drafts.length} 张卡片{savedCount > 0 && <span className="pf-badge pf-badge--accent">已入库 {savedCount}</span>}</h3>
+        <datalist id="extract-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+        <div className="st-extract-cards">
+          {drafts.map((d, i) => <fieldset key={i} className={`st-extract-card${d.selected ? '' : ' is-off'}${d.saved ? ' is-saved' : ''}`} disabled={d.saved || busy !== null}>
+            <div className="st-extract-head">
+              <label className="pf-check"><input type="checkbox" checked={d.selected} onChange={(e) => toggle(i, e.target.checked)} />卡片 {i + 1}</label>
+              {d.saved && <span className="pf-badge pf-badge--accent">已保存</span>}
+              <button type="button" className={`pf-badge${d.card.is_book_explicit ? '' : ' pf-badge--warn'}`} title="点击切换"
+                onClick={() => update(i, { is_book_explicit: !d.card.is_book_explicit })}>{d.card.is_book_explicit ? '原书明确观点' : '个人推论'}</button>
+            </div>
+            <div className="pf-form pf-form-grid">
+              <label className="pf-field pf-field--wide">标题
+                <input required maxLength={512} value={d.card.title} onChange={(e) => update(i, { title: e.target.value })} />
+              </label>
+              <label className="pf-field">分类
+                <input list="extract-categories" value={d.card.category} onChange={(e) => update(i, { category: e.target.value })} />
+              </label>
+              <label className="pf-field">原书名
+                <input value={d.card.book_name} onChange={(e) => update(i, { book_name: e.target.value })} />
+              </label>
+              <label className="pf-field">章节
+                <input value={d.card.chapter_ref} onChange={(e) => update(i, { chapter_ref: e.target.value })} />
+              </label>
+              <label className="pf-field">印刷页码
+                <input value={d.card.print_page} inputMode="numeric" onChange={(e) => update(i, { print_page: e.target.value })} />
+              </label>
+              <label className="pf-field">PDF 页码
+                <input value={d.card.pdf_page} inputMode="numeric" onChange={(e) => update(i, { pdf_page: e.target.value })} />
+              </label>
+              <label className="pf-field pf-field--wide">核心要点（Markdown）
+                <textarea rows={4} value={d.card.summary} onChange={(e) => update(i, { summary: e.target.value })} />
+              </label>
+            </div>
+            {d.error && <Notice tone="error" title="保存失败">{d.error}</Notice>}
+          </fieldset>)}
+        </div>
+        <div className="pf-dialog-foot">
+          <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose}>{savedCount > 0 ? '完成' : '取消'}</button>
+          <button type="button" className="pf-btn pf-btn--primary" disabled={busy !== null || selected.length === 0 || selected.some((d) => !d.card.title.trim())} onClick={() => void saveSelected()}>
+            {busy === 'save' ? '保存中…' : `保存选中 ${selected.length} 张入库`}
+          </button>
+        </div>
+      </>}
+    </Modal>
   );
 }
 

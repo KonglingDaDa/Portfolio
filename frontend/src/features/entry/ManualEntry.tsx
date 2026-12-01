@@ -29,6 +29,8 @@ interface Draft {
   manualNet: boolean; manualR: boolean; netPnl: string; realizedR: string; legs: LegDraft[];
   marketCycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; adherence: PlanAdherence; grade: Grade;
   checklist: boolean[]; notes: string;
+  /** Trade review meta (schema v3): 经验总结 and execution facets, all optional. */
+  lesson: string; signalBar: string; entryOrder: string; openType: string;
 }
 
 /** Market context carried into the next trade by "保留盘面背景继续记下一笔". */
@@ -45,6 +47,16 @@ const nowIn = (zone: string) => isoToZoned(new Date().toISOString(), zone).slice
 const plain = (v: string | null | undefined) => v ?? '';
 const opposite = (a: 'BUY' | 'SELL') => (a === 'BUY' ? 'SELL' : 'BUY');
 
+// Stored as stable codes (backup fixtures use STRONG / STOP / TREND); labels are display only.
+const signalBarOptions = ['STRONG', 'AVERAGE', 'WEAK'] as const;
+const entryOrderOptions = ['STOP', 'LIMIT', 'MARKET'] as const;
+const openTypeOptions = ['TREND', 'RANGE', 'REVERSAL', 'BREAKOUT'] as const;
+const facetLabel: Record<string, string> = {
+  STRONG: '强信号K', AVERAGE: '一般', WEAK: '弱信号K',
+  STOP: '突破单 Stop', LIMIT: '限价单 Limit', MARKET: '市价单 Market',
+  TREND: '趋势开盘', RANGE: '区间开盘', REVERSAL: '开盘反转', BREAKOUT: '开盘突破',
+};
+
 function blankDraft(base: Partial<Draft>): Draft {
   const zone = base.zone ?? 'America/New_York';
   const at = base.opened ?? nowIn(zone);
@@ -53,7 +65,8 @@ function blankDraft(base: Partial<Draft>): Draft {
     workbookId: '', symbol: 'MES', mode: 'QUICK', direction: 'LONG', style: 'SWING', zone, opened: at, closed: '', tradingDay: '',
     qty: '1', entry: '', exit: '', stop: '', target: '', fees: '', mae: '', mfe: '', manualNet: false, manualR: false, netPnl: '', realizedR: '',
     legs: [newLeg(at, open), newLeg(at, opposite(open))], marketCycle: '', alwaysIn: '', setups: [], mistakes: [],
-    adherence: 'UNRATED', grade: 'NONE', checklist: preEntryChecklist.map(() => false), notes: '', ...base,
+    adherence: 'UNRATED', grade: 'NONE', checklist: preEntryChecklist.map(() => false), notes: '',
+    lesson: '', signalBar: '', entryOrder: '', openType: '', ...base,
   };
 }
 
@@ -79,6 +92,7 @@ function draftFromTrade(t: TradeDetail, zone: string): Draft {
     legs: t.executions.length ? t.executions.map((e) => ({ key: legSeq++, at: at(e.executed_at), originalAt: e.executed_at, action: e.action, qty: plain(e.qty), price: plain(e.price), fee: plain(e.fee), note: e.leg_note }))
       : [newLeg(at(t.opened_at), t.direction === 'LONG' ? 'BUY' : 'SELL'), newLeg(at(t.closed_at), t.direction === 'LONG' ? 'SELL' : 'BUY')],
     marketCycle: t.market_cycle, alwaysIn: t.always_in, setups: t.setup_tags, mistakes: t.mistake_tags, adherence: t.plan_adherence, grade: t.grade, checklist, notes,
+    lesson: t.lesson_summary_md, signalBar: t.signal_bar_quality, entryOrder: t.entry_order_type, openType: t.open_type,
   });
 }
 
@@ -107,6 +121,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
   const [draft, setDraft] = useState<Draft>(() => initialDraft(editing, seed, fallbackBook, openBooks, Boolean(defaultWorkbookId)));
   const [customSetup, setCustomSetup] = useState('');
   const [notesView, setNotesView] = useState<'write' | 'preview'>('write');
+  const [lessonOpen, setLessonOpen] = useState(() => Boolean(draft.lesson || draft.signalBar || draft.entryOrder || draft.openType));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recent] = useState(readRecentSymbols);
@@ -203,6 +218,12 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
     input.mistake_tags = draft.mistakes;
     const checked = preEntryChecklist.map((item, i) => `- [${draft.checklist[i] ? 'x' : ' '}] ${item}`).join('\n');
     input.notes_md = `${draft.notes.trim()}${draft.checklist.some(Boolean) ? `\n\n${checklistMarker}\n**入场前自检**\n${checked}` : ''}`.trim();
+    // Review meta: on edit always send ("" clears), plus the revision guard and the untouched ref flag.
+    const meta = { lesson_summary_md: draft.lesson.trim(), signal_bar_quality: draft.signalBar, entry_order_type: draft.entryOrder, open_type: draft.openType };
+    for (const [key, value] of Object.entries(meta) as [keyof typeof meta, string][]) {
+      if (editing || value) input[key] = value;
+    }
+    if (editing) { input.expected_revision = editing.revision; input.ref_aligned = editing.ref_aligned; }
     // The ordered gallery is the single source; the backend derives the cover from its first image.
     input.attachments = gallery.toInputs();
     if (hasManualR) {
@@ -421,10 +442,25 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
                   options={[{ value: 'write', label: '编写' }, { value: 'preview', label: '预览' }]} />
               </div>
               {notesView === 'write'
-                ? <label className="ix-field"><span>交易笔记 <em>Markdown</em></span>
+                ? <label className="ix-field"><span>交易心得 <em>Markdown · 当时怎么想、怎么做</em></span>
                   <textarea className="ix-textarea" value={draft.notes} onChange={(e) => set('notes', e.target.value)} placeholder="信号 K、入场理由、管理过程、离场原因…" /></label>
-                : <div className="ix-field"><span>笔记预览</span><div className="ix-md">{draft.notes.trim() ? <Markdown source={draft.notes} /> : <p className="ix-quiet">还没有笔记。</p>}</div></div>}
+                : <div className="ix-field"><span>心得预览</span><div className="ix-md">{draft.notes.trim() ? <Markdown source={draft.notes} /> : <p className="ix-quiet">还没有笔记。</p>}</div></div>}
             </div>
+            <details className="ix-lesson-fold" open={lessonOpen} onToggle={(e) => setLessonOpen(e.currentTarget.open)}>
+              <summary>经验总结与执行细节 <em>可选 · 复盘日志双卡与 AI 诊断会引用</em>
+                {(draft.lesson || draft.signalBar || draft.entryOrder || draft.openType) && <span className="ix-tag">已填</span>}</summary>
+              <div className="ix-lesson-body">
+                <label className="ix-field"><span>经验总结 <em>下次遇到同样情形的规矩</em></span>
+                  <textarea className="ix-textarea" value={draft.lesson} onChange={(e) => set('lesson', e.target.value)}
+                    placeholder="例如：开盘第一根强趋势 K 后不逆势挂限价；等第二入场再动手。" /></label>
+                <ChipGroup label="信号K质量" options={[...new Set([...signalBarOptions, ...(draft.signalBar ? [draft.signalBar] : [])])]} selected={draft.signalBar ? [draft.signalBar] : []}
+                  onToggle={(v) => set('signalBar', draft.signalBar === v ? '' : v)} render={(v) => facetLabel[v] ?? v} />
+                <ChipGroup label="入场方式" options={[...new Set([...entryOrderOptions, ...(draft.entryOrder ? [draft.entryOrder] : [])])]} selected={draft.entryOrder ? [draft.entryOrder] : []}
+                  onToggle={(v) => set('entryOrder', draft.entryOrder === v ? '' : v)} render={(v) => facetLabel[v] ?? v} />
+                <ChipGroup label="开盘判断" options={[...new Set([...openTypeOptions, ...(draft.openType ? [draft.openType] : [])])]} selected={draft.openType ? [draft.openType] : []}
+                  onToggle={(v) => set('openType', draft.openType === v ? '' : v)} render={(v) => facetLabel[v] ?? v} />
+              </div>
+            </details>
           </section>
         </aside>
       </div>

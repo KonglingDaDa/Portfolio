@@ -1,11 +1,14 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { api } from '../../contracts/api';
-import type { AnalyticsDimension, DimensionBucket, TradeDetail } from '../../contracts/types';
+import type { AnalyticsAuditResponse, AnalyticsDimension, DimensionBucket, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { buildFilter, IntradayFilterBar, rangeCaption, useInstruments, useIntradayFilter } from '../statistics/shared/filters';
 import { analyticsDrillBase, bucketDrillParams, drillWorkbook } from '../statistics/shared/handoff';
 import { useApi } from '../statistics/shared/hooks';
 import { Loading, PageHead } from '../statistics/shared/ui';
+import { AuditReport } from '../stocks/ai/AuditReport';
+import { useAudit } from '../stocks/ai/useAudit';
 import { CrossMatrixCard } from './CrossMatrixCard';
 import { DimensionLeaderboardCard } from './DimensionLeaderboardCard';
 import { ExpectancyCard, TiltCard } from './EdgeCards';
@@ -47,12 +50,24 @@ export function AnalyticsPage() {
   const kpis = overview.data?.kp_is ?? null;
   const streaks = sessions.data?.streaks ?? board.data?.streaks ?? null;
   const zen = prefs.zen_mode;
+  const auditKey = JSON.stringify(query);
+  const audit = useAudit(auditKey, (signal) => api.auditAnalytics(query, signal), (r: AnalyticsAuditResponse) => r);
+  const scopeText = [rangeCaption(filter.range, month), filter.symbol || '全部品种', filter.direction === 'LONG' ? '做多' : filter.direction === 'SHORT' ? '做空' : '多空合并',
+    workbookId ? workbooks.find((w) => w.id === workbookId)?.name ?? '' : '合并 LIVE 工作表'].filter(Boolean).join(' · ');
+  const openTrade = useCallback((id: string) => navigate('history', { workbookId: book, params: { expand: id } }), [navigate, book]);
 
   return (
     <section className="ix-page ix-analytics" aria-labelledby="page-title">
       <PageHead compact title="深度分析"
         description={`${rangeCaption(filter.range, month)} · 期望值 → 单维排行 → 时段/持仓结构 → 双维矩阵 → MAE/MFE，任一数字可穿透到交易历史 · 单位 ${prefs.unit}`} />
-      <IntradayFilterBar state={filter} onChange={setFilter} instruments={instruments.data} />
+      <IntradayFilterBar state={filter} onChange={setFilter} instruments={instruments.data}>
+        <button type="button" className="ai-trigger an-audit-trigger" aria-expanded={audit.open} disabled={audit.state?.status === 'loading'}
+          title="按当前筛选，让 AI 基于五层归因数据找出隐蔽亏钱点与下一周期过滤规则" onClick={audit.start}>
+          <Sparkles size={14} aria-hidden="true" />{audit.state?.status === 'loading' ? '体检中…' : 'AI 漏水点体检'}
+        </button>
+      </IntradayFilterBar>
+      {audit.state && <AuditReport title="AI 漏水点体检 · 五层归因" scope={scopeText} state={audit.state} zen={zen}
+        findingsTitle="隐蔽亏钱黑洞" lessonsTitle="下一周期过滤规则" onRerun={audit.start} onClose={audit.close} onOpenTrade={openTrade} />}
 
       <div className="an-pair an-pair-l1">
         <ExpectancyCard kpis={kpis} unit={overview.data?.unit ?? prefs.unit} streaks={streaks} loading={overview.loading} error={overview.error} onRetry={overview.reload} zen={zen} />
