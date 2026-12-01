@@ -46,11 +46,22 @@ func (s service) translate(w http.ResponseWriter, r *http.Request) {
 		aiError(w, r, upstream("AI translation did not match the expected JSON fields"))
 		return
 	}
+	zen, err := s.zenMode(r.Context())
+	if err != nil {
+		aiError(w, r, err)
+		return
+	}
+	english := in.EnglishText
+	if zen {
+		english = redactValue(english, "").(string)
+		output.ChineseTranslation = redactValue(output.ChineseTranslation, "").(string)
+		w.Header().Set("X-Portfolio-Zen-Redacted", "true")
+	}
 	for _, term := range technicalTerms {
-		if term.MatchString(in.EnglishText) && !term.MatchString(output.ChineseTranslation) {
+		if term.MatchString(english) && !term.MatchString(output.ChineseTranslation) {
 			aiError(w, r, upstream("AI translation omitted a required price-action term"))
 			return
 		}
 	}
-	c.WriteJSON(w, http.StatusOK, c.TranslateResponse{EnglishText: in.EnglishText, ChineseTranslation: output.ChineseTranslation})
+	c.WriteJSON(w, http.StatusOK, c.TranslateResponse{EnglishText: english, ChineseTranslation: output.ChineseTranslation})
 }
