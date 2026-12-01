@@ -1,7 +1,14 @@
 /* Settings center. Shared pf-* primitives come from features/stocks/stocks.css. */
 
-.st-tabs { display: inline-flex; gap: .15rem; padding: .2rem; overflow-x: auto; border-radius: 999px; background: var(--seg-track); scroll-snap-type: inline proximity; scrollbar-width: thin; justify-self: start; max-inline-size: 100%; }
-.st-tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: .45rem; padding: .45rem .95rem; font-size: .84rem; font-weight: 600; color: var(--quiet); scroll-snap-align: start; border-radius: 999px; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.st-page { grid-template-columns: minmax(0, 1fr); min-inline-size: 0; }
+.st-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.st-tabs { display: flex; flex-wrap: wrap; gap: .15rem; padding: .2rem; border-radius: 1.2rem; background: var(--seg-track); justify-self: start; min-inline-size: 0; max-inline-size: 100%; }
+.st-tabs [role="tab"] { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-inline-size: 0; padding: .45rem .95rem; font-size: .84rem; font-weight: 600; color: var(--quiet); border-radius: 999px; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.st-tabs svg { flex: none; }
+@media (max-width: 48rem) {
+  .st-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); inline-size: 100%; }
+  .st-tabs [role="tab"] { padding: .55rem .35rem; font-size: .78rem; }
+}
 .st-tabs [role="tab"]:hover { color: var(--text); }
 .st-tabs [role="tab"][aria-selected="true"] { color: var(--on-seg); background: var(--seg-on); box-shadow: var(--seg-shadow); }
 .st-panel { display: grid; gap: 1rem; min-inline-size: 0; }
@@ -80,11 +87,11 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
 .st-suffix input { flex: 1; min-inline-size: 0; min-block-size: 2.1rem !important; border: 0 !important; background: transparent !important; text-align: end; font-family: var(--font-mono); }
 .st-suffix em { padding-inline: .55rem; font-style: normal; font-size: .78rem; color: var(--quiet); }
 .st-coverage th[scope="row"] { font-family: var(--font-mono); }
-.st-strip { display: flex; gap: 1px; inline-size: min(22rem, 40vw); block-size: .8rem; }
+.st-strip { display: flex; align-items: end; gap: 1px; inline-size: min(22rem, 40vw); block-size: .8rem; }
 .st-strip i { flex: 1 1 0; min-inline-size: 1px; border-radius: 1px; }
-.st-strip i.is-live { background: var(--positive); }
-.st-strip i.is-manual { background: var(--warning); }
-.st-strip i.is-gap { background: var(--raised); }
+.st-strip i.is-live { block-size: 100%; background: var(--positive); }
+.st-strip i.is-manual { block-size: 55%; background: repeating-linear-gradient(135deg, var(--warning) 0 2px, var(--surface) 2px 3px); border-block-start: 1px solid var(--warning); }
+.st-strip i.is-gap { block-size: 2px; background: var(--raised); }
 .st-quote-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin-block-start: 1rem; }
 .st-tool { display: grid; gap: .6rem; align-content: start; padding: .9rem 1rem; border-radius: var(--radius-sm); background: var(--sunken); }
 .st-tool h3 { display: flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 650; }
@@ -94,3 +101,19 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
 .st-results b { font-family: var(--font-mono); margin-inline-end: .4rem; color: var(--text); }
 .st-prefs-grid { align-items: start; }
 .st-prefs-grid .pf-field, .st-tool .pf-field { align-content: start; }
+
+/* Both backup actions share a content bay and aligned action row. */
+.st-backup-grid { align-items: stretch; }
+.st-backup-card { display: flex; flex-direction: column; gap: .8rem; min-inline-size: 0; }
+.st-backup-summary { display: grid; justify-items: center; align-content: center; gap: .4rem; flex: 1; min-block-size: 8rem; padding: 1rem; border-radius: var(--radius-sm); background: var(--sunken); color: var(--muted); font-size: .85rem; }
+.st-backup-summary small { font-family: var(--font-mono); color: var(--quiet); font-size: .74rem; }
+.st-backup-restore { flex: 1; grid-template-rows: 1fr auto; }
+.st-backup-restore .pf-drop { min-block-size: 8rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.st-backup-action { align-self: flex-start; justify-self: start; }
+.st-backup-card .pf-notice { margin: 0; }
+@media (max-width: 48rem) {
+  .st-row { grid-template-columns: minmax(0, 1fr); }
+  .st-row-controls { justify-content: flex-start; }
+  .st-accounts > li { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-accounts > li > .st-row-controls { grid-column: 1 / -1; }
+}

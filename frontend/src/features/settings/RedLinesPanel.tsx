@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { Save } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { RedLineKey, RedLines } from '../../contracts/types';
@@ -66,7 +67,7 @@ export function RedLinesPanel() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>个人交易纪律红线</h2><p>6 条硬红线驱动单日复盘「行为纪律」仪表与建议评级；关闭的红线不参与判定。</p></div>
+        <div><h2 className="st-heading">个人交易纪律红线<InfoTip content="6 条硬红线驱动单日复盘「行为纪律」仪表与建议评级；关闭的红线不参与判定。" label="个人交易纪律红线说明" /></h2></div>
       </div>
       {loaded.error && <Notice tone="error" title="红线配置加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={loaded.reload}>重试</button>}>{loaded.error}</Notice>}
       {!draft && !loaded.error && <Skeleton />}

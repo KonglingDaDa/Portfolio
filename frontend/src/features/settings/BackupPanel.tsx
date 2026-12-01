@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { DownloadCloud, UploadCloud } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
@@ -76,7 +77,7 @@ export function BackupPanel() {
   return (
     <>
       <article className="pf-card">
-        <div className="pf-card-head"><div><h2>本地单真源数据目录</h2><p>所有数据只存在本机这一个目录里，没有云端副本。</p></div></div>
+        <div className="pf-card-head"><div><h2 className="st-heading">本地单真源数据目录<InfoTip content="所有数据只存在本机这一个目录里，没有云端副本。" label="本地单真源数据目录说明" /></h2></div></div>
         <EngineStatus />
         <figure aria-label="数据目录结构"><pre className="st-tree">{tree}</pre></figure>
         <div style={{ marginBlockStart: '.9rem', display: 'grid', gap: '.5rem' }}>
@@ -88,23 +89,28 @@ export function BackupPanel() {
           </ol>
         </div>
       </article>
-      <div className="pf-grid-2">
-        <article className="pf-card" style={{ display: 'grid', gap: '.8rem', alignContent: 'start' }}>
-          <div className="pf-card-head" style={{ marginBlockEnd: 0 }}><div><h2>导出完整数据备份</h2><p>ledger.db 一致性快照 + 全部附件，打包为 .zip</p></div></div>
-          <button type="button" className="pf-btn pf-btn--primary" disabled={downloading} onClick={() => void download()} style={{ justifySelf: 'start' }}>
+      <div className="pf-grid-2 st-backup-grid">
+        <article className="pf-card st-backup-card">
+          <div className="pf-card-head" style={{ marginBlockEnd: 0 }}><div><h2 className="st-heading">导出完整数据备份<InfoTip content="ledger.db 一致性快照 + 全部附件，打包为 .zip" label="导出完整数据备份说明" /></h2></div></div>
+          <div className="st-backup-summary" aria-label="备份包内容">
+            <DownloadCloud size={24} aria-hidden="true" />
+            <span>账本 + 全部附件</span>
+            <small>一致性快照 · ZIP</small>
+          </div>
+          <button type="button" className="pf-btn pf-btn--primary st-backup-action" disabled={downloading} onClick={() => void download()}>
             <DownloadCloud size={15} aria-hidden="true" />{downloading ? '正在打包…' : '一键下载完整数据备份 (.zip)'}
           </button>
           {downloadMessage && <Notice tone={downloadMessage.tone}>{downloadMessage.text}</Notice>}
         </article>
-        <article className="pf-card" style={{ display: 'grid', gap: '.8rem', alignContent: 'start' }}>
-          <div className="pf-card-head" style={{ marginBlockEnd: 0 }}><div><h2>从备份包恢复</h2><p>用备份包整体替换当前账本与附件</p></div></div>
-          <form className="pf-form" onSubmit={requestRestore}>
+        <article className="pf-card st-backup-card">
+          <div className="pf-card-head" style={{ marginBlockEnd: 0 }}><div><h2 className="st-heading">从备份包恢复<InfoTip content="用备份包整体替换当前账本与附件" label="从备份包恢复说明" /></h2></div></div>
+          <form className="pf-form st-backup-restore" onSubmit={requestRestore}>
             <label className="pf-drop">
               <UploadCloud size={22} aria-hidden="true" />
               <span>{file ? `已选择：${file.name}（${(file.size / 1024 / 1024).toFixed(2)} MB）` : '选择 portfolio-backup-*.zip'}</span>
               <input type="file" accept=".zip,application/zip" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRestored(null); setRestoreError(null); }} />
             </label>
-            <button type="submit" className="pf-btn pf-btn--danger" disabled={!file || restoring} style={{ justifySelf: 'start' }}>从备份包恢复 (.zip)</button>
+            <button type="submit" className="pf-btn pf-btn--danger st-backup-action" disabled={!file || restoring}>从备份包恢复 (.zip)</button>
           </form>
           {restoreError && !confirming && <Notice tone="error" title="恢复失败，当前数据未改动">{restoreError}</Notice>}
           {restored && <Notice tone="ok" title="恢复完成">

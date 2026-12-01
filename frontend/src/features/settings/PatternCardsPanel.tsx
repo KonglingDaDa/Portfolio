@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ClipboardEvent, FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { BookOpen, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import type { PatternCard, PatternCardInput } from '../../contracts/types';
@@ -24,7 +25,7 @@ export function PatternCardsPanel() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>标准形态 / 原书战法卡片库</h2><p>复盘日志「复盘结论」引用这些卡片；区分原书明确观点与个人推论，附章节与双页码方便回查。</p></div>
+        <div><h2 className="st-heading">标准形态 / 原书战法卡片库<InfoTip content="复盘日志「复盘结论」引用这些卡片；区分原书明确观点与个人推论，附章节与双页码方便回查。" label="标准形态 / 原书战法卡片库说明" /></h2></div>
         <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />新建卡片</button>
       </div>
       {cards.length > 0 && <div className="pf-filters" role="search" aria-label="筛选卡片" style={{ marginBlockEnd: '.8rem' }}>

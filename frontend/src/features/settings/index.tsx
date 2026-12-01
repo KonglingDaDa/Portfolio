@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { BookMarked, BriefcaseBusiness, DatabaseBackup, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
-import { PageHead } from '../stocks/ui';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { InstrumentsPanel } from './InstrumentsPanel';
 import { RedLinesPanel } from './RedLinesPanel';
 import { PatternCardsPanel } from './PatternCardsPanel';
@@ -39,7 +39,7 @@ export function SettingsPage() {
     if (focus) refs.current.get(id)?.focus();
   }
 
-  // Selection follows focus; arrows/Home/End move along the single-row tablist.
+  // Selection follows focus in reading order, including when the tabs wrap.
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
     const index = tabs.findIndex((t) => t.id === active);
     const last = tabs.length - 1;
@@ -55,8 +55,10 @@ export function SettingsPage() {
   const current = tabs.find((t) => t.id === active) ?? tabs[0];
   const Panel = current.Panel;
   return (
-    <section className="pf-page" aria-labelledby="page-title">
-      <PageHead title="设置与数据中心" description="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" />
+    <section className="pf-page st-page" aria-labelledby="page-title">
+      <header className="pf-head">
+        <h1 id="page-title" className="st-heading">设置与数据中心<InfoTip label="设置与数据中心说明" content="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" /></h1>
+      </header>
       <div className="st-tabs" role="tablist" aria-label="设置分组" onKeyDown={onKey}>
         {tabs.map((t) => {
           const Icon = t.icon;
@@ -64,7 +66,7 @@ export function SettingsPage() {
           return (
             <button key={t.id} type="button" role="tab" id={`settings-tab-${t.id}`} aria-selected={selected} tabIndex={selected ? 0 : -1}
               ref={(el) => { if (el) refs.current.set(t.id, el); else refs.current.delete(t.id); }} onClick={() => select(t.id)}>
-              <Icon size={15} aria-hidden="true" />{t.label}
+              <Icon size={16} aria-hidden="true" />{t.label}
             </button>
           );
         })}

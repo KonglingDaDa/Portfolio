@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from 'lucide-react';
+import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
+import { DateFieldPopover, MonthFieldPopover } from '../ui/DatePopover';
 import { useAppShell } from './AppShellContext';
 import { CommandPalette } from './CommandPalette';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
@@ -31,6 +32,44 @@ export function AppLayout({ children }: { children: ReactNode }) {
     date, setDate, month, setMonth, focusMode, setFocusMode, error, retry } = useAppShell();
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 48rem)').matches);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerOpen = mobile && menuOpen && !focusMode;
+  const widthClass = page === 'entry' || page === 'settings' ? ' is-narrow' : '';
+  const visibleWorkbooks = workbooks.filter((book) => !book.is_archived);
+  const journalWorkbookId = visibleWorkbooks.find((book) => book.id === workbookId)?.id ?? visibleWorkbooks.find((book) => book.kind === 'LIVE')?.id ?? visibleWorkbooks[0]?.id ?? '';
+
+  useEffect(() => {
+    if (page === 'journal' && journalWorkbookId && workbookId !== journalWorkbookId) setWorkbookId(journalWorkbookId);
+  }, [page, journalWorkbookId, workbookId, setWorkbookId]);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 48rem)');
+    const resize = () => { setMobile(query.matches); setMenuOpen(false); };
+    const close = () => setMenuOpen(false);
+    query.addEventListener('change', resize);
+    window.addEventListener('hashchange', close);
+    return () => { query.removeEventListener('change', resize); window.removeEventListener('hashchange', close); };
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    closeButtonRef.current?.focus({ preventScroll: true });
+    function trapFocus(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return;
+      const controls = sidebarRef.current?.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)');
+      const first = controls?.[0], last = controls?.[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+    window.addEventListener('keydown', trapFocus);
+    return () => {
+      window.removeEventListener('keydown', trapFocus);
+      if (window.matchMedia('(max-width: 48rem)').matches) menuButtonRef.current?.focus({ preventScroll: true });
+    };
+  }, [drawerOpen]);
   const current = allPages.find((item) => item.id === page) ?? intradayPages[0];
   const section = page === 'settings' ? '工作区' : page.startsWith('stocks-') ? '股票投资' : '日内交易';
   const controlsDisabled = !prefsReady || savingPrefs;
@@ -47,6 +86,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        setMenuOpen(false);
         setPaletteOpen((open) => !open);
       }
     }
@@ -57,18 +97,23 @@ export function AppLayout({ children }: { children: ReactNode }) {
   function renderLink(item: typeof settingsPage) {
     const Icon = item.icon;
     return <li key={item.id}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
-      onClick={() => setMenuOpen(false)}><Icon size={17} aria-hidden="true" /><span>{item.label}</span></a></li>;
+      onClick={() => setMenuOpen(false)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a></li>;
   }
 
   return (
     <div className={`app-shell${focusMode ? ' is-focused' : ''}`}>
-      <a className="skip-link" href="#page-content" onClick={(event) => {
+      <a className="skip-link" inert={drawerOpen} href="#page-content" onClick={(event) => {
         event.preventDefault();
         document.getElementById('page-content')?.focus();
       }}>跳到主内容</a>
-      <aside id="sidebar" className={`sidebar${menuOpen ? ' is-open' : ''}`}>
+      {drawerOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setMenuOpen(false)} />}
+      <aside ref={sidebarRef} id="sidebar" className={`sidebar${drawerOpen ? ' is-open' : ''}`}
+        role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen ? true : undefined} aria-label={drawerOpen ? '页面导航' : undefined}>
+        <button ref={closeButtonRef} type="button" className="icon-button sidebar-close" aria-label="关闭页面导航" onClick={() => setMenuOpen(false)}>
+          <X size={16} aria-hidden="true" />
+        </button>
         <a className="brand" href="#statistics" onClick={() => setMenuOpen(false)}>
-          <span className="brand-icon"><BarChart3 size={22} aria-hidden="true" /></span>
+          <span className="brand-icon"><BarChart3 size={20} aria-hidden="true" /></span>
           <span><strong>Portfolio</strong><small>Investment &amp; Trading</small></span>
         </a>
         <nav className="main-navigation" aria-label="主要导航">
@@ -86,47 +131,49 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <ul className="nav-bottom">{renderLink(settingsPage)}</ul>
         </nav>
       </aside>
-      <div className="app-main">
+      <div className="app-main" inert={drawerOpen}>
         <header className="topbar">
-          <div className="topbar-heading">
-            <button className="icon-button mobile-menu" type="button" aria-label="页面导航" aria-controls="sidebar"
-              aria-expanded={menuOpen && !focusMode} onClick={() => {
-                if (focusMode) { setFocusMode(false); setMenuOpen(true); } else setMenuOpen(!menuOpen);
-              }}><Menu size={18} aria-hidden="true" /></button>
-            <nav className="breadcrumb" aria-label="当前位置">
-              <span>{section}</span><ChevronRight size={14} aria-hidden="true" /><strong>{current?.label}</strong>
-            </nav>
-          </div>
-          <div className="toolbar" role="group" aria-label="全局视图设置">
-            <button type="button" className="shell-cmdk" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
-              aria-label="命令面板：跳转页面、切换模式、日期直达与搜索交易" onClick={() => setPaletteOpen(true)}>
-              <Search size={15} aria-hidden="true" /><span className="shell-cmdk-text">搜索 / 跳转</span>
-              <kbd aria-hidden="true">{isApple ? '⌘' : 'Ctrl'} K</kbd>
-            </button>
-            {scope.workbook && <select className="workbook-control" aria-label="工作表" value={workbookId ?? ''} onChange={(event) => setWorkbookId(event.target.value || null)}>
-              <option value="">全部实盘合并</option>
-              {workbooks.filter((book) => !book.is_archived).map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
-            </select>}
-            {scope.unit && <PillToggle active={prefs.unit === 'R' ? 'start' : 'end'} start="R" end="$" disabled={controlsDisabled} busy={savingPrefs}
-              label={`计价单位：${prefs.unit}，点击切换为 ${nextUnit}`} title={`切换为 ${nextUnit === '$' ? '$ 美元' : 'R 倍数'}`}
-              onToggle={() => void updatePrefs({ unit: nextUnit })} />}
-            {scope.month && <input type="month" aria-label="月份" title="月份（YYYY-MM）" placeholder="YYYY-MM" value={month} onChange={(event) => setMonth(event.target.value)} />}
-            {scope.date && <input type="date" aria-label="日期" title="日期" value={date} onChange={(event) => setDate(event.target.value)} />}
-            <button className="icon-button" type="button" aria-label="专注模式" title="专注模式（Ctrl+Shift+\）" aria-controls="sidebar"
-              aria-pressed={focusMode} onClick={() => setFocusMode(!focusMode)}>
-              {focusMode ? <PanelLeftOpen size={17} aria-hidden="true" /> : <PanelLeftClose size={17} aria-hidden="true" />}
-            </button>
-            <button className="icon-button" type="button" aria-pressed={prefs.zen_mode} aria-label="隐私模式" title="隐私模式"
-              disabled={controlsDisabled} onClick={() => void updatePrefs({ zen_mode: !prefs.zen_mode })}>
-              {prefs.zen_mode ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
-            </button>
-            <PillToggle active={prefs.theme === 'dark' ? 'end' : 'start'} start={<Sun size={16} />} end={<Moon size={16} />} disabled={controlsDisabled} busy={savingPrefs}
-              label={`界面主题：${themeName[prefs.theme]}，点击切换为${themeName[nextTheme]}`} title={`切换为${themeName[nextTheme]}主题`}
-              onToggle={() => void updatePrefs({ theme: nextTheme })} />
+          <div className={`topbar-inner${widthClass}`}>
+            <div className="topbar-heading">
+              <button ref={menuButtonRef} className="icon-button mobile-menu" type="button" aria-label="页面导航" aria-controls="sidebar"
+                aria-expanded={drawerOpen} onClick={() => {
+                  if (focusMode) { setFocusMode(false); setMenuOpen(true); } else setMenuOpen(!menuOpen);
+                }}><Menu size={16} aria-hidden="true" /></button>
+              <nav className="breadcrumb" aria-label="当前位置">
+                <span>{section}</span><ChevronRight size={16} aria-hidden="true" /><strong>{current?.label}</strong>
+              </nav>
+            </div>
+            <div className="toolbar" role="group" aria-label="全局视图设置">
+              <button type="button" className="shell-cmdk" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
+                aria-label="命令面板：跳转页面、切换模式、日期直达与搜索交易" onClick={() => setPaletteOpen(true)}>
+                <Search size={16} aria-hidden="true" /><span className="shell-cmdk-text">搜索 / 跳转</span>
+                <kbd aria-hidden="true">{isApple ? '⌘' : 'Ctrl'} K</kbd>
+              </button>
+              {scope.workbook && <select className="workbook-control" aria-label="工作表" value={page === 'journal' ? journalWorkbookId : workbookId ?? ''} onChange={(event) => setWorkbookId(event.target.value || null)}>
+                {page !== 'journal' && <option value="">全部实盘合并</option>}
+                {visibleWorkbooks.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
+              </select>}
+              {scope.unit && <PillToggle active={prefs.unit === 'R' ? 'start' : 'end'} start="R" end="$" disabled={controlsDisabled} busy={savingPrefs}
+                label={`计价单位：${prefs.unit}，点击切换为 ${nextUnit}`} title={`切换为 ${nextUnit === '$' ? '$ 美元' : 'R 倍数'}`}
+                onToggle={() => void updatePrefs({ unit: nextUnit })} />}
+              {scope.month && <MonthFieldPopover pill value={month} onChange={setMonth} label="月份" />}
+              {scope.date && <DateFieldPopover pill value={date} onChange={setDate} label="日期" />}
+              <button className="icon-button" type="button" aria-label="专注模式" title="专注模式（Ctrl+Shift+\）" aria-controls="sidebar"
+                aria-pressed={focusMode} onClick={() => setFocusMode(!focusMode)}>
+                {focusMode ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
+              </button>
+              <button className="icon-button" type="button" aria-pressed={prefs.zen_mode} aria-label="隐私模式" title="隐私模式"
+                disabled={controlsDisabled} onClick={() => void updatePrefs({ zen_mode: !prefs.zen_mode })}>
+                {prefs.zen_mode ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+              </button>
+              <PillToggle active={prefs.theme === 'dark' ? 'end' : 'start'} start={<Sun size={16} />} end={<Moon size={16} />} disabled={controlsDisabled} busy={savingPrefs}
+                label={`界面主题：${themeName[prefs.theme]}，点击切换为${themeName[nextTheme]}`} title={`切换为${themeName[nextTheme]}主题`}
+                onToggle={() => void updatePrefs({ theme: nextTheme })} />
+            </div>
           </div>
         </header>
         {error && <div className="load-error" role="status">{error}<button type="button" onClick={retry} disabled={savingPrefs}>重试</button></div>}
-        <main id="page-content" tabIndex={-1} className="page-content">{children}</main>
+        <main id="page-content" tabIndex={-1} className={`page-content${widthClass}`}>{children}</main>
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>

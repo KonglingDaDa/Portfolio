@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { Archive, ArchiveRestore, CloudDownload, FileUp, Pencil, Plus, Save } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { QuoteBackfillItem, QuoteImportResult, StockAccount, StockPrefs, StockQuotePoint } from '../../contracts/types';
@@ -38,7 +39,7 @@ function AccountsCard() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>股票账户</h2><p>美股账本统一以 USD 计价；归档账户停止录入新流水，历史仍参与查看。</p></div>
+        <div><h2 className="st-heading">股票账户<InfoTip content="美股账本统一以 USD 计价；归档账户停止录入新流水，历史仍参与查看。" label="股票账户说明" /></h2></div>
         <button type="button" className="pf-btn pf-btn--sm" onClick={() => setEditing('new')} disabled={editing === 'new'}><Plus size={13} aria-hidden="true" />新建账户</button>
       </div>
       {accounts.error && <Notice tone="error">{accounts.error}</Notice>}
@@ -184,7 +185,7 @@ function PrefsCard() {
   );
   return (
     <article className="pf-card">
-      <div className="pf-card-head"><div><h2>风控阈值 · 基准 · 无风险利率</h2><p>驱动总览「风险与信号」、持仓权重刻度与收益页 Sharpe / Sortino。</p></div></div>
+      <div className="pf-card-head"><div><h2 className="st-heading">风控阈值 · 基准 · 无风险利率<InfoTip content="驱动总览「风险与信号」、持仓权重刻度与收益页 Sharpe / Sortino。" label="风控阈值 · 基准 · 无风险利率说明" /></h2></div></div>
       {state.error && <Notice tone="error">{state.error}</Notice>}
       {!draft ? <Skeleton /> : <form className="pf-form" onSubmit={save}>
         <div className="st-prefs-grid">
@@ -285,7 +286,7 @@ function QuotesCard() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>行情数据 · 历史收盘价覆盖度</h2><p>{coverage.calendar.length} 个交易日 · {coverage.calendar[0] ?? '—'} → {coverage.calendar.at(-1) ?? '—'} · 色条按来源着色（绿 = 公开 / 导入，琥珀 = 手动，空 = 缺口）</p></div>
+        <div><h2 className="st-heading">行情数据 · 历史收盘价覆盖度<InfoTip label="行情覆盖条说明" content="全高实心绿条 = 公开 / 导入收盘价；半高斜纹琥珀条 = 手动价；底部空槽 = 缺口。手动价不会被自动行情覆盖。" /></h2><p>{coverage.calendar.length} 个交易日 · {coverage.calendar[0] ?? '—'} → {coverage.calendar.at(-1) ?? '—'}</p></div>
       </div>
       {quotes.error && <Notice tone="error">{quotes.error}</Notice>}
       {!quotes.data && !quotes.error && <Skeleton />}
@@ -299,7 +300,7 @@ function QuotesCard() {
               <td className="num">{r.count}</td>
               <td className={`num${r.gaps ? ' is-warn' : ''}`}>{r.gaps}</td>
               <td className="pf-muted">{sourceLabel(r.sources)}</td>
-              <td><span className="st-strip" role="img" aria-label={`${r.symbol} 覆盖 ${r.count}/${coverage.calendar.length} 个交易日`}>
+              <td><span className="st-strip" role="img" aria-label={`${r.symbol} 覆盖 ${r.count}/${coverage.calendar.length} 个交易日，缺口 ${r.gaps}，来源 ${sourceLabel(r.sources)}`}>
                 {r.strip.map((s, i) => <i key={i} className={s == null ? 'is-gap' : s === 'MANUAL' ? 'is-manual' : 'is-live'} />)}
               </span></td>
             </tr>

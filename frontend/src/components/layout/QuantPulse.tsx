@@ -2,20 +2,21 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../contracts/api';
 import type { Last100RBar } from '../../contracts/types';
 import { meter, rColumns } from '../ascii/glyphs';
+import { nyseHolidayLabel } from '../ui/nyseHoliday';
 import { useAppShell } from './AppShellContext';
 
 const WINDOW = 20;
 const RTH_OPEN = 9 * 60 + 30, RTH_CLOSE = 16 * 60, PRE_OPEN = 4 * 60, POST_CLOSE = 20 * 60;
 
-type Session = { code: 'RTH' | 'PRE' | 'POST' | 'CLOSED'; label: string; detail: string; ratio: number };
+type Session = { code: 'RTH' | 'PRE' | 'POST' | 'CLOSED' | 'HOLIDAY'; label: string; detail: string; ratio: number };
 
 function etParts(now: Date) {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York', hourCycle: 'h23', weekday: 'short', month: '2-digit', day: '2-digit',
+    timeZone: 'America/New_York', hourCycle: 'h23', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   }).formatToParts(now);
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
-  return { weekday: get('weekday'), date: `${get('month')}/${get('day')}`, h: Number(get('hour')), m: Number(get('minute')), s: Number(get('second')),
+  return { isoDate: `${get('year')}-${get('month')}-${get('day')}`, weekday: get('weekday'), date: `${get('month')}/${get('day')}`, h: Number(get('hour')), m: Number(get('minute')), s: Number(get('second')),
     clock: `${get('hour')}:${get('minute')}:${get('second')}` };
 }
 
@@ -33,9 +34,11 @@ function emptyText(failed: boolean, loaded: boolean) {
   return loaded ? '暂无有效 R 单' : '读取中…';
 }
 
-/** US equity-index cash session by New York wall clock. Exchange holidays are not modelled. */
-function session(weekday: string, minutes: number): Session {
+/** US equity-index cash session by New York wall clock, including full-day NYSE closures. */
+function session(isoDate: string, weekday: string, minutes: number): Session {
   if (weekday === 'Sat' || weekday === 'Sun') return { code: 'CLOSED', label: 'WEEKEND', detail: '周末休市', ratio: 0 };
+  const holiday = nyseHolidayLabel(isoDate);
+  if (holiday) return { code: 'HOLIDAY', label: 'HOLIDAY', detail: holiday, ratio: 0 };
   if (minutes >= RTH_OPEN && minutes < RTH_CLOSE) {
     return { code: 'RTH', label: 'RTH LIVE', detail: `距收盘 ${hm(RTH_CLOSE - minutes)}`, ratio: (minutes - RTH_OPEN) / (RTH_CLOSE - RTH_OPEN) };
   }
@@ -58,13 +61,13 @@ function useNow() {
 /**
  * Sidebar telemetry: the New York session clock and the last trades' realized R as block micro-bars.
  * Each bar is a button: hover / focus reads it out, click expands that trade in History.
- * Privacy mode keeps the bar shapes but prints no figures.
+ * R is a dimensionless risk unit and remains visible in privacy mode.
  */
 export function QuantPulse() {
-  const { page, workbookId, prefs, navigate } = useAppShell();
+  const { page, workbookId, navigate } = useAppShell();
   const now = useNow();
   const et = etParts(now);
-  const s = session(et.weekday, et.h * 60 + et.m);
+  const s = session(et.isoDate, et.weekday, et.h * 60 + et.m);
   const [bars, setBars] = useState<Last100RBar[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState<number | null>(null);
@@ -85,12 +88,11 @@ export function QuantPulse() {
     return { samples, values, wins, losses, sum, cells: rColumns(values, 4, 1.5) };
   }, [bars]);
 
-  const zen = prefs.zen_mode;
   const pad = Math.max(0, WINDOW - stats.cells.length);
   const describe = (index: number) => {
     const sample = stats.samples[index];
     if (!sample) return '';
-    return [`第 ${index + 1} 笔`, sample.bar.symbol, sample.bar.trading_day, ...(zen ? [] : [rText(sample.value)])].join(' · ');
+    return [`第 ${index + 1} 笔`, sample.bar.symbol, sample.bar.trading_day, rText(sample.value)].join(' · ');
   };
   const picked = active === null ? null : stats.samples[active] ?? null;
   const sumTone = stats.sum >= 0 ? 'qp-pos' : 'qp-neg';
@@ -133,12 +135,12 @@ export function QuantPulse() {
         ? <p className="qp-foot qp-readout" aria-hidden="true">
           <span>#{active + 1} {picked.bar.symbol}</span>
           <span>{picked.bar.trading_day.slice(5)}</span>
-          <b className={zen ? undefined : `qp-${stats.cells[active]?.tone ?? 'flat'}`}>{zen ? '••' : rText(picked.value)}</b>
+          <b className={`qp-${stats.cells[active]?.tone ?? 'flat'}`}>{rText(picked.value)}</b>
         </p>
         : <p className="qp-foot">
           <span>近 {stats.values.length} 笔 R</span>
           <span><b className="qp-pos">{stats.wins}W</b> <b className="qp-neg">{stats.losses}L</b></span>
-          <span>Σ <b className={zen ? undefined : sumTone}>{zen ? '••' : sumText}</b></span>
+          <span>Σ <b className={sumTone}>{sumText}</b></span>
         </p>}
     </section>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { APIRequestError, api } from '../../contracts/api';
 import type { AssetClass, Instrument, InstrumentInput } from '../../contracts/types';
@@ -48,7 +49,7 @@ export function InstrumentsPanel() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>品种规格中心（单真源）</h2><p>盈亏核算全部查此表；交易入库时快照乘数，修改规格不影响历史账单。</p></div>
+        <div><h2 className="st-heading">品种规格中心（单真源）<InfoTip content="盈亏核算全部查此表；交易入库时快照乘数，修改规格不影响历史账单。" label="品种规格中心（单真源）说明" /></h2></div>
         <div className="pf-actions">
           <Segmented label="按类别筛选" value={filter} onChange={setFilter}
             options={[{ value: 'ALL', label: '全部' }, { value: 'FUTURES', label: '期货' }, { value: 'STOCK', label: '美股' }, { value: 'ETF', label: 'ETF' }]} />

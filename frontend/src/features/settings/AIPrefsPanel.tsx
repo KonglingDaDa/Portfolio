@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { KeyRound, PlugZap, Save } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
@@ -83,7 +84,7 @@ function AIConfigCard() {
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>通用 AI 接口（OpenAI 兼容）</h2><p>用于复盘日志的双语翻译与单日诊断；不配置时全部记账与统计功能照常可用。</p></div>
+        <div><h2 className="st-heading">通用 AI 接口（OpenAI 兼容）<InfoTip content="用于复盘日志的双语翻译与单日诊断；不配置时全部记账与统计功能照常可用。" label="通用 AI 接口（OpenAI 兼容）说明" /></h2></div>
         {config && <span className={`pf-badge${config.configured ? ' pf-badge--accent' : ' pf-badge--warn'}`}>{config.configured ? '已配置' : '未配置'}</span>}
       </div>
       {loaded.error && <Notice tone="error" title="AI 配置加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={loaded.reload}>重试</button>}>{loaded.error}</Notice>}
@@ -124,7 +125,7 @@ function PrefsCard() {
   const disabled = !prefsReady || savingPrefs;
   return (
     <article className="pf-card">
-      <div className="pf-card-head"><div><h2>界面显示偏好</h2><p>保存在本地账本，修改即时生效。</p></div>{savingPrefs && <span className="pf-muted" role="status">保存中…</span>}</div>
+      <div className="pf-card-head"><div><h2 className="st-heading">界面显示偏好<InfoTip content="保存在本地账本，修改即时生效。" label="界面显示偏好说明" /></h2></div>{savingPrefs && <span className="pf-muted" role="status">保存中…</span>}</div>
       <div>
         <div className="st-row">
           <div><h3 id="pref-stocks">显示股票投资板块</h3><p id="pref-stocks-hint">只改变侧边栏入口，不会删除股票账本。</p></div>
@@ -141,7 +142,7 @@ function PrefsCard() {
           </div>
         </div>
         <div className="st-row">
-          <div><h3>默认主题</h3><p>深色为黑曜石金融终端风，浅色为暖白纸感风。</p></div>
+          <div><h3>默认主题</h3><p>浅色为冷调石板紫（Mineral Dusk-Iris）、深色为碳黑终端风。</p></div>
           <div className="st-row-controls">
             <Segmented label="默认主题" value={prefs.theme} onChange={(theme) => { if (!disabled && theme !== prefs.theme) void updatePrefs({ theme }); }}
               options={[{ value: 'dark', label: '深色' }, { value: 'light', label: '浅色' }]} />
