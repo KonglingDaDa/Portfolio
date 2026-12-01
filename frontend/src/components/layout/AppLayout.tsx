@@ -107,7 +107,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <option value="">全部实盘合并</option>
               {workbooks.filter((book) => !book.is_archived).map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
             </select>}
-            {scope.unit && <PillToggle active={prefs.unit === 'R' ? 'start' : 'end'} start="R" end="$" disabled={!prefsReady} busy={savingPrefs}
+            {scope.unit && <PillToggle active={prefs.unit === 'R' ? 'start' : 'end'} start="R" end="$" disabled={controlsDisabled} busy={savingPrefs}
               label={`计价单位：${prefs.unit}，点击切换为 ${nextUnit}`} title={`切换为 ${nextUnit === '$' ? '$ 美元' : 'R 倍数'}`}
               onToggle={() => void updatePrefs({ unit: nextUnit })} />}
             {scope.month && <input type="month" aria-label="月份" title="月份（YYYY-MM）" placeholder="YYYY-MM" value={month} onChange={(event) => setMonth(event.target.value)} />}
@@ -120,7 +120,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               disabled={controlsDisabled} onClick={() => void updatePrefs({ zen_mode: !prefs.zen_mode })}>
               {prefs.zen_mode ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
             </button>
-            <PillToggle active={prefs.theme === 'dark' ? 'end' : 'start'} start={<Sun size={16} />} end={<Moon size={16} />} disabled={!prefsReady} busy={savingPrefs}
+            <PillToggle active={prefs.theme === 'dark' ? 'end' : 'start'} start={<Sun size={16} />} end={<Moon size={16} />} disabled={controlsDisabled} busy={savingPrefs}
               label={`界面主题：${themeName[prefs.theme]}，点击切换为${themeName[nextTheme]}`} title={`切换为${themeName[nextTheme]}主题`}
               onToggle={() => void updatePrefs({ theme: nextTheme })} />
           </div>
