@@ -133,6 +133,7 @@ func normalizeTrade(in c.TradeInput, i instrument, raw string) (c.TradeDetail, e
 	}
 	// Prices can be zero or negative on some futures markets.
 	return c.TradeDetail{Trade: c.Trade{
+		Revision:   1,
 		WorkbookID: in.WorkbookID, Symbol: i.symbol, RawSymbol: raw, TradeStyle: in.TradeStyle,
 		MultiplierSnapshot: c.Decimal{Decimal: i.multiplier}, InitialStopPrice: in.InitialStopPrice, TargetPrice: in.TargetPrice,
 		MAEPrice: in.MAEPrice, MFEPrice: in.MFEPrice, MarketCycle: value(in.MarketCycle), AlwaysIn: value(in.AlwaysIn),

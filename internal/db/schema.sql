@@ -215,3 +215,69 @@ CREATE TABLE IF NOT EXISTS stock_position_plans (
     PRIMARY KEY (account_id, symbol)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS stock_position_plans_symbol ON stock_position_plans(symbol);
+
+-- schema v3: journal review extensions, ai runs, and memory store
+CREATE TABLE IF NOT EXISTS trade_review_meta (
+    trade_id TEXT PRIMARY KEY NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    lesson_summary_md TEXT NOT NULL DEFAULT '',
+    signal_bar_quality TEXT NOT NULL DEFAULT '',
+    entry_order_type TEXT NOT NULL DEFAULT '',
+    open_type TEXT NOT NULL DEFAULT '',
+    ref_aligned INTEGER NOT NULL DEFAULT 0 CHECK (ref_aligned IN (-1,0,1)),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS daily_review_meta (
+    workbook_id TEXT NOT NULL REFERENCES workbooks(id),
+    trading_day TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    worked_items_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(worked_items_json) AND json_type(worked_items_json) = 'array'),
+    didnt_items_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(didnt_items_json) AND json_type(didnt_items_json) = 'array'),
+    reflection_prompts_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(reflection_prompts_json) AND json_type(reflection_prompts_json) = 'array'),
+    ai_provenance_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(ai_provenance_json) AND json_type(ai_provenance_json) = 'object'),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (workbook_id, trading_day)
+) STRICT;
+CREATE INDEX IF NOT EXISTS daily_review_meta_day ON daily_review_meta(trading_day);
+
+CREATE TABLE IF NOT EXISTS ai_runs (
+    id TEXT PRIMARY KEY NOT NULL,
+    scope TEXT NOT NULL,
+    workbook_id TEXT REFERENCES workbooks(id) ON DELETE CASCADE,
+    trading_day TEXT NOT NULL DEFAULT '',
+    trade_id TEXT REFERENCES trades(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL DEFAULT 'v2',
+    evidence_hash TEXT NOT NULL DEFAULT '',
+    zen_redacted INTEGER NOT NULL DEFAULT 0 CHECK (zen_redacted IN (0,1)),
+    output_json TEXT NOT NULL CHECK (json_valid(output_json)),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS ai_runs_lookup ON ai_runs(workbook_id, trading_day, scope, created_at);
+CREATE INDEX IF NOT EXISTS ai_runs_trade ON ai_runs(trade_id, created_at);
+
+CREATE TABLE IF NOT EXISTS memory_entries (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('BOOK_NOTE','EPISODE','HABIT_TREND','MACRO_EVENT')),
+    workbook_id TEXT REFERENCES workbooks(id) ON DELETE CASCADE,
+    topic_key TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT '',
+    source_id TEXT NOT NULL DEFAULT '',
+    source_revision INTEGER NOT NULL DEFAULT 0,
+    trading_day TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    content_md TEXT NOT NULL,
+    tags_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags_json) AND json_type(tags_json) = 'array'),
+    cjk_tokens TEXT NOT NULL DEFAULT '',
+    embedding_model TEXT NOT NULL DEFAULT '',
+    embedding_dims INTEGER NOT NULL DEFAULT 0 CHECK (embedding_dims >= 0),
+    embedding_blob BLOB,
+    content_sha256 TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS memory_entries_kind_day ON memory_entries(kind, trading_day, id);
+CREATE INDEX IF NOT EXISTS memory_entries_source ON memory_entries(source_type, source_id);
+CREATE INDEX IF NOT EXISTS memory_entries_topic ON memory_entries(workbook_id, topic_key);
+-- end schema v3: journal review extensions, ai runs, and memory store

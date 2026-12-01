@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"portfolio/internal/ai"
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
@@ -31,6 +30,7 @@ var ledgerTables = []string{
 	"instruments", "app_settings", "workbooks", "attachments", "import_batches",
 	"stock_accounts", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards",
 	"stock_activities", "stock_quotes", "stock_position_plans",
+	"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries",
 }
 
 func restoreBackup(w http.ResponseWriter, r *http.Request, database *sql.DB, stateDir string) {
@@ -232,7 +232,7 @@ func badSnapshot(reason string) error    { return &invalidSnapshot{reason} }
 // Validate the legacy schema before writing to an untrusted database, then
 // validate the entire migrated snapshot against the live schema and files.
 func prepareRestore(ctx context.Context, database *sql.DB, ledger string, info manifest, names map[string]bool, stage string) ([]backupAttachment, error) {
-	if info.SchemaVersion == 1 && db.SchemaVersion > 1 {
+	if info.SchemaVersion >= 1 && info.SchemaVersion < db.SchemaVersion {
 		path, err := filepath.Abs(ledger)
 		if err != nil {
 			return nil, err
@@ -250,9 +250,10 @@ func migrateLegacySnapshot(ctx context.Context, database *sql.DB, path string, v
 	if err != nil {
 		return err
 	}
-	// Remove only the objects that did not exist in v1 (including its autoindex).
+	// Strip newer tables and all their indexes, preserving exact legacy DDL.
 	for key := range live {
-		if strings.HasSuffix(key, ":trade_attachments") {
+		parts := strings.Split(key, ":")
+		if !ledgerTableAtVersion(parts[len(parts)-1], version) {
 			delete(live, key)
 		}
 	}
@@ -267,7 +268,7 @@ func migrateLegacySnapshot(ctx context.Context, database *sql.DB, path string, v
 	}
 	other, err := ledgerSchema(ctx, src, version)
 	if err != nil || !maps.Equal(live, other) {
-		return badSnapshot("required tables or indexes are missing or differ from the v1 schema")
+		return badSnapshot(fmt.Sprintf("required tables or indexes are missing or differ from the v%d schema", version))
 	}
 	if err := checkSnapshotIntegrity(ctx, src); err != nil {
 		return err
@@ -368,22 +369,31 @@ func ledgerSchema(ctx context.Context, q rowQuery, version int) (map[string]stri
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	expected := len(ledgerTables)
-	if version == 1 {
-		expected-- // v1 has no trade_attachments table.
-	}
-	if tableCount != expected {
-		return nil, errors.New("unexpected ledger table count")
-	}
+	expected := 0
 	for _, name := range ledgerTables {
-		if version == 1 && name == "trade_attachments" {
+		if !ledgerTableAtVersion(name, version) {
 			continue
 		}
+		expected++
 		if objects["table:"+name+":"+name] == "" {
 			return nil, fmt.Errorf("missing ledger table %s", name)
 		}
 	}
+	if tableCount != expected {
+		return nil, errors.New("unexpected ledger table count")
+	}
 	return objects, nil
+}
+
+func ledgerTableAtVersion(name string, version int) bool {
+	switch name {
+	case "trade_attachments":
+		return version >= 2
+	case "trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries":
+		return version >= 3
+	default:
+		return true
+	}
 }
 
 func checkSnapshotIntegrity(ctx context.Context, src *sql.DB) error {
@@ -465,13 +475,9 @@ func replaceLedgerRows(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	for _, table := range ledgerTables {
-		columns := "*"
-		if table == "app_settings" {
-			columns = "key, " + ai.PortableSettingsValue
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO main."+table+" SELECT "+columns+" FROM restore_src."+table); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO main."+table+" SELECT * FROM restore_src."+table); err != nil {
 			return fmt.Errorf("restore %s: %w", table, err)
 		}
 	}
-	return nil
+	return sanitizeAIConfig(ctx, tx)
 }

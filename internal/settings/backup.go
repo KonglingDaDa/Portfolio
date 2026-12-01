@@ -16,9 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
-	"portfolio/internal/ai"
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
@@ -116,10 +116,60 @@ func prepareSnapshot(ctx context.Context, ledger string) (_ []backupAttachment, 
 	}
 	defer func() { err = errors.Join(err, database.Close()) }()
 	// The live configuration is untouched; the ZIP omits machine-local secrets.
-	if _, err := database.ExecContext(ctx, "UPDATE app_settings SET value_json="+ai.PortableSettingsValue+" WHERE key='ai_config'"); err != nil {
+	if err := sanitizeAIConfig(ctx, database); err != nil {
+		return nil, err
+	}
+	// Rebuild pages so removed secrets cannot survive in free cells/pages.
+	if _, err := database.ExecContext(ctx, "VACUUM"); err != nil {
 		return nil, err
 	}
 	return attachmentRows(ctx, database)
+}
+
+// Both export and restore use this recursive scrubber. Endpoint configuration
+// can add nested objects or arrays without extending a fixed list of JSON paths.
+func sanitizeAIConfig(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}) error {
+	var raw string
+	if err := q.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key='ai_config'").Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var value map[string]any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return fmt.Errorf("decode portable AI settings: %w", err)
+	}
+	stripAISecrets(value)
+	clean, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, "UPDATE app_settings SET value_json=? WHERE key='ai_config'", string(clean))
+	return err
+}
+
+func stripAISecrets(value any) {
+	switch node := value.(type) {
+	case map[string]any:
+		for key, child := range node {
+			lower := strings.ToLower(key)
+			if strings.Contains(lower, "api_key") || strings.Contains(lower, "sealed_") {
+				delete(node, key)
+			} else {
+				stripAISecrets(child)
+			}
+		}
+	case []any:
+		for _, child := range node {
+			stripAISecrets(child)
+		}
+	}
 }
 
 func writeArchive(ctx context.Context, archive *zip.Writer, ledger, stateDir string, ledgerSize int64, info manifest, files []backupAttachment) error {

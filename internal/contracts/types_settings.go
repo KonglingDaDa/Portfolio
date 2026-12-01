@@ -109,21 +109,35 @@ type PatternCard struct {
 }
 
 type AIConfig struct {
-	BaseURL       string `json:"base_url"`
-	Model         string `json:"model"`
-	HasAPIKey     bool   `json:"has_api_key"`
-	APIKeyPreview string `json:"api_key_preview,omitempty"`
-	Configured    bool   `json:"configured"`
+	MaxTokens     int                 `json:"max_tokens"`
+	Jev           AISubEndpointConfig `json:"jev"`
+	Embedding     AISubEndpointConfig `json:"embedding"`
+	Search        AISearchConfig      `json:"search"`
+	BaseURL       string              `json:"base_url"`
+	Model         string              `json:"model"`
+	HasAPIKey     bool                `json:"has_api_key"`
+	APIKeyPreview string              `json:"api_key_preview,omitempty"`
+	Configured    bool                `json:"configured"`
 }
 
 type AIConfigInput struct {
-	BaseURL     string  `json:"base_url"`
-	Model       string  `json:"model"`
-	APIKey      *string `json:"api_key,omitempty"`
-	ClearAPIKey *bool   `json:"clear_api_key,omitempty"`
+	MaxTokens   *int                      `json:"max_tokens,omitempty"`
+	Jev         *AISubEndpointConfigInput `json:"jev,omitempty"`
+	Embedding   *AISubEndpointConfigInput `json:"embedding,omitempty"`
+	Search      *AISearchConfigInput      `json:"search,omitempty"`
+	BaseURL     string                    `json:"base_url"`
+	Model       string                    `json:"model"`
+	APIKey      *string                   `json:"api_key,omitempty"`
+	ClearAPIKey *bool                     `json:"clear_api_key,omitempty"`
+}
+
+type AIConnectionTestInput struct {
+	Target *string `json:"target,omitempty"`
 }
 
 type AIConnectionResult struct {
+	LatencyMS int64  `json:"latency_ms"`
+	Detail    string `json:"detail"`
 	Reachable bool   `json:"reachable"`
 	Model     string `json:"model"`
 }
@@ -161,14 +175,32 @@ type TranslateResponse struct {
 }
 
 type DiagnoseDayRequest struct {
-	WorkbookID string `json:"workbook_id"`
-	TradingDay string `json:"trading_day"`
+	Section           *DiagnoseSection `json:"section,omitempty"`
+	UseExternalSearch *bool            `json:"use_external_search,omitempty"`
+	WorkbookID        string           `json:"workbook_id"`
+	TradingDay        string           `json:"trading_day"`
 }
 
 type DiagnoseDayResponse struct {
-	ExecutiveSummary string              `json:"executive_summary"`
-	EdgeNote         string              `json:"edge_note"`
-	DangerNote       string              `json:"danger_note"`
-	ExecutionNotes   List[ExecutionNote] `json:"execution_notes"`
-	Lessons          List[Lesson]        `json:"lessons"`
+	RunID                            string                    `json:"run_id"`
+	EvidenceHash                     string                    `json:"evidence_hash"`
+	ZenRedacted                      bool                      `json:"zen_redacted"`
+	JevUsed                          bool                      `json:"jev_used"`
+	JevDegradedReason                string                    `json:"jev_degraded_reason"`
+	RetrievalMode                    string                    `json:"retrieval_mode"`
+	MemoryHitCount                   int                       `json:"memory_hit_count"`
+	ExternalSources                  List[ExternalContextItem] `json:"external_sources"`
+	GradeComment                     string                    `json:"grade_comment"`
+	MarketPhases                     List[MarketPhase]         `json:"market_phases"`
+	MarketPhasesInsufficientEvidence bool                      `json:"market_phases_insufficient_evidence"`
+	WorkedItems                      List[ReviewItem]          `json:"worked_items"`
+	DidntItems                       List[ReviewItem]          `json:"didnt_items"`
+	SuggestedPatternIDs              List[string]              `json:"suggested_pattern_ids"`
+	ReflectionPrompts                List[ReflectionPrompt]    `json:"reflection_prompts"`
+	TradeDrafts                      List[TradeAIDraft]        `json:"trade_drafts"`
+	ExecutiveSummary                 string                    `json:"executive_summary"`
+	EdgeNote                         string                    `json:"edge_note"`
+	DangerNote                       string                    `json:"danger_note"`
+	ExecutionNotes                   List[ExecutionNote]       `json:"execution_notes"`
+	Lessons                          List[Lesson]              `json:"lessons"`
 }

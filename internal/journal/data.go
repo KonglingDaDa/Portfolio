@@ -83,6 +83,7 @@ func ReadTrades(ctx context.Context, q Queryer, workbook, day string, ids []stri
 }
 
 func scanTrade(row scanner) (v c.Trade, err error) {
+	v.Revision = 1
 	var opened, setup, mistakes string
 	var closed *string
 	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount); err != nil {
@@ -141,7 +142,7 @@ const reviewColumns = `daily_grade,grade_comment,executive_summary,edge_note,dan
 
 // ReadReview reads authored sections only. An absent review is a valid blank day.
 func ReadReview(ctx context.Context, q Queryer, workbook, day string) (c.DailyReview, error) {
-	v := c.DailyReview{WorkbookID: workbook, TradingDay: day}
+	v := c.DailyReview{WorkbookID: workbook, TradingDay: day, Revision: 1, AIProvenance: map[string]c.AIProvenanceEntry{}}
 	v.Overview.DailyGrade = c.GradeNone
 	var phases, notes, worked, didnt, lessons, links, updated string
 	err := q.QueryRowContext(ctx, "SELECT "+reviewColumns+" FROM daily_reviews WHERE workbook_id=? AND trading_day=?", workbook, day).Scan(

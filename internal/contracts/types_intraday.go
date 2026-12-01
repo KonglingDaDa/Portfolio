@@ -119,6 +119,12 @@ type TradeAttachment struct {
 // QUICK requires OpenedAt, Direction, and NetPnL; EXECUTIONS derives them
 // from the legs. InitialStopPrice and manual RealizedR are separate R modes.
 type TradeInput struct {
+	ExpectedRevision       *int           `json:"expected_revision,omitempty"`
+	LessonSummaryMD        *string        `json:"lesson_summary_md,omitempty"`
+	SignalBarQuality       *string        `json:"signal_bar_quality,omitempty"`
+	EntryOrderType         *string        `json:"entry_order_type,omitempty"`
+	OpenType               *string        `json:"open_type,omitempty"`
+	RefAligned             *int           `json:"ref_aligned,omitempty"`
 	Mode                   TradeMode      `json:"mode"`
 	WorkbookID             string         `json:"workbook_id"`
 	Symbol                 string         `json:"symbol"`
@@ -152,7 +158,34 @@ type TradeInput struct {
 	Attachments *[]TradeAttachmentInput `json:"attachments,omitempty"`
 }
 
+// TradeReviewPatch only changes review attributes; execution legs and attachments
+// are intentionally absent. ExpectedRevision guards against concurrent edits.
+type TradeReviewPatch struct {
+	ExpectedRevision *int           `json:"expected_revision,omitempty"`
+	TradeStyle       *TradeStyle    `json:"trade_style,omitempty"`
+	MarketCycle      *string        `json:"market_cycle,omitempty"`
+	AlwaysIn         *string        `json:"always_in,omitempty"`
+	SetupTags        *[]string      `json:"setup_tags,omitempty"`
+	MistakeTags      *[]string      `json:"mistake_tags,omitempty"`
+	PlanAdherence    *PlanAdherence `json:"plan_adherence,omitempty"`
+	Grade            *Grade         `json:"grade,omitempty"`
+	NotesMD          *string        `json:"notes_md,omitempty"`
+	LessonSummaryMD  *string        `json:"lesson_summary_md,omitempty"`
+	SignalBarQuality *string        `json:"signal_bar_quality,omitempty"`
+	EntryOrderType   *string        `json:"entry_order_type,omitempty"`
+	OpenType         *string        `json:"open_type,omitempty"`
+	RefAligned       *int           `json:"ref_aligned,omitempty"`
+}
+
 type Trade struct {
+	Revision               int           `json:"revision"`
+	LessonSummaryMD        string        `json:"lesson_summary_md"`
+	SignalBarQuality       string        `json:"signal_bar_quality"`
+	EntryOrderType         string        `json:"entry_order_type"`
+	OpenType               string        `json:"open_type"`
+	RefAligned             int           `json:"ref_aligned"`
+	IsKeyTrade             bool          `json:"is_key_trade"`
+	KeyTradeReasons        List[string]  `json:"key_trade_reasons"`
 	ID                     string        `json:"id"`
 	WorkbookID             string        `json:"workbook_id"`
 	Symbol                 string        `json:"symbol"`

@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -96,6 +96,7 @@ export const api = {
   getAIConfig: (signal?: AbortSignal) => request<DTO.AIConfig>('GET', '/settings/ai', undefined, signal),
   updateAIConfig: (input: DTO.AIConfigInput, signal?: AbortSignal) => request<DTO.AIConfig>('PUT', '/settings/ai', input, signal),
   testAIConfig: (signal?: AbortSignal) => request<DTO.AIConnectionResult>('POST', '/settings/ai/test', undefined, signal),
+  testAITarget: (input: DTO.AIConnectionTestInput, signal?: AbortSignal) => request<DTO.AIConnectionResult>('POST', '/settings/ai/test', input, signal),
   downloadBackup: (signal?: AbortSignal) => request<Blob>('GET', '/settings/backup', undefined, signal, 'blob'),
   restoreBackup: (file: File, signal?: AbortSignal) => request<DTO.BackupRestoreResult>('POST', '/settings/backup/restore', multipart(file), signal),
   // attachments
@@ -104,11 +105,27 @@ export const api = {
   // ai
   translate: (input: DTO.TranslateRequest, signal?: AbortSignal) => request<DTO.TranslateResponse>('POST', '/ai/translate', input, signal),
   diagnoseDay: (input: DTO.DiagnoseDayRequest, signal?: AbortSignal) => request<DTO.DiagnoseDayResponse>('POST', '/ai/diagnose-day', input, signal),
+  diagnoseTrade: (input: DTO.DiagnoseTradeRequest, signal?: AbortSignal) => request<DTO.TradeAIDraft>('POST', '/ai/diagnose-trade', input, signal),
+  batchSuggestTrades: (input: DTO.BatchSuggestTradesRequest, signal?: AbortSignal) => request<DTO.BatchSuggestTradesResponse>('POST', '/ai/batch-suggest-trades', input, signal),
+  suggestCSVMapping: (input: DTO.CSVMappingSuggestRequest, signal?: AbortSignal) => request<DTO.CSVMappingSuggestResponse>('POST', '/ai/suggest-csv-mapping', input, signal),
+  extractPatternCard: (input: DTO.ExtractPatternCardRequest, signal?: AbortSignal) => request<DTO.ExtractPatternCardResponse>('POST', '/ai/extract-pattern-card', input, signal),
+  auditAnalytics: (input: DTO.AnalyticsAuditRequest, signal?: AbortSignal) => request<DTO.AnalyticsAuditResponse>('POST', '/ai/audit-analytics', input, signal),
+  auditStocks: (input: DTO.StockAuditRequest, signal?: AbortSignal) => request<DTO.StockAuditResponse>('POST', '/ai/audit-stocks', input, signal),
+  fetchExternalReference: (input: DTO.FetchReferenceRequest, signal?: AbortSignal) => request<DTO.FetchReferenceResponse>('POST', '/ai/fetch-reference', input, signal),
+  // memory
+  getMemoryStatus: (signal?: AbortSignal) => request<DTO.MemoryStatus>('GET', '/memory/status', undefined, signal),
+  listMemoryEntries: (filter: DTO.MemorySearchQuery = {}, signal?: AbortSignal) => request<DTO.MemoryEntry[]>('GET', withQuery('/memory/entries', filter), undefined, signal),
+  searchMemory: (filter: DTO.MemorySearchQuery, signal?: AbortSignal) => request<DTO.MemorySearchResponse>('GET', withQuery('/memory/search', filter), undefined, signal),
+  createMemoryEntry: (input: DTO.MemoryEntryInput, signal?: AbortSignal) => request<DTO.MemoryEntry>('POST', '/memory/entries', input, signal),
+  importMemoryMarkdown: (input: DTO.MemoryImportMarkdownRequest, signal?: AbortSignal) => request<DTO.MemoryImportMarkdownResult>('POST', '/memory/import-markdown', input, signal),
+  deleteMemoryEntry: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/memory/entries/${segment(id)}`, undefined, signal, 'void'),
+  rebuildMemoryIndex: (signal?: AbortSignal) => request<DTO.MemoryStatus>('POST', '/memory/rebuild-index', undefined, signal),
   // intraday
   getHistory: (filter: DTO.HistoryFilter = {}, signal?: AbortSignal) => request<DTO.HistoryResult>('GET', withQuery('/intraday/trades', filter), undefined, signal),
   getTrade: (id: string, signal?: AbortSignal) => request<DTO.TradeDetail>('GET', `/intraday/trades/${segment(id)}`, undefined, signal),
   createTrade: (input: DTO.TradeInput, signal?: AbortSignal) => request<DTO.TradeSaveResult>('POST', '/intraday/trades', input, signal),
   updateTrade: (id: string, input: DTO.TradeInput, signal?: AbortSignal) => request<DTO.TradeSaveResult>('PUT', `/intraday/trades/${segment(id)}`, input, signal),
+  patchTradeReview: (id: string, input: DTO.TradeReviewPatch, signal?: AbortSignal) => request<DTO.TradeDetail>('PATCH', `/intraday/trades/${segment(id)}/review`, input, signal),
   deleteTrade: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/intraday/trades/${segment(id)}`, undefined, signal, 'void'),
   previewTradeImport: (input: DTO.CSVImportInput, signal?: AbortSignal) => request<DTO.CSVImportPreview>('POST', '/intraday/imports/preview', input, signal),
   commitTradeImport: (input: DTO.CSVImportCommitRequest, signal?: AbortSignal) => request<DTO.CSVImportCommit>('POST', '/intraday/imports/commit', input, signal),

@@ -103,11 +103,55 @@ type Lesson struct {
 	TradeID *string `json:"trade_id,omitempty"`
 }
 
+type ReviewItem struct {
+	Title   string  `json:"title"`
+	Detail  string  `json:"detail"`
+	TradeID *string `json:"trade_id,omitempty"`
+}
+
+type ReflectionPrompt struct {
+	Question string  `json:"question"`
+	Evidence string  `json:"evidence"`
+	TradeID  *string `json:"trade_id,omitempty"`
+	Facet    *string `json:"facet,omitempty"`
+}
+
+type AIProvenanceEntry struct {
+	Origin      string `json:"origin"`
+	RunID       string `json:"run_id"`
+	ContentHash string `json:"content_hash"`
+	Accepted    bool   `json:"accepted"`
+}
+
+type MacroEvent struct {
+	Date     string `json:"date"`
+	TimeET   string `json:"time_et"`
+	Category string `json:"category"`
+	Title    string `json:"title"`
+	Impact   string `json:"impact"`
+	Source   string `json:"source"`
+}
+
+type AIRunSummary struct {
+	ID            string               `json:"id"`
+	Scope         string               `json:"scope"`
+	Model         string               `json:"model"`
+	PromptVersion string               `json:"prompt_version"`
+	EvidenceHash  string               `json:"evidence_hash"`
+	ZenRedacted   bool                 `json:"zen_redacted"`
+	Stale         bool                 `json:"stale"`
+	CreatedAt     Timestamp            `json:"created_at"`
+	Output        *DiagnoseDayResponse `json:"output"`
+}
+
 type DailyConclusion struct {
-	WhatWorked       List[string] `json:"what_worked"`
-	WhatDidnt        List[string] `json:"what_didnt"`
-	Lessons          List[Lesson] `json:"lessons"`
-	LinkedPatternIDs List[string] `json:"linked_pattern_i_ds"`
+	WorkedItems       List[ReviewItem]       `json:"worked_items"`
+	DidntItems        List[ReviewItem]       `json:"didnt_items"`
+	ReflectionPrompts List[ReflectionPrompt] `json:"reflection_prompts"`
+	WhatWorked        List[string]           `json:"what_worked"`
+	WhatDidnt         List[string]           `json:"what_didnt"`
+	Lessons           List[Lesson]           `json:"lessons"`
+	LinkedPatternIDs  List[string]           `json:"linked_pattern_i_ds"`
 }
 
 type DailyScratchpad struct {
@@ -115,20 +159,23 @@ type DailyScratchpad struct {
 }
 
 type DailyReviewInput struct {
-	Overview   DailyOverview   `json:"overview"`
-	Reference  ReferenceReview `json:"reference"`
-	Execution  DailyExecution  `json:"execution"`
-	Conclusion DailyConclusion `json:"conclusion"`
-	Scratchpad DailyScratchpad `json:"scratchpad"`
+	ExpectedRevision *int                         `json:"expected_revision,omitempty"`
+	AIProvenance     map[string]AIProvenanceEntry `json:"ai_provenance,omitempty"`
+	Overview         DailyOverview                `json:"overview"`
+	Reference        ReferenceReview              `json:"reference"`
+	Execution        DailyExecution               `json:"execution"`
+	Conclusion       DailyConclusion              `json:"conclusion"`
+	Scratchpad       DailyScratchpad              `json:"scratchpad"`
 }
 
 type DayPerformance struct {
-	NetPnL      Decimal       `json:"net_pnl"`
-	RealizedR   *Decimal      `json:"realized_r"`
-	TradeCount  int           `json:"trade_count"`
-	WinRate     *Decimal      `json:"win_rate"`
-	BestTradeID *string       `json:"best_trade_id"`
-	PnLSequence List[Decimal] `json:"pnl_sequence"`
+	DeepestNetLoss Decimal       `json:"deepest_net_loss"`
+	NetPnL         Decimal       `json:"net_pnl"`
+	RealizedR      *Decimal      `json:"realized_r"`
+	TradeCount     int           `json:"trade_count"`
+	WinRate        *Decimal      `json:"win_rate"`
+	BestTradeID    *string       `json:"best_trade_id"`
+	PnLSequence    List[Decimal] `json:"pnl_sequence"`
 }
 
 type GradeDistribution struct {
@@ -142,15 +189,19 @@ type GradeDistribution struct {
 // DailyReview: The six sections are Overview, Reference (with Trades), Execution, Discipline, Conclusion, and Scratchpad. Discipline and performance are computed, never written via DailyReviewInput.
 type DailyReview struct {
 	DailyReviewInput
-	WorkbookID      string            `json:"workbook_id"`
-	TradingDay      string            `json:"trading_day"`
-	HasReview       bool              `json:"has_review"`
-	UpdatedAt       *Timestamp        `json:"updated_at"`
-	Performance     DayPerformance    `json:"performance"`
-	Trades          List[TradeDetail] `json:"trades"`
-	Discipline      DailyDiscipline   `json:"discipline"`
-	ExecutionGrades GradeDistribution `json:"execution_grades"`
-	PatternCards    List[PatternCard] `json:"pattern_cards"`
+	Revision        int                          `json:"revision"`
+	AIProvenance    map[string]AIProvenanceEntry `json:"ai_provenance"`
+	MacroEvents     List[MacroEvent]             `json:"macro_events"`
+	LatestAIRun     *AIRunSummary                `json:"latest_ai_run"`
+	WorkbookID      string                       `json:"workbook_id"`
+	TradingDay      string                       `json:"trading_day"`
+	HasReview       bool                         `json:"has_review"`
+	UpdatedAt       *Timestamp                   `json:"updated_at"`
+	Performance     DayPerformance               `json:"performance"`
+	Trades          List[TradeDetail]            `json:"trades"`
+	Discipline      DailyDiscipline              `json:"discipline"`
+	ExecutionGrades GradeDistribution            `json:"execution_grades"`
+	PatternCards    List[PatternCard]            `json:"pattern_cards"`
 }
 
 type ExportFormat string

@@ -20,7 +20,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const attachmentDDLStart = "-- schema v2: trade attachments\n"
 const attachmentDDLEnd = "-- end schema v2: trade attachments\n"
@@ -31,6 +31,18 @@ func tradeAttachmentDDL() (string, error) {
 	ddl, _, end := strings.Cut(tail, attachmentDDLEnd)
 	if !start || !end || strings.TrimSpace(ddl) == "" {
 		return "", errors.New("missing trade attachment schema")
+	}
+	return ddl, nil
+}
+
+const reviewDDLStart = "-- schema v3: journal review extensions, ai runs, and memory store\n"
+const reviewDDLEnd = "-- end schema v3: journal review extensions, ai runs, and memory store\n"
+
+func journalReviewDDL() (string, error) {
+	_, tail, start := strings.Cut(schema, reviewDDLStart)
+	ddl, _, end := strings.Cut(tail, reviewDDLEnd)
+	if !start || !end || strings.TrimSpace(ddl) == "" {
+		return "", errors.New("missing journal review extension schema")
 	}
 	return ddl, nil
 }
@@ -117,13 +129,32 @@ func Migrate(ctx context.Context, database *sql.DB) (err error) {
 			SELECT id, screenshot_attachment_id, 'ENTRY', '', 0 FROM trades WHERE screenshot_attachment_id IS NOT NULL`); err != nil {
 			return fmt.Errorf("backfill trade attachments: %w", err)
 		}
+		fallthrough
+	case 2:
+		ddl, err := journalReviewDDL()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("add journal review extension schema: %w", err)
+		}
+		// Keep legacy titles and their order; never overwrite existing metadata.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO daily_review_meta
+			(workbook_id, trading_day, worked_items_json, didnt_items_json, updated_at)
+			SELECT workbook_id, trading_day,
+			(SELECT json_group_array(json_object('title', value, 'detail', '')) FROM json_each(what_worked_json)),
+			(SELECT json_group_array(json_object('title', value, 'detail', '')) FROM json_each(what_didnt_json)),
+			updated_at FROM daily_reviews
+			WHERE json_array_length(what_worked_json) > 0 OR json_array_length(what_didnt_json) > 0`); err != nil {
+			return fmt.Errorf("backfill structured daily review items: %w", err)
+		}
 	case SchemaVersion:
 		// Seeds are a migration, not a reset: reopening preserves user edits/deletions.
 	default:
 		return fmt.Errorf("unsupported schema version %d (expected <= %d)", version, SchemaVersion)
 	}
 	if version < SchemaVersion {
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
 			return err
 		}
 	}

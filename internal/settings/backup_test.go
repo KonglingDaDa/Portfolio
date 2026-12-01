@@ -96,6 +96,11 @@ func TestBackupRestoreLoopback(t *testing.T) {
 			t.Fatalf("table %s: source=%d restored=%d", table, n1, n2)
 		}
 	}
+	for _, table := range []string{"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries"} {
+		if want, got := tableData(t, source, table), tableData(t, target, table); !bytes.Equal(want, got) {
+			t.Fatalf("%s data changed across ZIP restore:\nsource=%s\nrestored=%s", table, want, got)
+		}
+	}
 	if got := decode[c.AIConfig](t, exchange(t, to, "GET", "/settings/ai", "", 200)); got.Model != "model" || got.HasAPIKey {
 		t.Fatalf("portable AI configuration: %+v", got)
 	}
@@ -174,6 +179,15 @@ func TestBackupZIPAllowsFullAttachmentDirectory(t *testing.T) {
 }
 
 func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			assertLegacyBackupRestore(t, version)
+		})
+	}
+}
+
+func assertLegacyBackupRestore(t *testing.T, version int) {
+	t.Helper()
 	_, source, from := testLedger(t)
 	pic := testPNG(t, 0x68)
 	a := decode[c.Attachment](t, upload(t, from, "/attachments", "legacy.png", pic, 201).Body.Bytes())
@@ -181,11 +195,15 @@ func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
 	execSQL(t, source, `INSERT INTO trades (id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl)
 		VALUES ('tr_no_chart','wb_default_live','GC','2026-06-01','2026-06-01T00:00:00Z',1,'LONG','100','3')`)
 	files := unzip(t, download(t, from))
-	// All other objects retain their original v1 SQL. DROP removes the join
-	// table and its indexes from the fresh snapshot, yielding the v1 schema.
-	alterSnapshot(t, files, `DROP TABLE trade_attachments; PRAGMA user_version = 1`)
+	// Removing complete extension tables also removes their indexes without
+	// changing any byte of the legacy table definitions.
+	downgrade := `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta;`
+	if version == 1 {
+		downgrade += `DROP TABLE trade_attachments;`
+	}
+	alterSnapshot(t, files, downgrade+fmt.Sprintf("PRAGMA user_version = %d", version))
 	info := decode[manifest](t, files[manifestName])
-	info.SchemaVersion = 1
+	info.SchemaVersion = version
 	encoded, err := json.Marshal(info)
 	if err != nil {
 		t.Fatal(err)
@@ -196,13 +214,20 @@ func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
 
 	_, fresh, to := testLedger(t)
 	restored := decode[c.BackupRestoreResult](t, upload(t, to, "/settings/backup/restore", "v1.zip", archive, 200).Body.Bytes())
-	if !restored.Restored || restored.Info.SchemaVersion != 1 {
+	if !restored.Restored || restored.Info.SchemaVersion != version {
 		t.Fatalf("legacy restore response: %+v", restored)
 	}
 	assertLegacyGallery(t, fresh, a.ID)
+	var worked, didnt string
+	if err := fresh.QueryRow(`SELECT worked_items_json,didnt_items_json FROM daily_review_meta WHERE workbook_id='wb_default_live' AND trading_day='2026-06-01'`).Scan(&worked, &didnt); err != nil || worked != `[{"title":"按计划入场","detail":""}]` || didnt != `[{"title":"追单","detail":""}]` {
+		t.Fatalf("legacy review backfill: %s %s %v", worked, didnt, err)
+	}
+	// Re-exporting a restored legacy archive must produce a valid v3 archive.
+	_, _, roundtrip := testLedger(t)
+	upload(t, roundtrip, "/settings/backup/restore", "v3.zip", download(t, to), 200)
 
-	// First open of a v1 ledger follows the same migration; the resulting
-	// sqlite_schema definitions must pass the actual v2 snapshot validator.
+	// First open follows the same migration; its sqlite_schema definitions
+	// must pass the actual v3 snapshot validator.
 	stage := t.TempDir()
 	uploaded := filepath.Join(stage, "upload.zip")
 	if err := os.WriteFile(uploaded, archive, 0600); err != nil {
@@ -227,7 +252,7 @@ func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
 	}
 	info.SchemaVersion = db.SchemaVersion
 	if _, err := validateSnapshot(t.Context(), fresh, filepath.Join(stage, ledgerName), info, names, stage); err != nil {
-		t.Fatalf("upgraded ledger does not match fresh v2 schema: %v", err)
+		t.Fatalf("upgraded ledger does not match fresh v3 schema: %v", err)
 	}
 }
 
@@ -284,7 +309,29 @@ func TestRestoreRejectsInvalidArchives(t *testing.T) {
 			alterSnapshot(t, files, `INSERT OR REPLACE INTO app_settings(key,value_json) VALUES ('stock_prefs','{"benchmark":"BAD"}')`)
 			rehashManifest(t, files)
 		}},
-		{"legacy_with_v2_schema", func(files map[string][]byte) {
+		{"v2_missing_index", func(files map[string][]byte) {
+			alterSnapshot(t, files, `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta; DROP INDEX trade_attachments_order; PRAGMA user_version = 2`)
+			info := decode[manifest](t, files[manifestName])
+			info.SchemaVersion = 2
+			var err error
+			files[manifestName], err = json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehashManifest(t, files)
+		}},
+		{"v2_with_v3_schema", func(files map[string][]byte) {
+			alterSnapshot(t, files, "PRAGMA user_version = 2")
+			info := decode[manifest](t, files[manifestName])
+			info.SchemaVersion = 2
+			var err error
+			files[manifestName], err = json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehashManifest(t, files)
+		}},
+		{"v1_with_v3_schema", func(files map[string][]byte) {
 			alterSnapshot(t, files, "PRAGMA user_version = 1")
 			var info manifest
 			if err := json.Unmarshal(files[manifestName], &info); err != nil {
@@ -326,11 +373,87 @@ func seedBackupFixture(t *testing.T, database *sql.DB, id string) {
 	execSQL(t, database, `INSERT INTO trades (id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl,screenshot_attachment_id,import_batch_id) VALUES ('tr_backup','wb_default_live','GC','2026-06-01','2026-06-01T00:00:00Z',1,'LONG','100','12',?,'batch')`, id)
 	execSQL(t, database, `INSERT INTO trade_attachments(trade_id,attachment_id,category,sort_order) VALUES ('tr_backup',?,'ENTRY',0)`, id)
 	execSQL(t, database, `INSERT INTO trade_executions(id,trade_id,executed_at,action,qty,price) VALUES ('ex_backup','tr_backup','2026-06-01T00:00:00Z','BUY','1','100')`)
-	execSQL(t, database, `INSERT INTO daily_reviews(trading_day,workbook_id,my_chart_attachment_id) VALUES ('2026-06-01','wb_default_live',?)`, id)
+	execSQL(t, database, `INSERT INTO daily_reviews(trading_day,workbook_id,my_chart_attachment_id,what_worked_json,what_didnt_json) VALUES ('2026-06-01','wb_default_live',?,'["按计划入场"]','["追单"]')`, id)
+	execSQL(t, database, `INSERT INTO trade_review_meta(trade_id,revision,lesson_summary_md,signal_bar_quality,entry_order_type,open_type,ref_aligned) VALUES ('tr_backup',4,'等待回测','STRONG','STOP','TREND',1)`)
+	execSQL(t, database, `INSERT INTO daily_review_meta(workbook_id,trading_day,revision,worked_items_json,didnt_items_json,reflection_prompts_json,ai_provenance_json) VALUES ('wb_default_live','2026-06-01',7,'[{"title":"按计划入场","detail":"完整细节","trade_id":"tr_backup"}]','[{"title":"追单","detail":"错过回测"}]','[{"question":"为什么追单？","evidence":"第二次入场","trade_id":"tr_backup"}]','{"overview":{"origin":"AI","run_id":"run_backup","content_hash":"abc","accepted":false}}')`)
+	execSQL(t, database, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,trade_id,model,evidence_hash,zen_redacted,output_json) VALUES ('run_backup','KEY_TRADES','wb_default_live','2026-06-01','tr_backup','model','hash',1,'{"lessons":[{"title":"不要追单","action":"等待"}]}')`)
+	execSQL(t, database, `INSERT INTO memory_entries(id,kind,workbook_id,topic_key,source_type,source_id,source_revision,trading_day,symbol,title,content_md,tags_json,cjk_tokens,embedding_model,embedding_dims,embedding_blob,content_sha256) VALUES ('mem_backup','EPISODE','wb_default_live','discipline','trade','tr_backup',4,'2026-06-01','GC','中文复盘','不要追单，等待回测','["回测","耐心"]','追单 回测','embed',2,x'0000803f00000000','abc')`)
 	execSQL(t, database, `INSERT INTO pattern_cards(id,title,attachment_id) VALUES ('pc_backup','Test card',?)`, id)
 	execSQL(t, database, `INSERT INTO stock_activities(id,account_id,symbol,activity_type,occurred_at,net_amount) VALUES ('sa_backup','acc_us_main','AAPL','BUY','2026-06-01T00:00:00Z','-100')`)
 	execSQL(t, database, `INSERT INTO stock_quotes(symbol,quote_date,close_price,source) VALUES ('AAPL','2026-06-01','100','MANUAL')`)
 	execSQL(t, database, `INSERT INTO stock_position_plans(account_id,symbol,stop_price) VALUES ('acc_us_main','AAPL','99')`)
+}
+
+func tableData(t *testing.T, database *sql.DB, table string) []byte {
+	t.Helper()
+	rows, err := database.Query("SELECT * FROM " + table + " ORDER BY 1,2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result [][]any
+	for rows.Next() {
+		values := make([]any, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := rows.Scan(targets...); err != nil {
+			t.Fatal(err)
+		}
+		result = append(result, values)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestPortableBackupScrubsNestedSecretsOnExportAndRestore(t *testing.T) {
+	_, source, from := testLedger(t)
+	config := `{"base_url":"https://example.test/v1","model":"model","max_tokens":8192,"api_key":"fixture-plain-main","sealed_api_key":"fixture-sealed-main","jev":{"enabled":true,"api_key":"fixture-plain-jev","sealed_credential":"fixture-sealed-jev","model":"jev"},"embedding":{"sealed_api_key":"fixture-sealed-embedding","dims":9007199254740993},"search":{"allow_domains":["sec.gov"],"providers":[{"API_KEY":"fixture-plain-search","deep":{"other_sealed_key":"fixture-sealed-search","keep":"yes"}}]}}`
+	execSQL(t, source, `INSERT OR REPLACE INTO app_settings(key,value_json) VALUES ('ai_config',?)`, config)
+	files := unzip(t, download(t, from))
+	for _, marker := range []string{"fixture-plain-", "fixture-sealed-", "sealed_api_key"} {
+		if bytes.Contains(files[ledgerName], []byte(marker)) {
+			t.Fatalf("export leaked %s in SQLite bytes", marker)
+		}
+	}
+	var live string
+	if err := source.QueryRow(`SELECT value_json FROM app_settings WHERE key='ai_config'`).Scan(&live); err != nil || live != config {
+		t.Fatalf("export changed live config: %s %v", live, err)
+	}
+	// An archive made by another/older client may still contain nested secrets.
+	alterSnapshot(t, files, `UPDATE app_settings SET value_json='`+config+`' WHERE key='ai_config'`)
+	rehashManifest(t, files)
+	_, target, to := testLedger(t)
+	upload(t, to, "/settings/backup/restore", "credentials.zip", rezip(t, files), 200)
+	var restored string
+	if err := target.QueryRow(`SELECT value_json FROM app_settings WHERE key='ai_config'`).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"api_key", "API_KEY", "sealed_", "fixture-"} {
+		if strings.Contains(restored, marker) {
+			t.Fatalf("restore leaked %s", marker)
+		}
+	}
+	var endpoint, domain, keep, dimensions string
+	if err := target.QueryRow(`SELECT json_extract(value_json,'$.jev.model'), json_extract(value_json,'$.search.allow_domains[0]'), json_extract(value_json,'$.search.providers[0].deep.keep'), CAST(json_extract(value_json,'$.embedding.dims') AS TEXT) FROM app_settings WHERE key='ai_config'`).Scan(&endpoint, &domain, &keep, &dimensions); err != nil || endpoint != "jev" || domain != "sec.gov" || keep != "yes" || dimensions != "9007199254740993" {
+		t.Fatalf("nonsecret configuration lost: %s %s %s %s %v", endpoint, domain, keep, dimensions, err)
+	}
+	for _, data := range unzip(t, download(t, to)) {
+		if bytes.Contains(data, []byte("fixture-")) {
+			t.Fatal("re-export leaked restored credentials")
+		}
+	}
 }
 
 func testPNG(t *testing.T, r uint8) []byte {

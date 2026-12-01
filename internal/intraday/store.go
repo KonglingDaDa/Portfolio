@@ -30,6 +30,7 @@ const storedTradeColumns = `id, workbook_id, symbol, raw_symbol, trading_day, op
 const tradeColumns = storedTradeColumns + ", " + tradequery.AttachmentCount
 
 func readTrade(row scanner) (t c.Trade, err error) {
+	t.Revision = 1
 	var opened, setups, mistakes string
 	var closed *string
 	if err = row.Scan(&t.ID, &t.WorkbookID, &t.Symbol, &t.RawSymbol, &t.TradingDay, &opened, &closed, &t.Weekday,
