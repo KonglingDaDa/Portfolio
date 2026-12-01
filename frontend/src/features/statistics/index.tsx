@@ -3,11 +3,11 @@ import { Plus } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { LastRFilter } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import type { RouteParamValue } from '../../components/layout/AppShellContext';
 import { CalendarCard } from './CalendarCard';
 import { KpiCards } from './KpiCards';
 import type { RWindow } from './LastRCard';
 import { buildFilter, IntradayFilterBar, rangeCaption, rangeDates, useInstruments, useIntradayFilter } from './shared/filters';
-import { setHistoryPreset } from './shared/handoff';
 import { useApi } from './shared/hooks';
 import { ErrorBanner, Loading, PageHead } from './shared/ui';
 import './shared/intraday.css';
@@ -17,13 +17,18 @@ import './statistics.css';
 const EquityCard = lazy(() => import('./EquityCard').then((m) => ({ default: m.EquityCard })));
 const LastRCard = lazy(() => import('./LastRCard').then((m) => ({ default: m.LastRCard })));
 
+/** Where a chart point drills to: expand it in History, or locate it in that day's journal review. */
+export type TradeTarget = 'history' | 'journal';
+export interface TradeRef { trade_id: string; trading_day: string }
+
 export function StatisticsPage() {
-  const { navigate, workbookId, prefs, month, setMonth, date } = useAppShell();
+  const { navigate, workbookId, prefs, month, setMonth, date, search } = useAppShell();
   const [filter, setFilter] = useIntradayFilter('quarter');
   const [rWindow, setRWindow] = useState<RWindow>(100);
   const instruments = useInstruments();
   const query = useMemo(() => buildFilter(filter, month, workbookId, prefs.unit), [filter, month, workbookId, prefs.unit]);
   const asOf = rangeDates(filter.range, month).to ?? null;
+  const explicitDate = useMemo(() => new URLSearchParams(search).has('date'), [search]);
 
   const overview = useApi((signal) => api.getOverview(query, signal), [query]);
   const calendar = useApi((signal) => {
@@ -36,15 +41,27 @@ export function StatisticsPage() {
     return api.getLastR(f, signal);
   }, [filter.symbol, filter.direction, month, workbookId, rWindow, asOf]);
 
-  const openDay = useCallback((day: string) => navigate('journal', { date: day, ...(workbookId ? { workbookId } : {}) }), [navigate, workbookId]);
-  const openMissingR = useCallback(() => {
+  /** The current range and instrument / direction, as the shared URL query dictionary. */
+  const scope = useMemo<Record<string, RouteParamValue>>(() => {
     const { from, to } = rangeDates(filter.range, month);
-    setHistoryPreset({ missingR: true, ...(from ? { dateFrom: from } : {}), ...(to ? { dateTo: to } : {}), ...(filter.symbol ? { symbol: filter.symbol } : {}) });
-    navigate('history');
-  }, [filter.range, filter.symbol, month, navigate]);
+    return { from, to, sym: filter.symbol, dir: filter.direction };
+  }, [filter.range, filter.symbol, filter.direction, month]);
+
+  const openDay = useCallback((day: string) => navigate('journal', { date: day, params: { jview: 'day' } }), [navigate]);
+  const openDayHistory = useCallback((day: string) => navigate('history', { params: { from: day, to: day } }), [navigate]);
+  const openTrade = useCallback((target: TradeTarget, trade: TradeRef) => {
+    if (target === 'history') navigate('history', { params: { expand: trade.trade_id } });
+    else navigate('journal', { date: trade.trading_day, params: { jview: 'day', trade: trade.trade_id } });
+  }, [navigate]);
+  const drill = useCallback((target: 'history' | 'analytics') => navigate(target, { params: scope }), [navigate, scope]);
+  const openMissingR = useCallback(() => navigate('history', { params: { ...scope, missing_r: 1 } }), [navigate, scope]);
 
   const caption = rangeCaption(filter.range, month);
   const data = overview.data;
+  // Month-start self-heal: an empty current month next to a populated curve points at the latest traded month.
+  const monthTrades = calendar.data?.weeks.reduce((sum, week) => sum + week.trade_count, 0) ?? null;
+  const latestMonth = data?.equity.at(-1)?.trading_day.slice(0, 7) ?? null;
+  const recentMonth = !explicitDate && monthTrades === 0 && latestMonth && latestMonth < month ? latestMonth : null;
   const chartFallback = (label: string, hero = false) => <section className={`ix-card${hero ? ' ix-equity hero-scope' : ''}`} aria-label={label}><Loading label="正在加载图表…" /></section>;
   return (
     <section className="ix-page ix-stats" aria-labelledby="page-title">
@@ -58,24 +75,25 @@ export function StatisticsPage() {
       {overview.loading && !data && <Loading label="正在计算统计…" />}
 
       {data && <div className={overview.loading ? 'ix-busy' : undefined}>
-        <KpiCards kpis={data.kp_is} equity={data.equity} unit={data.unit} zen={prefs.zen_mode} onMissingR={openMissingR} />
+        <KpiCards kpis={data.kp_is} equity={data.equity} unit={data.unit} zen={prefs.zen_mode} onMissingR={openMissingR} onDrill={drill} />
       </div>}
 
       <div className="ix-stats-main">
         <Suspense fallback={chartFallback('收益曲线', true)}>
-          {data ? <EquityCard equity={data.equity} daily={data.daily_pnl} unit={data.unit} zen={prefs.zen_mode} theme={prefs.theme} caption={caption} />
+          {data ? <EquityCard equity={data.equity} daily={data.daily_pnl} unit={data.unit} zen={prefs.zen_mode} theme={prefs.theme} caption={caption}
+            onOpenTrade={openTrade} onOpenDay={openDay} onOpenDayHistory={openDayHistory} />
             : <section className="ix-card ix-equity hero-scope" aria-label="收益曲线">{overview.loading ? <Loading /> : null}</section>}
         </Suspense>
         <div>
           {calendar.error && <ErrorBanner message={`日历读取失败：${calendar.error}`} onRetry={calendar.reload} />}
           <CalendarCard data={calendar.data} loading={calendar.loading} month={month} selectedDate={date} unit={prefs.unit} zen={prefs.zen_mode}
-            onMonth={setMonth} onOpenDay={openDay} />
+            recentMonth={recentMonth} onMonth={setMonth} onOpenDay={openDay} onOpenDayHistory={openDayHistory} />
         </div>
       </div>
 
       <Suspense fallback={chartFallback('近 100 单盈亏比')}>
         <LastRCard bars={lastR.data} loading={lastR.loading} error={lastR.error} onRetry={lastR.reload} window={rWindow} onWindow={setRWindow}
-          zen={prefs.zen_mode} theme={prefs.theme} asOf={asOf} onOpenDay={openDay} />
+          zen={prefs.zen_mode} theme={prefs.theme} asOf={asOf} onOpenTrade={openTrade} />
       </Suspense>
     </section>
   );

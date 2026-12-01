@@ -12,6 +12,14 @@ import { GradeSeal, Notice } from './ui';
 
 /* ---------------- shared bits ---------------- */
 
+const BIAS_LABEL: Record<string, string> = { BULL: '偏多', BEAR: '偏空', NEUTRAL: '中性' };
+const GAUGE_STATUS: Partial<Record<string, string>> = { BREACHED: '已越线 · 违规', WARNING: '接近红线' };
+/** Recurrence cell: no trading day (void), traded with the mistake (hit), traded clean. */
+function recurTone(tradeCount: number | undefined) {
+  if (tradeCount === undefined) return ' is-void';
+  return tradeCount > 0 ? ' is-hit' : '';
+}
+
 function tradeLabel(trades: TradeDetail[], id: string | undefined) {
   if (!id) return null;
   const index = [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at)).findIndex((trade) => trade.id === id);
@@ -88,7 +96,7 @@ function PhaseCard({ phase, index, onChange, onRemove }: { phase: MarketPhase; i
       </div>
     </li>;
   }
-  const biasLabel = phase.bias === 'BULL' ? '偏多' : phase.bias === 'BEAR' ? '偏空' : phase.bias === 'NEUTRAL' ? '中性' : null;
+  const biasLabel = phase.bias ? BIAS_LABEL[phase.bias] ?? null : null;
   return <li className={`jr-phase bias-${(phase.bias ?? 'none').toLowerCase()}`}>
     <div className="jr-phase-head">
       <span className="jr-phase-no">{String(index + 1).padStart(2, '0')}</span>
@@ -153,13 +161,22 @@ export function OverviewSection({ overview, onChange, review, zen }: {
 
 const complianceRatio = (rate: string | null) => rate == null ? 0 : Math.min(100, Math.max(0, Number.parseFloat(rate))) / 100;
 
-/** One uptime-bar cell per trade in entry order (ascii.rest uptime-bar look): green kept every red line, red touched one. */
-function TradeLineStrip({ trades, violated }: { trades: TradeDetail[]; violated: Set<string> }) {
-  const bad = trades.filter((trade) => violated.has(trade.id)).length;
-  return <p className="jr-uptime" role="img" aria-label={`逐笔红线状态：${trades.length - bad} 笔合规，${bad} 笔触线`}>
-    <span className="jr-uptime-cells" aria-hidden="true">{trades.map((trade) => <span key={trade.id} className={violated.has(trade.id) ? 'is-bad' : 'is-ok'}>█</span>)}</span>
-    <small aria-hidden="true">逐笔红线 · 按入场顺序</small>
-  </p>;
+/**
+ * One uptime-bar cell per trade in entry order (ascii.rest uptime-bar look): green kept every red line,
+ * red touched one. Each cell jumps to that trade in 02 KEY TRADES.
+ */
+function TradeLineStrip({ trades, violated, onFocusTrade }: { trades: TradeDetail[]; violated: Set<string>; onFocusTrade: (id: string) => void }) {
+  const ordered = [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at));
+  const bad = ordered.filter((trade) => violated.has(trade.id)).length;
+  return <fieldset className="jr-uptime" aria-label={`逐笔红线状态：${ordered.length - bad} 笔合规，${bad} 笔触线`}>
+    <span className="jr-uptime-cells">{ordered.map((trade, index) => {
+      const hit = violated.has(trade.id);
+      return <button key={trade.id} type="button" className={hit ? 'is-bad' : 'is-ok'} onClick={() => onFocusTrade(trade.id)}
+        aria-label={`第 ${index + 1} 笔 ${trade.symbol} ${hit ? '触碰红线' : '合规'}，定位到关键交易`}
+        title={`第 ${index + 1} 笔 · ${trade.symbol} · ${hit ? '触线' : '合规'}`}><span aria-hidden="true">█</span></button>;
+    })}</span>
+    <small aria-hidden="true">逐笔红线 · 按入场顺序 · 点格定位</small>
+  </fieldset>;
 }
 
 /* ---------------- 03 EXECUTION ---------------- */
@@ -191,7 +208,7 @@ export function ExecutionSection({ execution, onChange, review, onFocusTrade }: 
         <b>{pctText(rate, 0)}</b>
       </div>
       <p className="jr-muted">{review.trades.length - violatedCount} / {review.trades.length} 笔未触碰硬性红线</p>
-      {review.trades.length > 0 && <TradeLineStrip trades={review.trades} violated={new Set(review.discipline.red_lines.flatMap((line) => line.trade_i_ds))} />}
+      {review.trades.length > 0 && <TradeLineStrip trades={review.trades} violated={new Set(review.discipline.red_lines.flatMap((line) => line.trade_i_ds))} onFocusTrade={onFocusTrade} />}
     </div>
     <div className="jr-exec-right">
       <div className="jr-subhead">
@@ -235,7 +252,7 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
             <span className="jr-recur-cells" role="img" aria-label={`${item.tag}：近 ${item.days.length} 个交易日中 ${item.days_with_mistake} 天出现`}>
               {Array.from({ length: 10 }, (_, index) => {
                 const day = item.days[item.days.length - 10 + index];
-                return <span key={index} className={`jr-recur-cell${day ? (day.trade_count > 0 ? ' is-hit' : '') : ' is-void'}`} title={day ? `${day.trading_day}：${day.trade_count} 笔` : '无交易日'} />;
+                return <span key={index} className={`jr-recur-cell${recurTone(day?.trade_count)}`} title={day ? `${day.trading_day}：${day.trade_count} 笔` : '无交易日'} />;
               })}
             </span>
             <b className={item.days_with_mistake >= 3 ? 'is-neg' : ''}>{item.days_with_mistake}/{Math.min(10, item.days.length)} 天</b>
@@ -251,7 +268,7 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
         const format = (value: string) => meta.unit === 'money' ? money(value, zen) : `${numText(value, meta.unit === 'pct' ? 1 : 2)}${meta.suffix}`;
         // Track spans 0–150% so a breach visibly overflows past the 100% tick.
         const fill = Math.min(ratio, 150) / 1.5;
-        const statusText = disabled ? '未启用' : line.status === 'BREACHED' ? '已越线 · 违规' : line.status === 'WARNING' ? '接近红线' : '安全';
+        const statusText = disabled ? '未启用' : GAUGE_STATUS[line.status] ?? '安全';
         return <li key={line.key} className={`jr-gauge is-${line.status.toLowerCase()}`}>
           <div className="jr-gauge-head">
             <b>{meta.title}</b>
@@ -259,7 +276,8 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
           </div>
           <p className="jr-gauge-val"><span className="jr-gauge-actual">{format(line.actual)}</span><span className="jr-muted"> / {format(line.threshold)}</span>
             <span className="jr-gauge-pct">{line.ratio_pct == null ? '—' : `${Math.round(ratio)}%`}</span></p>
-          <div className="jr-gauge-track" role="meter" aria-valuemin={0} aria-valuemax={150} aria-valuenow={Math.min(ratio, 150)} aria-label={`${meta.title} 占阈值 ${Math.round(ratio)}%`}>
+          <meter className="jr-sr-only" min={0} max={150} low={80} high={100} optimum={0} value={Math.min(ratio, 150)} aria-label={`${meta.title} 占阈值 ${Math.round(ratio)}%`} />
+          <div className="jr-gauge-track" aria-hidden="true">
             <span className="jr-gauge-fill" style={{ inlineSize: `${fill}%` }} />
             <span className="jr-gauge-warn" aria-hidden="true" />
             <span className="jr-gauge-limit" aria-hidden="true" />

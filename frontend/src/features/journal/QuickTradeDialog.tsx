@@ -1,14 +1,16 @@
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowDownRight, ArrowUpRight, Loader2, Plus } from 'lucide-react';
-import { api, attachmentURL } from '../../contracts/api';
+import { api } from '../../contracts/api';
 import type { Direction, Grade, Instrument, PlanAdherence, TradeDetail, TradeInput, TradeStyle } from '../../contracts/types';
 import { quickPreview } from '../entry/preview';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import { easternToISO, isDecimalText, money } from './format';
+import { AttachmentGalleryEditor, attachmentItems, inputsOf, mergeDrafts, useGalleryUploads } from './JournalGallery';
+import type { GalleryDraft, GalleryItem } from './JournalGallery';
 import { ADHERENCE_META, describeError, GRADES, isAbort } from './labels';
 import { NoteEditor } from './NoteEditor';
-import { pastedImage, useAttachmentUpload } from './paste';
+import { pastedImages } from './paste';
 import { CloseButton, Modal, Notice } from './ui';
 
 interface Props {
@@ -18,21 +20,22 @@ interface Props {
   defaultDay: string;
   onClose: () => void;
   onCreated: (trades: TradeDetail[]) => void;
+  onGallery: (items: GalleryItem[], index: number) => void;
 }
 
 const blank = (day: string) => ({
   day, time: '09:30', symbol: '', direction: 'LONG' as Direction, style: 'SWING' as TradeStyle, net: '', r: '', qty: '', entry: '', exit: '', stop: '', fees: '',
-  grade: 'NONE' as Grade, adherence: 'UNRATED' as PlanAdherence, setup: '', notes: '', shot: null as string | null,
+  grade: 'NONE' as Grade, adherence: 'UNRATED' as PlanAdherence, setup: '', notes: '', shots: [] as GalleryDraft[],
 });
 
 /** Fast in-place entry (QUICK mode) into the current workbook. */
-export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, onClose, onCreated }: Props) {
+export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, onClose, onCreated, onGallery }: Props) {
   const titleId = useId();
   const [form, setForm] = useState(() => blank(defaultDay));
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const shot = useAttachmentUpload();
+  const uploads = useGalleryUploads((added) => setForm((current) => ({ ...current, shots: mergeDrafts(current.shots, added) })), 'ENTRY');
   const lifetime = useEditorLifetime();
   const preview = quickPreview({ inst: instruments.find((i) => i.symbol === form.symbol) ?? null, dir: form.direction,
     qty: form.qty, entry: form.entry, exit: form.exit, stop: form.stop, target: '', fees: form.fees, netPnl: form.net.trim() || null, manualR: form.r });
@@ -71,7 +74,7 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
       ...(form.exit.trim() ? { avg_exit_price: form.exit.trim() } : {}),
       ...(form.stop.trim() ? { initial_stop_price: form.stop.trim() } : {}),
       ...(form.fees.trim() ? { total_fees: form.fees.trim() } : {}),
-      ...(form.shot ? { screenshot_attachment_id: form.shot } : {}),
+      ...(form.shots.length ? { attachments: inputsOf(form.shots) } : {}),
     };
     setSaving(true);
     try {
@@ -84,18 +87,11 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
     }
   }
 
-  async function attachShot(file: File) {
-    const signal = lifetime.current;
-    if (!signal || signal.aborted) return;
-    const attachment = await shot.upload(file);
-    if (attachment && !signal.aborted) set('shot', attachment.id);
-  }
-
   return <Modal open onClose={onClose} labelledBy={titleId} className="jr-modal-md">
     <form className="jr-modal-body" onSubmit={(event) => void submit(event)} onPaste={(event) => {
       if (event.defaultPrevented) return;
-      const file = pastedImage(event);
-      if (file) { event.preventDefault(); void attachShot(file); }
+      const files = pastedImages(event);
+      if (files.length) { event.preventDefault(); uploads.addFiles(files); }
     }}>
       <header className="jr-modal-head">
         <div><h1 id={titleId}>在「{workbookName}」记一笔</h1></div>
@@ -140,17 +136,13 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
       </div>
       <p className="jr-hint">留空净盈亏时按手数与进出场价核算；未填写手续费时按品种双边费率扣费。净盈亏与实际 R 可独立手填。</p>
       {preview.net !== null && <p className="jr-hint" role="status">预计手续费 {money(preview.fees, zen)} · 净盈亏 {money(preview.net, zen, true)}</p>}
-      <div className="jr-quick-shot">
-        {form.shot
-          ? <><img src={attachmentURL(form.shot)} alt="已粘贴的交易截图" /><button type="button" className="jr-chip-btn" onClick={() => set('shot', null)}>移除截图</button></>
-          : <span className="jr-muted">{shot.busy ? '截图上传中…' : '在本窗口任意位置 Ctrl+V / ⌘V 粘贴交易截图'}</span>}
-      </div>
-      {shot.error && <Notice tone="error" onDismiss={shot.clearError}>{shot.error}</Notice>}
+      <AttachmentGalleryEditor label="交易截图" items={form.shots} onItemsChange={(shots) => set('shots', shots)} uploads={uploads}
+        onOpen={(index) => onGallery(attachmentItems(form.shots, (i) => `${form.symbol || '新交易'} · ${form.day} · 第 ${i + 1} 张`), index)} />
       <NoteEditor label="笔记" value={form.notes} onChange={(notes) => set('notes', notes)} rows={4} />
       {error && <Notice tone="error">{error}</Notice>}
       <footer className="jr-modal-foot">
         <button type="button" className="jr-btn" onClick={onClose}>取消</button>
-        <button type="submit" className="jr-btn jr-btn-primary" disabled={saving || !form.symbol}>
+        <button type="submit" className="jr-btn jr-btn-primary" disabled={saving || !form.symbol || uploads.pending > 0}>
           {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}保存到工作表
         </button>
       </footer>

@@ -3,6 +3,7 @@ import { ArrowUpRight, ImageIcon, Loader2, NotebookPen, Plus, Search } from 'luc
 import { api } from '../../contracts/api';
 import type { HistoryResult, Trade, TradeDetail, Workbook } from '../../contracts/types';
 import { etClock, money, pctText, qtyText, rText, toneClass, WEEKDAY_CN } from './format';
+import type { GalleryItem } from './JournalGallery';
 import { describeError, isAbort } from './labels';
 import { firstLine, hasImage } from './Markdown';
 import { QuickTradeDialog } from './QuickTradeDialog';
@@ -12,6 +13,13 @@ import { DirectionPill, GradeSeal, Notice, StylePill } from './ui';
 type Sort = 'OPENED_DESC' | 'OPENED_ASC' | 'NET_PNL_DESC' | 'NET_PNL_ASC';
 const PAGE = 200;
 
+/** Screenshot column: gallery size, or a marker for images embedded only in the notes. */
+function PicCell({ count, inline }: { count: number; inline: boolean }) {
+  if (count > 0) return <span className="jr-pic-count"><ImageIcon size={15} aria-hidden="true" />{count}<span className="jr-sr-only"> 张截图</span></span>;
+  if (inline) return <ImageIcon size={16} className="jr-has-pic" aria-label="笔记内含截图" />;
+  return <span className="jr-muted">—</span>;
+}
+
 interface Props {
   workbook: Workbook;
   zen: boolean;
@@ -20,10 +28,14 @@ interface Props {
   onSelectedChange: (ids: Set<string>) => void;
   onOpenDay: (day: string) => void;
   onZoom: (src: string, title: string) => void;
+  onGallery: (items: GalleryItem[], index: number) => void;
+  /** `?trade=<id>` deep link: opens that trade's review drawer. */
+  linkedTradeId: string | null;
+  onLinkedTradeClosed: () => void;
 }
 
 /** Mode 1: per-trade summary table of one workbook sheet. */
-export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChange, onOpenDay, onZoom }: Props) {
+export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChange, onOpenDay, onZoom, onGallery, linkedTradeId, onLinkedTradeClosed }: Props) {
   const [result, setResult] = useState<HistoryResult | null>(null);
   const [rows, setRows] = useState<Trade[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,6 +47,13 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
   const [openId, setOpenId] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+
+  // A row the user opened wins; otherwise the ?trade deep link decides which drawer is open.
+  const drawerId = openId ?? linkedTradeId;
+  const closeDrawer = () => {
+    if (drawerId === linkedTradeId) onLinkedTradeClosed();
+    setOpenId(null);
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), 250);
@@ -121,7 +140,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
         <tbody>
           {rows.map((row) => {
             const note = firstLine(row.notes_md);
-            const pics = Boolean(row.screenshot_attachment_id) || hasImage(row.notes_md);
+            const inline = hasImage(row.notes_md);
             return <tr key={row.id} className={selected.has(row.id) ? 'is-selected' : undefined} onClick={(event) => {
               if ((event.target as HTMLElement).closest('input, button, a')) return;
               setOpenId(row.id);
@@ -146,7 +165,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
               <td className={`num jr-strong ${toneClass(row.net_pnl)}`}>{money(row.net_pnl, zen, true)}</td>
               <td className={`num ${toneClass(row.realized_r)}`}>{rText(row.realized_r)}</td>
               <td><GradeSeal grade={row.grade} /></td>
-              <td>{pics ? <ImageIcon size={16} className="jr-has-pic" aria-label="含截图" /> : <span className="jr-muted">—</span>}</td>
+              <td><PicCell count={row.attachment_count} inline={inline} /></td>
               <td className="jr-col-note">{note ? <span className="jr-col-note-text" title={note}>{note}</span> : <span className="jr-muted">—</span>}</td>
             </tr>;
           })}
@@ -166,10 +185,10 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
       </button>
     </div>
 
-    {openId && <TradeDrawer key={openId} tradeId={openId} zen={zen} onClose={() => setOpenId(null)} onSaved={replaceRow}
-      onOpenDay={(day) => { setOpenId(null); onOpenDay(day); }} onZoom={onZoom} />}
+    {drawerId && <TradeDrawer key={drawerId} tradeId={drawerId} zen={zen} onClose={closeDrawer} onSaved={replaceRow}
+      onOpenDay={(day) => { closeDrawer(); onOpenDay(day); }} onZoom={onZoom} onGallery={onGallery} />}
     {quickOpen && <QuickTradeDialog key={defaultDay} zen={zen} workbookId={workbook.id} workbookName={workbook.name} defaultDay={defaultDay}
-      onClose={() => setQuickOpen(false)}
+      onClose={() => setQuickOpen(false)} onGallery={onGallery}
       onCreated={(trades) => {
         setQuickOpen(false);
         setFlash(`已记入 ${trades.length} 笔：${trades.map((trade) => `${trade.trading_day} ${trade.symbol}`).join('、')}`);

@@ -5,6 +5,8 @@ import { fmtMoney, fmtPct, fmtRatio, fmtUnit, num, toneClass } from './shared/fo
 
 interface Props {
   kpis: OverviewKPIs; equity: EquityPoint[]; unit: Unit; zen: boolean; onMissingR: () => void;
+  /** Drill into History / Analytics carrying the current range, instrument and direction. */
+  onDrill: (target: 'history' | 'analytics') => void;
 }
 
 function Sparkline({ points, className }: { points: number[]; className: string }) {
@@ -36,15 +38,15 @@ function Ring({ value }: { value: number | null }) {
 }
 
 /** Round hairline drill-in mark in the KPI's corner (reference: flat CRM overview). */
-function Drill({ href, label }: { href: string; label: string }) {
-  return <a className="kpi-drill" href={href} aria-label={label} title={label}><ArrowUpRight size={14} aria-hidden="true" /></a>;
+function Drill({ onClick, label }: { onClick: () => void; label: string }) {
+  return <button type="button" className="kpi-drill" onClick={onClick} aria-label={label} title={label}><ArrowUpRight size={14} aria-hidden="true" /></button>;
 }
 
 function Head({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return <header><h2>{title}</h2>{children}</header>;
 }
 
-export function KpiCards({ kpis, equity, unit, zen, onMissingR }: Props) {
+export function KpiCards({ kpis, equity, unit, zen, onMissingR, onDrill }: Props) {
   const decided = kpis.wins + kpis.losses + kpis.break_even;
   const pct = (n: number) => decided ? `${(n / decided) * 100}%` : '0%';
   const spark = equity.map((p) => num(p.actual) ?? 0);
@@ -52,7 +54,7 @@ export function KpiCards({ kpis, equity, unit, zen, onMissingR }: Props) {
   return (
     <div className="ix-kpis kpi-band">
       <article className="ix-kpi">
-        <Head title={<>净盈亏 <span className="ix-kpi-tag">{unit === 'R' ? 'R 倍数' : 'USD'}</span></>}><Drill href="#history" label="去交易历史查看明细" /></Head>
+        <Head title={<>净盈亏 <span className="ix-kpi-tag">{unit === 'R' ? 'R 倍数' : 'USD'}</span></>}><Drill onClick={() => onDrill('history')} label="去交易历史查看当前区间明细" /></Head>
         <div className="ix-kpi-main">
           <p className={`ix-kpi-value ${toneClass(kpis.net_pnl)}`}>{fmtUnit(kpis.net_pnl, unit, zen)}</p>
           <Sparkline points={spark} className={toneClass(kpis.net_pnl)} />
@@ -64,7 +66,7 @@ export function KpiCards({ kpis, equity, unit, zen, onMissingR }: Props) {
       </article>
 
       <article className="ix-kpi">
-        <Head title={<>胜率 <span className="ix-kpi-tag">不含平保</span></>}><Drill href="#analytics" label="去深度分析看胜率拆解" /></Head>
+        <Head title={<>胜率 <span className="ix-kpi-tag">不含平保</span></>}><Drill onClick={() => onDrill('analytics')} label="去深度分析看胜率拆解" /></Head>
         <div className="ix-kpi-main"><p className="ix-kpi-value">{fmtPct(kpis.win_rate)}</p></div>
         <div className="ix-winbar" role="img" aria-label={`${kpis.wins} 胜 ${kpis.break_even} 保本 ${kpis.losses} 负`}>
           <span className="ix-winbar-w" style={{ inlineSize: pct(kpis.wins) }} />
@@ -84,7 +86,7 @@ export function KpiCards({ kpis, equity, unit, zen, onMissingR }: Props) {
             title="去交易历史补填初始止损或 R">
             <AlertTriangle size={12} aria-hidden="true" />含 {kpis.missing_r_count} 笔缺 R 单 ({fmtMoney(kpis.missing_r_net_pnl, zen)})
             <ArrowUpRight size={12} aria-hidden="true" />
-          </button> : <Drill href="#analytics" label="去深度分析看盈亏分布" />}
+          </button> : <Drill onClick={() => onDrill('analytics')} label="去深度分析看盈亏分布" />}
         </header>
         <div className="ix-kpi-main">
           <p className="ix-kpi-value">{kpis.payoff_ratio ? <>{fmtRatio(kpis.payoff_ratio)}<small> : 1</small></> : '—'}</p>
@@ -95,7 +97,7 @@ export function KpiCards({ kpis, equity, unit, zen, onMissingR }: Props) {
       </article>
 
       <article className="ix-kpi">
-        <Head title={<>盈利因子 <span className="ix-quiet">Profit Factor</span></>}><Drill href="#analytics" label="去深度分析看期望值" /></Head>
+        <Head title={<>盈利因子 <span className="ix-quiet">Profit Factor</span></>}><Drill onClick={() => onDrill('analytics')} label="去深度分析看期望值" /></Head>
         <div className="ix-kpi-main">
           <p className={`ix-kpi-value ${pf == null ? '' : pf >= 1 ? 'ix-positive' : 'ix-negative'}`}>{fmtRatio(kpis.profit_factor)}</p>
           <Ring value={pf} />

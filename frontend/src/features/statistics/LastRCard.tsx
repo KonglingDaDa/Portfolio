@@ -1,25 +1,34 @@
 import { useMemo, useRef, useState } from 'react';
-import { BarChart3, Triangle } from 'lucide-react';
+import { ArrowUpRight, BarChart3, Triangle, X } from 'lucide-react';
 import type { Last100RBar, Theme } from '../../contracts/types';
+import type { TradeRef, TradeTarget } from './index';
 import { cmp, div, fromInt, parseDec, sign, sumDecimals, toFixed } from './shared/decimal';
 import type { Dec } from './shared/decimal';
 import { useEChart } from './shared/echarts';
 import type { ChartOption } from './shared/echarts';
-import { fmtMoney, fmtPct, fmtR, num, tone, toneClass } from './shared/format';
+import { fmtMoney, fmtPct, fmtR, num, tone, toneClass, weekdayLabel } from './shared/format';
 import { alpha, escapeHTML, useThemeColors } from './shared/hooks';
-import { Empty, ErrorBanner, Loading, Segmented } from './shared/ui';
+import { Empty, ErrorBanner, GradeBadge, Loading, Segmented } from './shared/ui';
 
 export type RWindow = 50 | 100 | 0;
 interface Props {
   bars: Last100RBar[] | null; loading: boolean; error: string | null; onRetry: () => void;
-  window: RWindow; onWindow: (w: RWindow) => void; zen: boolean; theme: Theme; asOf: string | null; onOpenDay: (day: string) => void;
+  window: RWindow; onWindow: (w: RWindow) => void; zen: boolean; theme: Theme; asOf: string | null;
+  onOpenTrade: (target: TradeTarget, trade: TradeRef) => void;
 }
 
-export function LastRCard({ bars, loading, error, onRetry, window: size, onWindow, zen, theme, asOf, onOpenDay }: Props) {
+/** Two clicks on the same bar within this window count as a double-click (ECharts only reports clicks here). */
+const DOUBLE_CLICK_MS = 400;
+
+export function LastRCard({ bars, loading, error, onRetry, window: size, onWindow, zen, theme, asOf, onOpenTrade }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const colors = useThemeColors(host, theme);
-  const [focused, setFocused] = useState<number | null>(null);
+  const [pick, setPick] = useState<{ data: Last100RBar[]; index: number } | null>(null);
+  const lastClick = useRef<{ index: number; at: number } | null>(null);
   const data = useMemo(() => bars ?? [], [bars]);
+  // A pick belongs to the series it was made on; a new window or filter clears it without an effect.
+  const focused = pick && pick.data === data ? pick.index : null;
+  const setFocused = (index: number | null) => setPick(index === null ? null : { data, index });
 
   const stats = useMemo(() => {
     let wins = 0, losses = 0;
@@ -56,6 +65,8 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
       };
     };
     return {
+      // Re-highlighting a picked bar must not replay the entry animation.
+      animation: focused === null,
       animationDuration: 380,
       textStyle: { fontFamily: 'inherit' },
       grid: { left: 46, right: 50, top: 48, bottom: data.length > 60 ? 58 : 30 },
@@ -124,19 +135,29 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
     };
   }, [colors, data, zen, focused]);
 
+  // Series 0 = R bars, series 1 = the orange F-violation triangles; both identify the same trade.
   const chartRef = useEChart(option, ({ dataIndex, seriesIndex }) => {
-    if (seriesIndex !== 0) return;
-    setFocused(dataIndex);
+    if (seriesIndex !== 0 && seriesIndex !== 1) return;
     const b = data[dataIndex];
-    if (b) onOpenDay(b.trading_day);
+    if (!b) return;
+    const now = performance.now();
+    const previous = lastClick.current;
+    if (previous && previous.index === dataIndex && now - previous.at < DOUBLE_CLICK_MS) {
+      lastClick.current = null;
+      onOpenTrade('journal', b);
+      return;
+    }
+    lastClick.current = { index: dataIndex, at: now };
+    setFocused(dataIndex);
   });
+  const picked = focused === null ? null : data[focused] ?? null;
 
   return (
     <section className="ix-card ix-lastr" aria-labelledby="ix-lastr-title" ref={host}>
       <div className="ix-card-head">
         <div>
           <h2 id="ix-lastr-title"><BarChart3 size={17} aria-hidden="true" />近 {size === 0 ? '全部有效 R' : `${size}`} 单盈亏比统计</h2>
-          <p className="ix-card-sub">逐单 Realized R（以 0R 为基准）· 滚动 20 单期望值与胜率 · {asOf ? `截至 ${asOf}` : '全部区间'} · 点柱子进入当日复盘</p>
+          <p className="ix-card-sub">逐单 Realized R（以 0R 为基准）· 滚动 20 单期望值与胜率 · {asOf ? `截至 ${asOf}` : '全部区间'} · 单击柱子 / 三角看摘要，双击直达当日复盘</p>
         </div>
         <Segmented<RWindow> label="样本窗口" value={size} onChange={onWindow} size="sm" options={[
           { value: 50, label: '近 50 单' }, { value: 100, label: '近 100 单' }, { value: 0, label: '全部有效 R 单' }]} />
@@ -151,6 +172,21 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
         <div><dt>F 违纪</dt><dd className={stats.fCount ? 'ix-negative' : ''}>{stats.fCount} 单 <span className="ix-f-mark" aria-hidden="true"><Triangle size={11} fill="currentColor" strokeWidth={0} /></span></dd></div>
       </dl>}
       {error && <ErrorBanner message={`近 R 统计读取失败：${error}`} onRetry={onRetry} />}
+      {picked && focused !== null && <div className="ix-lastr-pick">
+        <p className="ix-lastr-pick-info">
+          <span className="ix-lastr-pick-no">第 {focused + 1} 单</span>
+          <b>{picked.symbol}</b>
+          <span>{picked.trading_day} {weekdayLabel(picked.trading_day)}</span>
+          <GradeBadge grade={picked.grade} size="sm" />
+          <span>R <b className={toneClass(picked.realized_r)}>{fmtR(picked.realized_r)}</b></span>
+          <span>净盈亏 <b className={toneClass(picked.net_pnl)}>{fmtMoney(picked.net_pnl, zen)}</b></span>
+        </p>
+        <div className="ix-lastr-pick-actions">
+          <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenTrade('journal', picked)}>去当日复盘定位<ArrowUpRight size={13} aria-hidden="true" /></button>
+          <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenTrade('history', picked)}>在交易历史展开<ArrowUpRight size={13} aria-hidden="true" /></button>
+          <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" aria-label="取消选中" title="取消选中" onClick={() => setFocused(null)}><X size={14} aria-hidden="true" /></button>
+        </div>
+      </div>}
       {loading && !bars && <Loading />}
       <div className="ix-echart-wrap">
         <div className={`ix-echart ix-echart-lg${loading && bars ? ' ix-busy' : ''}`} ref={chartRef} role="img"

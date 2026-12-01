@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, List } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { CalendarDay, CalendarMonth, Decimal, Unit } from '../../contracts/types';
 import { fmtR, fmtUnit, fmtUnitCompact, num, tone, toneClass } from './shared/format';
@@ -6,7 +6,9 @@ import { GradeBadge, Loading } from './shared/ui';
 
 interface Props {
   data: CalendarMonth | null; loading: boolean; month: string; selectedDate: string; unit: Unit; zen: boolean;
-  onMonth: (month: string) => void; onOpenDay: (day: string) => void;
+  /** Latest month with closed trades, offered when the current month is empty on arrival (no explicit ?date). */
+  recentMonth: string | null;
+  onMonth: (month: string) => void; onOpenDay: (day: string) => void; onOpenDayHistory: (day: string) => void;
 }
 
 const weekdayNames = ['周一', '周二', '周三', '周四', '周五'];
@@ -17,7 +19,7 @@ function shiftMonth(month: string, delta: number) {
 }
 const isoWeekday = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // Monday = 0
 
-export function CalendarCard({ data, loading, month, selectedDate, unit, zen, onMonth, onOpenDay }: Props) {
+export function CalendarCard({ data, loading, month, selectedDate, unit, zen, recentMonth, onMonth, onOpenDay, onOpenDayHistory }: Props) {
   const pick = (net: Decimal, r: Decimal | null) => unit === 'R' ? r : net;
   const show = (net: Decimal, r: Decimal | null) => unit === 'R' ? fmtR(r) : fmtUnit(net, unit, zen);
   const brief = (net: Decimal, r: Decimal | null) => unit === 'R' ? fmtR(r) : fmtUnitCompact(net, unit, zen);
@@ -36,14 +38,19 @@ export function CalendarCard({ data, loading, month, selectedDate, unit, zen, on
       <div className="ix-card-head">
         <div>
           <h2 id="ix-cal-title"><CalendarDays size={17} aria-hidden="true" />交易日历</h2>
-          <p className="ix-card-sub">点日期进入当日复盘</p>
+          <p className="ix-card-sub">点日期进入当日复盘 · 点「N 笔」看当日流水</p>
         </div>
-        <div className="ix-month-switch" role="group" aria-label="切换月份">
+        <fieldset className="ix-month-switch" aria-label="切换月份">
           <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" aria-label="上个月" onClick={() => onMonth(shiftMonth(month, -1))}><ChevronLeft size={16} aria-hidden="true" /></button>
           <span aria-live="polite">{y} 年 {m} 月</span>
           <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" aria-label="下个月" onClick={() => onMonth(shiftMonth(month, 1))}><ChevronRight size={16} aria-hidden="true" /></button>
-        </div>
+        </fieldset>
       </div>
+
+      {recentMonth && <p className="ix-cal-hint">
+        <span>本月暂无平仓 · 最近交易在 <b>{recentMonth}</b></span>
+        <button type="button" className="ix-btn ix-btn-sm" onClick={() => onMonth(recentMonth)}>一键切至 {recentMonth}<ArrowRight size={14} aria-hidden="true" /></button>
+      </p>}
 
       {data && <div className="ix-discipline">
         <span>A/B/C 守纪日 ({data.disciplined_days}天): <b className={toneClass(pick(data.disciplined_net_pnl, data.disciplined_r))}>{show(data.disciplined_net_pnl, data.disciplined_r)}</b></span>
@@ -53,11 +60,14 @@ export function CalendarCard({ data, loading, month, selectedDate, unit, zen, on
       </div>}
 
       {loading && !data && <Loading />}
-      {data && <div className={`ix-cal-grid${loading ? ' ix-busy' : ''}`} role="grid" aria-label={`${y} 年 ${m} 月交易日历`}>
-        <div className="ix-cal-row ix-cal-head" role="row">
-          {weekdayNames.map((n) => <span key={n} role="columnheader">{n}</span>)}
-          <span role="columnheader" className="ix-cal-week-h">周汇总</span>
-        </div>
+      {data && <table className={`ix-cal-table${loading ? ' ix-busy' : ''}`} aria-label={`${y} 年 ${m} 月交易日历`}>
+        <thead>
+          <tr>
+            {weekdayNames.map((n) => <th key={n} scope="col">{n}</th>)}
+            <th scope="col" className="ix-cal-week-h">周汇总</th>
+          </tr>
+        </thead>
+        <tbody>
         {data.weeks.map((week) => {
           const slots: (CalendarDay | null)[] = [null, null, null, null, null];
           let weekend = 0;
@@ -67,9 +77,9 @@ export function CalendarCard({ data, loading, month, selectedDate, unit, zen, on
           }
           if (slots.every((s) => s === null) && weekend === 0) return null;
           return (
-            <div className="ix-cal-row" role="row" key={week.week_start}>
+            <tr key={week.week_start}>
               {slots.map((day, i) => {
-                if (!day) return <span key={i} role="gridcell" className="ix-cal-blank" />;
+                if (!day) return <td key={i} className="ix-cal-blank" />;
                 const value = pick(day.net_pnl, day.realized_r);
                 const level = intensity(day);
                 const has = day.trade_count > 0;
@@ -77,7 +87,7 @@ export function CalendarCard({ data, loading, month, selectedDate, unit, zen, on
                 const text = has ? show(day.net_pnl, day.realized_r) : '—';
                 const short = has ? brief(day.net_pnl, day.realized_r) : '—';
                 return (
-                  <span role="gridcell" key={day.trading_day}>
+                  <td key={day.trading_day} className="ix-cal-cell">
                     <button type="button" className={`ix-cal-day ix-cal-${toneName}${has ? '' : ' is-idle'}${day.trading_day === selectedDate ? ' is-selected' : ''}`}
                       style={{ '--ix-level': String(0.12 + level * 0.5) } as CSSProperties} // SAFETY: custom property consumed by .ix-cal-day
                       aria-label={`${day.trading_day} 评级 ${day.grade === 'NONE' ? '未评' : day.grade}，${text}，${day.trade_count} 笔交易，打开复盘`}
@@ -86,19 +96,24 @@ export function CalendarCard({ data, loading, month, selectedDate, unit, zen, on
                       <span className="ix-cal-top"><span className="ix-cal-date">{day.trading_day.slice(8)}</span>
                         {day.grade !== 'NONE' && <GradeBadge grade={day.grade} size="sm" />}</span>
                       <span className={`ix-cal-value ${has ? toneClass(value) : ''}`}>{short}</span>
-                      <span className="ix-cal-count">{has ? `${day.trade_count} 笔交易` : '未交易'}</span>
+                      {!has && <span className="ix-cal-count">未交易</span>}
                     </button>
-                  </span>
+                    {has && <button type="button" className="ix-cal-flow" onClick={() => onOpenDayHistory(day.trading_day)}
+                      aria-label={`在交易历史查看 ${day.trading_day} 的 ${day.trade_count} 笔流水`}>
+                      <List size={11} aria-hidden="true" />{day.trade_count} 笔
+                    </button>}
+                  </td>
                 );
               })}
-              <span role="gridcell" className="ix-cal-week">
+              <td className="ix-cal-week">
                 <b className={toneClass(pick(week.net_pnl, week.realized_r))} title={week.trade_count ? show(week.net_pnl, week.realized_r) : undefined}>{week.trade_count ? brief(week.net_pnl, week.realized_r) : '—'}</b>
                 <small>{week.trade_count} 笔交易{weekend > 0 ? ` · 含周末 ${weekend}` : ''}</small>
-              </span>
-            </div>
+              </td>
+            </tr>
           );
         })}
-      </div>}
+        </tbody>
+      </table>}
       <div className="ix-cal-legend" aria-hidden="true">
         <span>亏损</span><i className="ix-cal-scale" /><span>盈利</span>
         <span className="ix-legend-spacer" />

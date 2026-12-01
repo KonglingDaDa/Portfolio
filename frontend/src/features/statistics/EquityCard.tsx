@@ -1,27 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AreaSeries, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers } from 'lightweight-charts';
 import type { IChartApi, MouseEventParams, SeriesMarker, Time, UTCTimestamp } from 'lightweight-charts';
-import { Activity } from 'lucide-react';
+import { Activity, ArrowUpRight, X } from 'lucide-react';
 import type { DailyPnLPoint, EquityPoint, Theme, Unit } from '../../contracts/types';
+import type { TradeRef, TradeTarget } from './index';
 import { parseDec, sub, toFixed } from './shared/decimal';
-import { fmtUnit, num, toneClass } from './shared/format';
+import { fmtUnit, num, toneClass, weekdayLabel } from './shared/format';
 import { alpha, useThemeColors } from './shared/hooks';
 import { Empty, Segmented } from './shared/ui';
 
 type Mode = 'cumulative' | 'trade' | 'daily';
 type Axis = 'index' | 'date';
 
-interface Props { equity: EquityPoint[]; daily: DailyPnLPoint[]; unit: Unit; zen: boolean; theme: Theme; caption: string }
+interface Props {
+  equity: EquityPoint[]; daily: DailyPnLPoint[]; unit: Unit; zen: boolean; theme: Theme; caption: string;
+  onOpenTrade: (target: TradeTarget, trade: TradeRef) => void;
+  onOpenDay: (day: string) => void;
+  onOpenDayHistory: (day: string) => void;
+}
 
 interface Hover { x: number; y: number; title: string; rows: [string, string, string?][] }
+/** A clicked sample pinned as an actionable card (sample index in the current mode's series), placed inside the chart. */
+interface Pin { mode: Mode; index: number; x: number; y: number; left: number; top: number }
 
 const t = (i: number) => (i + 1) as UTCTimestamp; // SAFETY: lightweight-charts needs ascending numeric time; index+1 keeps one slot per sample.
 const idx = (time: Time) => (typeof time === 'number' ? time - 1 : -1);
+const PIN_WIDTH = 248;
 
-export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) {
+export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTrade, onOpenDay, onOpenDayHistory }: Props) {
   const [mode, setMode] = useState<Mode>('cumulative');
   const [axis, setAxis] = useState<Axis>('index');
   const [hover, setHover] = useState<Hover | null>(null);
+  const [pin, setPin] = useState<Pin | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const colors = useThemeColors(host, theme);
   const hidden = zen && unit === '$';
@@ -105,12 +115,36 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) 
         ['剔除后', f(p.filtered), toneClass(p.filtered)], ['回撤', f(p.drawdown), 'ix-negative']] });
     };
     chart.subscribeCrosshairMove(onMove);
+    // Click pins the sample as an actionable card; clicking empty chart space unpins.
+    const onClick = (param: MouseEventParams<Time>) => {
+      const i = param.time ? idx(param.time) : -1;
+      const exists = mode === 'daily' ? Boolean(daily[i]) : Boolean(equity[i]);
+      if (!param.point || !exists) { setPin(null); return; }
+      const { x, y } = param.point;
+      // Beside the point; flips to its left when the card would overflow, so it never covers the dot.
+      const right = x + 14 + PIN_WIDTH <= element.clientWidth - 4;
+      setPin({
+        mode, index: i, x, y,
+        left: Math.max(4, right ? x + 14 : x - 14 - PIN_WIDTH),
+        top: Math.max(4, Math.min(y - 24, element.clientHeight - 170)),
+      });
+    };
+    chart.subscribeClick(onClick);
     return () => {
       chart.unsubscribeCrosshairMove(onMove);
+      chart.unsubscribeClick(onClick);
       chart.remove();
       setHover(null);
+      setPin(null);
     };
   }, [colors, mode, axis, equity, daily, unit, zen, hidden]);
+
+  useEffect(() => {
+    if (!pin) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setPin(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pin]);
 
   const isEmpty = mode === 'daily' ? daily.length === 0 : equity.length === 0;
   return (
@@ -136,12 +170,58 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption }: Props) 
       </div>}
       <div className="ix-chart-host" ref={host}>
         {isEmpty && <Empty art title="暂无可绘制的交易序列">{unit === 'R' ? '当前筛选下没有有效 R 单；可切换到 $ 或补填初始止损。' : '当前筛选下还没有已平仓交易。'}</Empty>}
-        {hover && <div className="ix-tip" style={{ insetInlineStart: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 190), insetBlockStart: Math.max(hover.y - 40, 4) }} aria-hidden="true">
+        {hover && !pin && <div className="ix-tip" style={{ insetInlineStart: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 190), insetBlockStart: Math.max(hover.y - 40, 4) }} aria-hidden="true">
           <strong>{hover.title}</strong>
           {hover.rows.map(([k, v, cls]) => <span key={k}><em>{k}</em><b className={cls}>{v}</b></span>)}
         </div>}
+        {pin && <span className="ix-pin-dot" style={{ insetInlineStart: pin.x, insetBlockStart: pin.y }} aria-hidden="true" />}
+        {pin && <PinCard pin={pin} equity={equity} daily={daily} unit={unit} zen={zen} onClose={() => setPin(null)}
+          onOpenTrade={onOpenTrade} onOpenDay={onOpenDay} onOpenDayHistory={onOpenDayHistory} />}
       </div>
-      {mode === 'cumulative' && !isEmpty && <p className="ix-quiet ix-equity-foot">下方红色面积为水下回撤（距历史峰值的回落）。紫色圆点为被剔除的 F 级 / Scalp 交易。</p>}
+      {mode === 'cumulative' && !isEmpty && <p className="ix-quiet ix-equity-foot">下方红色面积为水下回撤（距历史峰值的回落）。紫色圆点为被剔除的 F 级 / Scalp 交易。单击曲线钉住该笔并下钻。</p>}
+      {mode !== 'cumulative' && !isEmpty && <p className="ix-quiet ix-equity-foot">单击柱子钉住详情，可直达交易历史或当日复盘。</p>}
     </section>
   );
+}
+
+interface PinProps {
+  pin: Pin;
+  equity: EquityPoint[]; daily: DailyPnLPoint[]; unit: Unit; zen: boolean; onClose: () => void;
+  onOpenTrade: (target: TradeTarget, trade: TradeRef) => void; onOpenDay: (day: string) => void; onOpenDayHistory: (day: string) => void;
+}
+
+/** The pinned sample: its figures (privacy-masked by fmtUnit) and the two drill-down links. */
+function PinCard({ pin, equity, daily, unit, zen, onClose, onOpenTrade, onOpenDay, onOpenDayHistory }: PinProps) {
+  const f = (v: string) => fmtUnit(v, unit, zen);
+  const style = { insetInlineStart: pin.left, insetBlockStart: pin.top };
+  const close = <button type="button" className="ix-pin-close" aria-label="关闭详情" title="关闭（Esc）" onClick={onClose}><X size={14} aria-hidden="true" /></button>;
+  if (pin.mode === 'daily') {
+    const d = daily[pin.index];
+    if (!d) return null;
+    return <section className="ix-pin" style={style} aria-label={`${d.trading_day} 当日汇总`}>
+      <header><strong>{d.trading_day} {weekdayLabel(d.trading_day)} · {d.trade_count} 笔</strong>{close}</header>
+      <dl>
+        <div><dt>当日</dt><dd className={toneClass(d.value)}>{f(d.value)}</dd></div>
+        <div><dt>剔除 F &amp; Scalp</dt><dd className={toneClass(d.filtered)}>{f(d.filtered)}</dd></div>
+      </dl>
+      <div className="ix-pin-actions">
+        <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenDay(d.trading_day)}>当日深度复盘<ArrowUpRight size={13} aria-hidden="true" /></button>
+        <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenDayHistory(d.trading_day)}>当日交易流水<ArrowUpRight size={13} aria-hidden="true" /></button>
+      </div>
+    </section>;
+  }
+  const p = equity[pin.index];
+  if (!p) return null;
+  return <section className="ix-pin" style={style} aria-label={`第 ${pin.index + 1} 笔详情`}>
+    <header><strong>第 #{pin.index + 1} 笔 · {p.trading_day} {weekdayLabel(p.trading_day)}</strong>{p.excluded && <span className="ix-pin-tag">已剔除</span>}{close}</header>
+    <dl>
+      <div><dt>单笔盈亏</dt><dd className={toneClass(p.trade_value)}>{f(p.trade_value)}</dd></div>
+      <div><dt>累计净值</dt><dd className={toneClass(p.actual)}>{f(p.actual)}</dd></div>
+      <div><dt>回撤</dt><dd className="ix-negative">{f(p.drawdown)}</dd></div>
+    </dl>
+    <div className="ix-pin-actions">
+      <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenTrade('history', p)}>在交易历史展开<ArrowUpRight size={13} aria-hidden="true" /></button>
+      <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenTrade('journal', p)}>去当日复盘定位<ArrowUpRight size={13} aria-hidden="true" /></button>
+    </div>
+  </section>;
 }

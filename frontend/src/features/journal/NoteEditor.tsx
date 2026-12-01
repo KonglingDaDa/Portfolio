@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { ImagePlus, Loader2 } from 'lucide-react';
 import type { Attachment } from '../../contracts/types';
 import { Markdown } from './Markdown';
-import { insertAtCaret, markdownImage, pastedImage, useAttachmentUpload } from './paste';
+import { IMAGE_ACCEPT, insertAtCaret, markdownImage, pastedImage, useAttachmentUpload } from './paste';
 
 interface Props {
   label: string;
@@ -58,7 +58,7 @@ export function NoteEditor({ label, value, onChange, rows = 8, placeholder, layo
         <button type="button" className="jr-chip-btn" onClick={() => fileInput.current?.click()} disabled={busy}>
           <ImagePlus size={14} aria-hidden="true" />插图
         </button>
-        <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden
+        <input ref={fileInput} type="file" accept={IMAGE_ACCEPT} hidden
           onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void attach(file); }} />
         {layout === 'tabs' && <fieldset className="jr-seg jr-seg-sm" aria-label={`${label}显示方式`}>
           <button type="button" aria-pressed={mode === 'write'} onClick={() => setMode('write')}>编辑</button>

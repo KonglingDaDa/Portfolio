@@ -60,23 +60,45 @@
 .ix-tip strong { font-weight: 650; margin-block-end: .15rem; }
 .ix-tip span { display: flex; justify-content: space-between; gap: 1rem; }
 .ix-tip em { font-style: normal; color: var(--quiet); }
+/* Pinned equity sample: same surface as the hover tip, but interactive. */
+.ix-pin {
+  position: absolute; z-index: 4; display: grid; gap: .5rem; inline-size: 15.5rem; padding: .6rem .7rem .65rem;
+  border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); font-size: .78rem;
+}
+.ix-pin header { display: flex; align-items: center; gap: .4rem; }
+.ix-pin header strong { flex: 1; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ix-pin-tag { font-size: .68rem; font-weight: 650; color: var(--ix-violet); background: var(--violet-bg); border-radius: 999px; padding: 0 .45rem; white-space: nowrap; }
+.ix-pin-close { display: inline-grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; color: var(--quiet); flex: none; }
+.ix-pin-close:hover { background: var(--raised); color: var(--text); }
+.ix-pin dl { display: grid; gap: .2rem; margin: 0; }
+.ix-pin dl div { display: flex; justify-content: space-between; gap: 1rem; }
+.ix-pin dt { color: var(--quiet); }
+.ix-pin dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ix-pin-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.ix-pin-actions .ix-btn { flex: 1 1 auto; justify-content: center; gap: .25rem; }
+.ix-pin-dot { position: absolute; z-index: 3; inline-size: .7rem; block-size: .7rem; margin: -.35rem 0 0 -.35rem; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); pointer-events: none; }
 
 /* Calendar */
-.ix-month-switch { display: inline-flex; align-items: center; gap: .2rem; font-size: .86rem; font-weight: 600; border-radius: var(--radius-sm); padding: .15rem; background: var(--seg-track); }
+.ix-month-switch { display: inline-flex; align-items: center; gap: .2rem; font-size: .86rem; font-weight: 600; border: 0; margin: 0; min-inline-size: 0; border-radius: var(--radius-sm); padding: .15rem; background: var(--seg-track); }
 .ix-month-switch span { min-inline-size: 6.6rem; text-align: center; }
+.ix-cal-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; margin-block-end: .7rem; padding: .5rem .5rem .5rem .8rem; border-radius: var(--radius-sm); background: var(--accent-bg); color: var(--accent); font-size: .8rem; }
+.ix-cal-hint b { font-variant-numeric: tabular-nums; font-weight: 700; }
+.ix-cal-hint .ix-btn { border-color: transparent; background: var(--surface); color: var(--accent); }
 .ix-discipline { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; font-size: .8rem; color: var(--muted); padding: .55rem .75rem; border-radius: var(--radius-sm); background: var(--sunken); margin-block-end: .8rem; }
 .ix-discipline b { font-weight: 650; }
-.ix-cal-grid { display: grid; gap: .4rem; }
-.ix-cal-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(4.4rem, .85fr); gap: .4rem; }
-.ix-cal-head span { font-size: .75rem; font-weight: 550; text-align: center; color: var(--quiet); padding-block: .1rem; }
-.ix-cal-head .ix-cal-week-h { color: var(--text); font-weight: 650; }
-.ix-cal-blank { min-block-size: 4.7rem; }
+/* Native table: five weekday columns plus the weekly total; spacing comes from border-spacing. */
+.ix-cal-table { inline-size: calc(100% + .8rem); margin: -.4rem; table-layout: fixed; border-collapse: separate; border-spacing: .4rem; }
+.ix-cal-table th { font-size: .75rem; font-weight: 550; text-align: center; color: var(--quiet); padding: .1rem 0 0; }
+.ix-cal-table th.ix-cal-week-h { inline-size: 17%; color: var(--text); font-weight: 650; }
+.ix-cal-table td { padding: 0; block-size: 4.7rem; vertical-align: top; }
+.ix-cal-cell { position: relative; }
 .ix-cal-day {
   --ix-tone: var(--quiet);
-  inline-size: 100%; min-block-size: 4.7rem; display: grid; align-content: space-between; gap: .15rem; padding: .45rem .5rem; text-align: start;
+  inline-size: 100%; block-size: 100%; min-block-size: 4.7rem; display: grid; align-content: start; gap: .15rem; padding: .45rem .5rem 1.45rem; text-align: start;
   border-radius: var(--radius-sm); background: var(--sunken);
   transition: background-color 140ms ease, box-shadow 140ms ease;
 }
+.ix-cal-day.is-idle { padding-block-end: .45rem; align-content: space-between; }
 .ix-cal-day.ix-cal-positive { --ix-tone: var(--positive); background: color-mix(in oklab, var(--positive) calc((var(--ix-level, .12) - .12) * 22%), var(--positive-bg)); }
 .ix-cal-day.ix-cal-negative { --ix-tone: var(--negative); background: color-mix(in oklab, var(--negative) calc((var(--ix-level, .12) - .12) * 16%), var(--negative-bg)); }
 /* Secondary text on a tinted day takes its hue from the tint, never plain grey. */
@@ -89,9 +111,16 @@
 .ix-cal-value { font-size: clamp(.8rem, .95vw, .95rem); letter-spacing: -.01em; font-weight: 650; white-space: nowrap; }
 .ix-cal-value.ix-positive { color: var(--positive); }
 .ix-cal-count { font-size: .7rem; color: var(--quiet); }
-.ix-cal-week { display: grid; align-content: center; gap: .15rem; padding-inline-start: .65rem; border-inline-start: 1px solid var(--border); }
-.ix-cal-week b { font-size: .9rem; font-weight: 650; white-space: nowrap; }
-.ix-cal-week small { font-size: .7rem; color: var(--quiet); }
+/* Second entry point on traded days: the day's raw fills in History. */
+.ix-cal-flow {
+  position: absolute; inset-inline-start: .3rem; inset-block-end: .3rem; display: inline-flex; align-items: center; gap: .2rem;
+  padding: .05rem .4rem; border-radius: 999px; font-size: .7rem; font-weight: 600; color: var(--muted); white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ix-cal-flow:hover { background: var(--surface); color: var(--accent); }
+.ix-cal-table td.ix-cal-week { padding-inline-start: .65rem; border-inline-start: 1px solid var(--border); vertical-align: middle; }
+.ix-cal-week b { display: block; font-size: .9rem; font-weight: 650; white-space: nowrap; }
+.ix-cal-week small { display: block; font-size: .7rem; color: var(--quiet); margin-block-start: .15rem; }
 .ix-cal-legend { display: flex; align-items: center; gap: .45rem; margin-block-start: .8rem; font-size: .72rem; color: var(--quiet); }
 .ix-cal-scale { inline-size: 6rem; block-size: .4rem; border-radius: 999px; background: linear-gradient(to right, var(--negative), var(--raised), var(--positive)); }
 
@@ -102,6 +131,14 @@
 .ix-rstats dd { font-size: .95rem; font-weight: 650; }
 .ix-rstats small { font-size: .72rem; color: var(--quiet); font-weight: 500; }
 .ix-f-mark { color: var(--warning); font-size: .72rem; display: inline-flex; align-items: center; gap: .2rem; }
+.ix-lastr-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem .8rem; margin-block-end: .6rem; padding: .45rem .5rem .45rem .8rem; border-radius: var(--radius-sm); background: var(--accent-bg); }
+.ix-lastr-pick-info { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ix-lastr-pick-info b { font-weight: 650; color: var(--text); }
+.ix-lastr-pick-info b.ix-positive { color: var(--positive); }
+.ix-lastr-pick-info b.ix-negative { color: var(--negative); }
+.ix-lastr-pick-no { font-weight: 700; color: var(--accent); }
+.ix-lastr-pick-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.ix-lastr-pick-actions .ix-btn { gap: .25rem; }
 .ix-echart { inline-size: 100%; block-size: 20rem; }
 .ix-echart-wrap { position: relative; }
 .ix-echart-wrap > .ix-empty { position: absolute; inset: 0; align-content: center; background: var(--surface); }
@@ -110,7 +147,9 @@
 @media (max-width: 82rem) { .ix-stats-main { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 36rem) {
-  .ix-cal-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .ix-cal-week { grid-column: 1 / -1; border-inline-start: none; border-block-start: 1px solid var(--border); padding: .3rem 0 0; display: flex; gap: .6rem; }
-  .ix-cal-count { display: none; }
+  .ix-cal-table { border-spacing: .2rem; margin: -.2rem; inline-size: calc(100% + .4rem); }
+  .ix-cal-table th.ix-cal-week-h { inline-size: 20%; }
+  .ix-cal-table td.ix-cal-week { padding-inline-start: .35rem; }
+  .ix-cal-week small, .ix-cal-count { display: none; }
+  .ix-cal-day { padding-inline: .3rem; }
 }

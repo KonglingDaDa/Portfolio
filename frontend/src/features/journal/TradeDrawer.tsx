@@ -1,13 +1,16 @@
 import { useEffect, useId, useState } from 'react';
-import { CalendarDays, ClipboardPaste, Loader2, Save, Trash2 } from 'lucide-react';
-import { api, attachmentURL } from '../../contracts/api';
+import { ArrowLeftRight, CalendarDays, Loader2, Save } from 'lucide-react';
+import { api } from '../../contracts/api';
+import { useAppShell } from '../../components/layout/AppShellContext';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import type { Grade, PlanAdherence, TradeDetail } from '../../contracts/types';
 import { dayTitle, etClock, money, rText, toneClass, WEEKDAY_CN } from './format';
+import { AttachmentGalleryEditor, attachmentItems, draftsOf, inputsOf, mergeDrafts, useGalleryUploads } from './JournalGallery';
+import type { GalleryDraft, GalleryItem } from './JournalGallery';
 import { ADHERENCE_META, COMMON_MISTAKES, describeError, GRADES, isAbort, MARKET_CYCLES } from './labels';
 import { NoteEditor } from './NoteEditor';
-import { pastedImage, useAttachmentUpload } from './paste';
+import { pastedImages } from './paste';
 import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { tradeToInput } from './tradeMath';
 import { CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
@@ -19,6 +22,7 @@ interface Props {
   onSaved: (trade: TradeDetail) => void;
   onOpenDay: (day: string) => void;
   onZoom: (src: string, title: string) => void;
+  onGallery: (items: GalleryItem[], index: number) => void;
 }
 
 interface Draft {
@@ -28,25 +32,30 @@ interface Draft {
   mistake_tags: string[];
   setup_text: string;
   market_cycle: string;
-  screenshot_attachment_id: string | null;
+  attachments: GalleryDraft[];
 }
 
 const toDraft = (trade: TradeDetail): Draft => ({
   grade: trade.grade, plan_adherence: trade.plan_adherence, notes_md: trade.notes_md, mistake_tags: [...trade.mistake_tags],
-  setup_text: trade.setup_tags.join(', '), market_cycle: trade.market_cycle, screenshot_attachment_id: trade.screenshot_attachment_id,
+  setup_text: trade.setup_tags.join(', '), market_cycle: trade.market_cycle, attachments: draftsOf(trade.attachments),
 });
 
 /** Wide right-side review drawer for one trade (native modal dialog). */
-export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom }: Props) {
+export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom, onGallery }: Props) {
   const titleId = useId();
+  const { navigate } = useAppShell();
   const [trade, setTrade] = useState<TradeDetail | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [customTag, setCustomTag] = useState('');
-  const shot = useAttachmentUpload();
   const lifetime = useEditorLifetime();
+  // New review-time screenshots default to REVIEW; the very first image is usually the entry chart.
+  const uploads = useGalleryUploads(
+    (added) => setDraft((current) => current ? { ...current, attachments: mergeDrafts(current.attachments, added) } : current),
+    draft?.attachments.length ? 'REVIEW' : 'ENTRY',
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,12 +74,12 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
     setSaving(true); setMessage(null);
     try {
       const setup = draft.setup_text.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
+      // The ordered attachment list is authoritative; the backend mirrors its first image as the cover.
       const input = tradeToInput(trade, {
         grade: draft.grade, plan_adherence: draft.plan_adherence, notes_md: draft.notes_md, mistake_tags: draft.mistake_tags,
-        setup_tags: setup, market_cycle: draft.market_cycle,
-        ...(draft.screenshot_attachment_id ? { screenshot_attachment_id: draft.screenshot_attachment_id } : {}),
+        setup_tags: setup, market_cycle: draft.market_cycle, attachments: inputsOf(draft.attachments),
       });
-      if (!draft.screenshot_attachment_id) delete input.screenshot_attachment_id;
+      delete input.screenshot_attachment_id;
       const result = await api.updateTrade(trade.id, input);
       if (signal.aborted) return;
       const saved = result.trades.find((entry) => entry.id === tradeId);
@@ -84,20 +93,17 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
     }
   }
 
-  async function attachShot(file: File) {
-    const signal = lifetime.current;
-    if (!signal || signal.aborted) return;
-    const attachment = await shot.upload(file);
-    if (attachment && !signal.aborted) patch({ screenshot_attachment_id: attachment.id });
-  }
-
   const tags = draft ? Array.from(new Set([...COMMON_MISTAKES, ...draft.mistake_tags])) : [];
+  const openShot = (index: number) => {
+    if (!trade || !draft) return;
+    onGallery(attachmentItems(draft.attachments, (i) => `${trade.symbol} · ${trade.trading_day} ${etClock(trade.opened_at)} · 第 ${i + 1} 张`), index);
+  };
 
   return <Modal open onClose={onClose} labelledBy={titleId} className="jr-drawer">
     <div className="jr-drawer-body" onPaste={(event) => {
-      if (event.defaultPrevented) return;
-      const file = pastedImage(event);
-      if (file) { event.preventDefault(); void attachShot(file); }
+      if (event.defaultPrevented || !draft) return;
+      const files = pastedImages(event);
+      if (files.length) { event.preventDefault(); uploads.addFiles(files); }
     }}>
       <header className="jr-drawer-head">
         <div>
@@ -167,26 +173,10 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
           </fieldset>
         </section>
 
-        <section className="jr-drawer-section" aria-label="交易截图">
-          <div className="jr-editor-bar">
-            <h2 className="jr-field-label">交易截图</h2>
-            <span className="jr-muted jr-inline"><ClipboardPaste size={14} aria-hidden="true" />在抽屉任意位置 Ctrl+V / ⌘V 粘贴截图即可替换</span>
-          </div>
-          {shot.error && <Notice tone="error" onDismiss={shot.clearError}>{shot.error}</Notice>}
-          {draft.screenshot_attachment_id
-            ? <div className="jr-shot">
-              <button type="button" className="jr-shot-btn" onClick={() => onZoom(attachmentURL(draft.screenshot_attachment_id ?? ''), `${trade.symbol} · ${trade.trading_day} 交易截图`)}>
-                <img src={attachmentURL(draft.screenshot_attachment_id)} alt={`${trade.symbol} 交易截图`} loading="lazy" decoding="async" />
-              </button>
-              <button type="button" className="jr-chip-btn" onClick={() => patch({ screenshot_attachment_id: null })}><Trash2 size={14} aria-hidden="true" />移除截图</button>
-            </div>
-            : <label className="jr-dropzone">
-              {shot.busy ? <><Loader2 className="jr-spin" size={18} aria-hidden="true" />上传中…</> : '点击选择图片，或直接 Ctrl+V 粘贴剪贴板截图'}
-              <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={(event) => {
-                const file = event.target.files?.[0]; event.target.value = ''; if (file) void attachShot(file);
-              }} />
-            </label>}
-        </section>
+        <div className="jr-drawer-section">
+          <AttachmentGalleryEditor label="交易截图" items={draft.attachments} onItemsChange={(attachments) => patch({ attachments })}
+            uploads={uploads} onOpen={openShot} />
+        </div>
 
         <section className="jr-drawer-section">
           <NoteEditor label="单笔复盘笔记" value={draft.notes_md} onChange={(notes_md) => patch({ notes_md })} rows={9} layout="split"
@@ -205,10 +195,15 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
           {trade && <button type="button" className="jr-btn jr-btn-ghost" onClick={() => onOpenDay(trade.trading_day)}>
             <CalendarDays size={15} aria-hidden="true" />跳至 {trade.trading_day} 深度复盘
           </button>}
+          {trade && <button type="button" className="jr-btn jr-btn-ghost" disabled={dirty}
+            title={dirty ? '先保存或撤销本抽屉的复盘修改，再去录入页改价格与成交腿' : '在交易录入页编辑价格、止损与分批成交腿'}
+            onClick={() => navigate('entry', { workbookId: trade.workbook_id, params: { edit: trade.id } })}>
+            <ArrowLeftRight size={15} aria-hidden="true" />去录入页编辑价格与成交腿
+          </button>}
           <span className="jr-spacer" />
           {dirty && <span className="jr-dirty">有未保存修改</span>}
           <button type="button" className="jr-btn" onClick={onClose}>关闭</button>
-          <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
+          <button type="button" className="jr-btn jr-btn-primary" disabled={!dirty || saving || uploads.pending > 0} onClick={() => void save()}>
             {saving ? <Loader2 className="jr-spin" size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}保存复盘
           </button>
         </div>

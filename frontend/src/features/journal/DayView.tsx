@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Loader2, PenLine, Save, Sparkles, Trophy, Undo2 } from 'lucide-react';
-import { api } from '../../contracts/api';
+import { api, attachmentURL } from '../../contracts/api';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
-import type { DailyReview, DailyReviewInput, Grade, TradeDetail, Unit, Workbook } from '../../contracts/types';
+import type { DailyReview, DailyReviewInput, Grade, ReferenceReview, TradeDetail, Unit, Workbook } from '../../contracts/types';
 import { dayTitle, etClock, money, numText, pctText, rText, subtractDecimals, toneClass } from './format';
+import { attachmentItems, draftsOf } from './JournalGallery';
+import type { GalleryItem } from './JournalGallery';
 import { describeError, GRADES, isAbort, RED_LINE_META, SECTIONS } from './labels';
 import type { SectionID } from './labels';
 import { ReferenceCharts, TradeTimeline } from './KeyTrades';
 import { BehaviorSection, ExecutionSection, OverviewSection, PnLSequence, ReviewSection, ScratchpadSection } from './Sections';
 import { TradeDrawer } from './TradeDrawer';
 import { GradeSeal, KindBadge, Notice } from './ui';
-import { WeekStrip } from './WeekStrip';
+import { findTradeDay, shiftWeekday, WeekStrip } from './WeekStrip';
 
 interface Props {
   workbook: Workbook;
@@ -19,6 +21,11 @@ interface Props {
   zen: boolean;
   unit: Unit;
   onZoom: (src: string, title: string) => void;
+  onGallery: (items: GalleryItem[], index: number) => void;
+  /** Deep-linked trade (`?trade=<id>`) to scroll to and expand once the day has loaded. */
+  focusTradeId: string | null;
+  /** `&drawer=1`: also open that trade's review drawer. */
+  openDrawer: boolean;
 }
 
 const inputOf = (review: DailyReview): DailyReviewInput => ({
@@ -33,8 +40,74 @@ const draftCache = new Map<string, DraftState>();
 
 function reducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
 
+/** Typing, an open dialog, or a modifier key must never be hijacked by the day-switch shortcuts. */
+function shortcutBlocked(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return true;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog')) return true;
+  return document.querySelector('dialog[open]') !== null;
+}
+
+/** One left/right-pageable set: My Review, External Review, then every trade's screenshots in entry order. */
+function dayGalleryOf(date: string, reference: ReferenceReview, trades: TradeDetail[]) {
+  const items: GalleryItem[] = [];
+  if (reference.my_chart_attachment_id) items.push({ key: 'my', src: attachmentURL(reference.my_chart_attachment_id), title: `${date} · My Review`, badge: 'MY REVIEW' });
+  if (reference.ref_chart_attachment_id) {
+    items.push({ key: 'ref', src: attachmentURL(reference.ref_chart_attachment_id), title: `${date} · ${reference.ref_source_title || 'External Review'}`, badge: 'EXTERNAL' });
+  }
+  [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at)).forEach((trade, order) => {
+    items.push(...attachmentItems(draftsOf(trade.attachments), (position) => `第 ${order + 1} 笔 · ${trade.symbol} ${etClock(trade.opened_at)} · 第 ${position + 1} 张`, `${trade.id}:`));
+  });
+  return items;
+}
+
+type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string };
+
+/**
+ * Keyboard day switching for the day review: [ / ] previous / next weekday, Shift+[ / Shift+] ({ / })
+ * the nearest day with trades. Also backs the week strip's quick-jump buttons.
+ */
+function useDayNavigation(workbookId: string, date: string, onPickDate: (day: string) => void, onNotice: (notice: DayNotice) => void) {
+  const lifetime = useEditorLifetime();
+  const [jumping, setJumping] = useState(false);
+  const busy = useRef(false);
+
+  const jumpToTradeDay = useCallback(async (direction: -1 | 1) => {
+    const signal = lifetime.current;
+    if (busy.current || !signal || signal.aborted) return;
+    busy.current = true;
+    setJumping(true);
+    try {
+      const day = await findTradeDay(workbookId, date, direction, signal);
+      if (signal.aborted) return;
+      if (day) onPickDate(day);
+      else onNotice({ tone: 'info', text: `${direction < 0 ? '往前' : '往后'} 24 个月内没有有交易的日子。` });
+    } catch (reason) {
+      if (!signal.aborted && !isAbort(reason)) onNotice({ tone: 'error', text: describeError(reason, '查找有交易的日子') });
+    } finally {
+      busy.current = false;
+      if (!signal.aborted) setJumping(false);
+    }
+  }, [lifetime, workbookId, date, onPickDate, onNotice]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (shortcutBlocked(event)) return;
+      const step = ({ '[': -1, ']': 1, '{': -1, '}': 1 } as Record<string, -1 | 1>)[event.key];
+      if (step === undefined) return;
+      event.preventDefault();
+      if (event.key === '{' || event.key === '}') void jumpToTradeDay(step);
+      else onPickDate(shiftWeekday(date, step));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [date, onPickDate, jumpToTradeDay]);
+
+  return { jumping, jumpToTradeDay };
+}
+
 /** Mode 2: one trading day, six chapters. */
-export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props) {
+export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGallery, focusTradeId, openDrawer }: Props) {
   const key = `${workbook.id}:${date}`;
   const lifetime = useEditorLifetime();
   const [review, setReview] = useState<DailyReview | null>(null);
@@ -157,8 +230,27 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
     requestAnimationFrame(() => setFocusTrade(id));
   }, []);
 
+  // Deep link: once this day's trades are known, expand and scroll to the linked trade (once).
+  const consumedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!review || !focusTradeId || consumedLink.current === focusTradeId) return;
+    if (!review.trades.some((trade) => trade.id === focusTradeId)) return;
+    consumedLink.current = focusTradeId;
+    openTradeInTimeline(focusTradeId);
+    if (openDrawer) setDrawerId(focusTradeId);
+  }, [review, focusTradeId, openDrawer, openTradeInTimeline]);
+
+  const { jumping, jumpToTradeDay } = useDayNavigation(workbook.id, date, onPickDate, setNotice);
+
+  const dayGallery = useMemo(() => draft && review ? dayGalleryOf(date, draft.reference, review.trades) : [], [date, draft, review]);
+  const openGalleryAt = useCallback((itemKey: string) => {
+    const index = dayGallery.findIndex((item) => item.key === itemKey);
+    if (index >= 0) onGallery(dayGallery, index);
+  }, [dayGallery, onGallery]);
+
   return <div className="jr-day">
-    <WeekStrip workbookId={workbook.id} date={date} onPick={onPickDate} zen={zen} unit={unit} revision={revision} />
+    <WeekStrip workbookId={workbook.id} date={date} onPick={onPickDate} onJump={(direction) => void jumpToTradeDay(direction)} jumping={jumping}
+      zen={zen} unit={unit} revision={revision} />
     {loading && !review && <p className="jr-muted jr-inline"><Loader2 className="jr-spin" size={16} aria-hidden="true" />正在读取 {date} 复盘…</p>}
     {error && <Notice tone="error">{error} <button type="button" className="jr-link" onClick={() => setRevision((v) => v + 1)}>重试</button></Notice>}
     {review && draft && <>
@@ -174,9 +266,13 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
           switch (id) {
             case 'overview': return <OverviewSection overview={draft.overview} onChange={(value) => patch('overview', value)} review={review} zen={zen} />;
             case 'key-trades': return <>
-              <ReferenceCharts reference={draft.reference} onChange={(value) => patch('reference', value)} day={date} onZoom={onZoom} />
+              <ReferenceCharts reference={draft.reference} onChange={(value) => patch('reference', value)} day={date} onZoomChart={openGalleryAt} />
               <h3 className="jr-h3 jr-gap">当日逐笔交易时间线</h3>
-              <TradeTimeline trades={review.trades} zen={zen} redLines={review.discipline.red_lines} focusId={focusTrade} onOpenTrade={setDrawerId} />
+              <TradeTimeline trades={review.trades} zen={zen} redLines={review.discipline.red_lines} focusId={focusTrade} onOpenTrade={setDrawerId}
+                onOpenAttachment={(tradeId, index) => {
+                  const attachment = review.trades.find((trade) => trade.id === tradeId)?.attachments[index];
+                  if (attachment) openGalleryAt(`${tradeId}:${attachment.attachment_id}`);
+                }} />
             </>;
             case 'execution': return <ExecutionSection execution={draft.execution} onChange={(value) => patch('execution', value)} review={review} onFocusTrade={openTradeInTimeline} />;
             case 'behavior': return <BehaviorSection review={review} zen={zen} />;
@@ -195,7 +291,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom }: Props
     </>}
     {drawerId && <TradeDrawer key={drawerId} tradeId={drawerId} zen={zen} onClose={() => setDrawerId(null)}
       onSaved={(trade: TradeDetail) => setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === trade.id ? { ...trade, executions: entry.executions } : entry) } : current)}
-      onOpenDay={(day) => { setDrawerId(null); onPickDate(day); }} onZoom={onZoom} />}
+      onOpenDay={(day) => { setDrawerId(null); onPickDate(day); }} onZoom={onZoom} onGallery={onGallery} />}
   </div>;
 }
 

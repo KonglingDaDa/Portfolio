@@ -1,17 +1,38 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun } from 'lucide-react';
+import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from 'lucide-react';
 import { useAppShell } from './AppShellContext';
+import { CommandPalette } from './CommandPalette';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
+import type { PageID } from './navigation';
 import { QuantPulse } from './QuantPulse';
+import './shell.css';
+
+const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+
+/**
+ * Which global controls actually drive the current page. Controls a page ignores are not rendered,
+ * so the topbar never shows a filter that silently does nothing.
+ */
+function topbarScope(page: PageID) {
+  const intraday = !page.startsWith('stocks-') && page !== 'settings';
+  return {
+    workbook: intraday,
+    unit: intraday,
+    month: page === 'statistics' || page === 'analytics',
+    date: page === 'journal',
+  };
+}
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { page, prefs, prefsReady, savingPrefs, updatePrefs, workbooks, workbookId, setWorkbookId,
     date, setDate, month, setMonth, focusMode, setFocusMode, error, retry } = useAppShell();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const current = allPages.find((item) => item.id === page) ?? intradayPages[0];
   const section = page === 'settings' ? '工作区' : page.startsWith('stocks-') ? '股票投资' : '日内交易';
   const controlsDisabled = !prefsReady || savingPrefs;
+  const scope = topbarScope(page);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -19,6 +40,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'Backslash') {
         event.preventDefault();
         setFocusMode(!focusMode);
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
       }
     }
     window.addEventListener('keydown', shortcut);
@@ -69,17 +94,22 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </nav>
           </div>
           <div className="toolbar" aria-label="全局视图设置">
-            <select className="workbook-control" aria-label="工作表" value={workbookId ?? ''} onChange={(event) => setWorkbookId(event.target.value || null)}>
+            <button type="button" className="shell-cmdk" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
+              aria-label="命令面板：跳转页面、切换模式、日期直达与搜索交易" onClick={() => setPaletteOpen(true)}>
+              <Search size={15} aria-hidden="true" /><span className="shell-cmdk-text">搜索 / 跳转</span>
+              <kbd aria-hidden="true">{isApple ? '⌘' : 'Ctrl'} K</kbd>
+            </button>
+            {scope.workbook && <select className="workbook-control" aria-label="工作表" value={workbookId ?? ''} onChange={(event) => setWorkbookId(event.target.value || null)}>
               <option value="">全部实盘合并</option>
               {workbooks.filter((book) => !book.is_archived).map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
-            </select>
-            <div className="track-control" role="group" aria-label="计价单位">
+            </select>}
+            {scope.unit && <div className="track-control" role="group" aria-label="计价单位">
               {(['R', '$'] as const).map((unit) => <button key={unit} type="button" aria-pressed={prefs.unit === unit}
                 disabled={controlsDisabled} onClick={() => { if (unit !== prefs.unit) void updatePrefs({ unit }); }}>{unit}</button>)}
-            </div>
-            <input type="month" aria-label="月份" title="月份（YYYY-MM）" placeholder="YYYY-MM" value={month} onChange={(event) => setMonth(event.target.value)} />
-            <input type="date" aria-label="日期" title="日期" value={date} onChange={(event) => setDate(event.target.value)} />
-            <button className="icon-button" type="button" aria-label="专注模式" title="专注模式" aria-controls="sidebar"
+            </div>}
+            {scope.month && <input type="month" aria-label="月份" title="月份（YYYY-MM）" placeholder="YYYY-MM" value={month} onChange={(event) => setMonth(event.target.value)} />}
+            {scope.date && <input type="date" aria-label="日期" title="日期" value={date} onChange={(event) => setDate(event.target.value)} />}
+            <button className="icon-button" type="button" aria-label="专注模式" title="专注模式（Ctrl+Shift+\）" aria-controls="sidebar"
               aria-pressed={focusMode} onClick={() => setFocusMode(!focusMode)}>
               {focusMode ? <PanelLeftOpen size={17} aria-hidden="true" /> : <PanelLeftClose size={17} aria-hidden="true" />}
             </button>
@@ -98,6 +128,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         {error && <div className="load-error" role="status">{error}<button type="button" onClick={retry} disabled={savingPrefs}>重试</button></div>}
         <main id="page-content" tabIndex={-1} className="page-content">{children}</main>
       </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

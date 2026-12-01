@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpenText, ChevronDown, ChevronUp, ExternalLink, ImagePlus, Languages, Loader2, Maximize2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { BookOpenText, ChevronDown, ChevronUp, ExternalLink, ImageIcon, ImagePlus, Languages, Loader2, Maximize2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { AsciiStandby } from '../../components/ascii/AsciiStandby';
 import { api, attachmentURL } from '../../contracts/api';
 import type { RedLineResult, ReferenceReview, TradeDetail } from '../../contracts/types';
 import { addDecimals, durationText, etClock, minutesBetween, money, numText, rText, toneClass } from './format';
+import { AttachmentStrip, attachmentItems, draftsOf } from './JournalGallery';
 import { describeError } from './labels';
 import { Markdown } from './Markdown';
-import { pastedImage, useAttachmentUpload } from './paste';
+import { IMAGE_ACCEPT, pastedImage, useAttachmentUpload } from './paste';
 import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { positionStory } from './tradeMath';
 import { AdherencePill, CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
@@ -48,7 +49,7 @@ function ChartSlot({ label, attachmentId, onChange, onZoom, compact = false }: C
           <span className="jr-dropzone-text"><ImagePlus size={18} aria-hidden="true" />点击上传，或选中此框后 Ctrl+V / ⌘V 粘贴{label}</span>
         </>}
       </button>}
-    <input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden
+    <input ref={input} type="file" accept={IMAGE_ACCEPT} hidden
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void attach(file); }} />
     {error && <Notice tone="error" onDismiss={clearError}>{error}</Notice>}
   </div>;
@@ -59,8 +60,8 @@ type Lang = 'zh' | 'en' | 'both';
 function paragraphs(text: string) { return text.split(/\n\s*\n/).map((entry) => entry.trim()).filter(Boolean); }
 
 /** Reference review reader: 60% chart, 40% bilingual reading pane with AI translation. */
-function BilingualReader({ open, onClose, reference, onChange, day, onZoom }: {
-  open: boolean; onClose: () => void; reference: ReferenceReview; onChange: (next: ReferenceReview) => void; day: string; onZoom: (src: string, title: string) => void;
+function BilingualReader({ open, onClose, reference, onChange, day, onZoomChart }: {
+  open: boolean; onClose: () => void; reference: ReferenceReview; onChange: (next: ReferenceReview) => void; day: string; onZoomChart: () => void;
 }) {
   const titleId = useId();
   const [lang, setLang] = useState<Lang>('both');
@@ -101,7 +102,7 @@ function BilingualReader({ open, onClose, reference, onChange, day, onZoom }: {
       <div className="jr-reader-split">
         <div className="jr-reader-chart">
           <ChartSlot label="参考复盘图" attachmentId={reference.ref_chart_attachment_id} onChange={(id) => onChange({ ...reference, ref_chart_attachment_id: id })}
-            onZoom={() => onZoom(attachmentURL(reference.ref_chart_attachment_id ?? ''), `${day} · External Review`)} />
+            onZoom={onZoomChart} />
         </div>
         <div className="jr-reader-text">
           <div className="jr-reader-tools">
@@ -134,8 +135,9 @@ function BilingualReader({ open, onClose, reference, onChange, day, onZoom }: {
   </Modal>;
 }
 
-export function ReferenceCharts({ reference, onChange, day, onZoom }: {
-  reference: ReferenceReview; onChange: (next: ReferenceReview) => void; day: string; onZoom: (src: string, title: string) => void;
+/** The day's two reference charts. Zooming opens the day gallery (charts + every trade screenshot). */
+export function ReferenceCharts({ reference, onChange, day, onZoomChart }: {
+  reference: ReferenceReview; onChange: (next: ReferenceReview) => void; day: string; onZoomChart: (which: 'my' | 'ref') => void;
 }) {
   const [readerOpen, setReaderOpen] = useState(false);
   const hasExternal = Boolean(reference.ref_chart_attachment_id || reference.ref_english_text.trim() || reference.ref_chinese_translation.trim());
@@ -144,7 +146,7 @@ export function ReferenceCharts({ reference, onChange, day, onZoom }: {
       <figcaption><strong>My Review</strong><span className="jr-muted">我的复盘主图</span></figcaption>
       <ChartSlot label="My Review 复盘主图" attachmentId={reference.my_chart_attachment_id}
         onChange={(id) => onChange({ ...reference, my_chart_attachment_id: id })}
-        onZoom={() => onZoom(attachmentURL(reference.my_chart_attachment_id ?? ''), `${day} · My Review`)} />
+        onZoom={() => onZoomChart('my')} />
     </figure>
     {hasExternal
       ? <figure className="jr-chart-card">
@@ -169,7 +171,7 @@ export function ReferenceCharts({ reference, onChange, day, onZoom }: {
           <span className="jr-dropzone-text"><Plus size={15} aria-hidden="true" />添加外部参考复盘（BTC 标注图 / 英文解说 → AI 双语对照）</span>
         </button>
       </figure>}
-    <BilingualReader open={readerOpen} onClose={() => setReaderOpen(false)} reference={reference} onChange={onChange} day={day} onZoom={onZoom} />
+    <BilingualReader open={readerOpen} onClose={() => setReaderOpen(false)} reference={reference} onChange={onChange} day={day} onZoomChart={() => onZoomChart('ref')} />
   </div>;
 }
 
@@ -179,10 +181,12 @@ interface TimelineProps {
   redLines: RedLineResult[];
   focusId: string | null;
   onOpenTrade: (id: string) => void;
+  /** Opens the day gallery at this trade's `index`-th screenshot. */
+  onOpenAttachment: (tradeId: string, index: number) => void;
 }
 
 /** Per-trade timeline of the day with running cumulative P&L and an expandable 4-column grid. */
-export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade }: TimelineProps) {
+export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade, onOpenAttachment }: TimelineProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const maxQty = redLines.find((line) => line.key === 'max_position_qty')?.threshold ?? null;
   const ordered = [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at));
@@ -216,6 +220,7 @@ export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade }: T
               <b className="jr-tl-setup">{trade.setup_tags[0] ?? '未填 Setup'}</b>
               <span className="jr-tl-qty">{story.adds > 0 ? `${numText(story.firstQty, 4)} → ${numText(story.maxQty, 4)} 手` : `${numText(trade.total_qty, 4)} 手`}</span>
               <StylePill style={trade.trade_style} />
+              {trade.attachments.length > 0 && <span className="jr-pic-count"><ImageIcon size={13} aria-hidden="true" />{trade.attachments.length}<span className="jr-sr-only"> 张截图</span></span>}
               {violated.has(trade.id) && <span className="jr-pill jr-pill-violation"><ShieldAlert size={12} aria-hidden="true" />触发红线</span>}
             </span>
             <span className="jr-tl-sub">
@@ -232,6 +237,8 @@ export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade }: T
         </button>
         {open && <div id={panelId} className="jr-tl-panel">
           <TradeMetricsGrid trade={trade} zen={zen} />
+          <AttachmentStrip label={`第 ${index + 1} 笔交易截图`} onOpen={(position) => onOpenAttachment(trade.id, position)}
+            items={attachmentItems(draftsOf(trade.attachments), (position) => `第 ${index + 1} 笔 · ${trade.symbol} · 第 ${position + 1} 张`, `${trade.id}:`)} />
           <ScaleInWarning trade={trade} zen={zen} maxQtyThreshold={maxQty} />
           <ExecutionsTable trade={trade} zen={zen} />
           {trade.notes_md.trim() && <div className="jr-tl-notes"><Markdown source={trade.notes_md} /></div>}
