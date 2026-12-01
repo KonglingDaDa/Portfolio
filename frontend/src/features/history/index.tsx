@@ -86,23 +86,47 @@ export function HistoryPage() {
       sym: preset.symbol ?? null, batch: preset.batchId ?? null });
   }, [updateSearchParams]);
 
-  const setParams = useCallback((patch: Record<string, string | null>) => updateSearchParams(patch), [updateSearchParams]);
+  const setParams = useCallback((patch: Record<string, string | null>) => {
+    // Every local filter control drops the previous location, including chips and batch filters.
+    updateSearchParams(Object.keys(patch).some((key) => key !== 'expand') ? { expand: null, ...patch } : patch);
+  }, [updateSearchParams]);
   useEffect(() => { if (debouncedQ.trim() !== state.q) setParams({ q: debouncedQ.trim() || null }); }, [debouncedQ]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setQInput((current) => (current.trim() === state.q ? current : state.q)); }, [state.q]);
 
-  // An external expand=<id> (drill-down, back/forward) opens and scrolls to that row.
-  useEffect(() => {
-    if (state.expand && state.expand !== expanded) { setExpanded(state.expand); setScrollTo(state.expand); }
-    if (!state.expand && expanded && !rows.some((r) => r.id === expanded) && pinned?.id !== expanded) setExpanded(null);
-  }, [state.expand]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const query = useMemo(() => toHistoryFilter(state, workbookId, PAGE), [state, workbookId]);
+  // Keep both the request object and key stable when only the detail location changes.
+  const filterSearch = useMemo(() => {
+    const params = new URLSearchParams(search);
+    params.delete('expand');
+    return params.toString();
+  }, [search]);
+  const query = useMemo(() => toHistoryFilter(parseHistorySearch(filterSearch).state, workbookId, PAGE), [filterSearch, workbookId]);
   const queryKey = JSON.stringify(query);
+  const previousLocation = useRef({ queryKey, expand: state.expand });
+
+  // External navigation may change the scope and supply a new location in the same URL.
+  useEffect(() => {
+    const previous = previousLocation.current;
+    previousLocation.current = { queryKey, expand: state.expand };
+    const scopeChanged = previous.queryKey !== queryKey;
+    const targetChanged = previous.expand !== state.expand;
+    if (scopeChanged || (targetChanged && state.expand && state.expand !== expanded)) {
+      setPinned((p) => (!scopeChanged && p?.id === state.expand ? p : null));
+      reveal.current = null;
+    }
+    if (targetChanged) {
+      setExpanded(state.expand || null);
+      setScrollTo(state.expand && state.expand !== expanded ? state.expand : null);
+    } else if (scopeChanged) {
+      setExpanded(null); setScrollTo(null);
+      if (state.expand) setParams({ expand: null });
+    }
+  }, [queryKey, state.expand]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(null);
     api.getHistory({ ...query, offset: 0 }, controller.signal).then((r) => {
+      if (controller.signal.aborted) return;
       setRows(r.trades); setTotal(r.total); setHistorySummary(r.history_summary); setLoading(false);
     }, (e: unknown) => { if (!controller.signal.aborted) { setError(errorText(e)); setLoading(false); } });
     return () => controller.abort();
@@ -110,18 +134,19 @@ export function HistoryPage() {
 
   // A located trade outside the loaded page is fetched by id and shown in place (marked 定位).
   useEffect(() => {
-    if (!scrollTo || loading || rows.some((r) => r.id === scrollTo) || pinned?.id === scrollTo) return;
+    if (!scrollTo || scrollTo !== state.expand || loading || rows.some((r) => r.id === scrollTo) || pinned?.id === scrollTo) return;
     const controller = new AbortController();
     api.getHistory({ trade_id: scrollTo, limit: 1 }, controller.signal).then((r) => {
+      if (controller.signal.aborted) return;
       const found = r.trades[0];
       if (found) setPinned(found);
       else { setError(`未找到要定位的交易 ${scrollTo}，它可能已被删除。`); setScrollTo(null); }
     }, (e: unknown) => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
-  }, [scrollTo, loading, rows, pinned?.id]);
+  }, [scrollTo, state.expand, queryKey, loading, rows, pinned?.id]);
 
   useEffect(() => {
-    if (!scrollTo || loading) return;
+    if (!scrollTo || scrollTo !== state.expand || loading) return;
     const row = document.getElementById(`trade-row-${scrollTo}`);
     if (!row) return;
     row.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
@@ -327,7 +352,7 @@ export function HistoryPage() {
                 onEdit={(id) => navigate('entry', { params: { edit: id } })}
                 onFilter={applyFilter}
                 onUpdated={(t: TradeDetail) => { setRows((list) => list.map((r) => (r.id === t.id ? t : r))); setPinned((p) => (p?.id === t.id ? t : p)); setRevision((v) => v + 1); }}
-                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setPinned((p) => (p?.id === id ? null : p)); setTotal((n) => n - 1); setExpanded(null); setParams({ expand: null }); setRevision((v) => v + 1); }} />
+                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setPinned((p) => (p?.id === id ? null : p)); if (rows.some((t) => t.id === id)) setTotal((n) => n - 1); setExpanded(null); setScrollTo(null); setParams({ expand: null }); setRevision((v) => v + 1); }} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table>

@@ -42,7 +42,8 @@ export function parseHistorySearch(search: string): { state: HistoryURLState; in
 export function toHistoryFilter(state: HistoryURLState, workbookId: string | null, limit: number): HistoryFilter {
   const f: HistoryFilter = { limit };
   if (workbookId) f.workbook_id = workbookId;
-  if (workbookId === null && state.all_wb !== '1' && !state.expand && !state.trade_id && !state.batch) f.stats_only = true;
+  // Expansion only locates a detail row; it must never widen the list or summary scope.
+  if (workbookId === null && state.all_wb !== '1' && !state.trade_id && !state.batch) f.stats_only = true;
   if (state.trade_id) f.trade_id = state.trade_id;
   if (state.q) f.q = state.q;
   if (state.from) f.date_from = state.from;
