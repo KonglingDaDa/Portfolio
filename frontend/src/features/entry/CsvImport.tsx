@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
-import { Download, FileSpreadsheet, History as HistoryIcon, Loader2, RotateCcw, Upload } from 'lucide-react';
+import { Download, FileSpreadsheet, History as HistoryIcon, Loader2, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { CSVImportCommit, CSVImportInput, CSVImportPreview, CSVSourceFormat, Workbook } from '../../contracts/types';
 import { sumDecimals, toFixed } from '../statistics/shared/decimal';
@@ -36,23 +36,55 @@ MNQZ6,2026-11-24 13:05:00,SELL,1,21020.25,0.85,
 MNQZ6,2026-11-24 13:21:40,BUY,1,21031.75,0.85,止损
 `;
 
-/** First CSV record only, honoring quotes; delimiter is whichever of , \t ; yields most columns. */
-function readHeader(text: string): string[] {
-  const line = text.replace(/^\uFEFF/, '').split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
-  const split = (delim: string) => {
-    const out: string[] = [];
-    let cur = '', quoted = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') { if (quoted && line[i + 1] === '"') { cur += '"'; i++; } else quoted = !quoted; }
-      else if (ch === delim && !quoted) { out.push(cur.trim()); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur.trim());
-    return out;
-  };
-  return [',', '\t', ';'].map(split).reduce((best, cols) => (cols.length > best.length ? cols : best), [] as string[]).filter(Boolean);
+function splitRecord(line: string, delim: string): string[] {
+  const out: string[] = [];
+  let cur = '', quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') { if (quoted && line[i + 1] === '"') { cur += '"'; i++; } else quoted = !quoted; }
+    else if (ch === delim && !quoted) { out.push(cur.trim()); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
 }
+
+/**
+ * Header plus the first `sample` data records, honoring quotes. The delimiter is whichever of
+ * , \t ; yields most header columns. Parsed locally for the mapping UI and the AI sample.
+ */
+function readRows(text: string, sample: number): { header: string[]; rows: string[][] } {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
+  const first = lines[0] ?? '';
+  const delim = [',', '\t', ';'].reduce((best, d) => (splitRecord(first, d).length > splitRecord(first, best).length ? d : best), ',');
+  const header = splitRecord(first, delim);
+  const rows = lines.slice(1, 1 + sample).map((l) => splitRecord(l, delim).slice(0, header.length));
+  return { header, rows };
+}
+
+function readHeader(text: string): string[] {
+  return readRows(text, 0).header.filter(Boolean);
+}
+
+// Account-like data never leaves the browser: an account column is masked whole, and any
+// long digit run elsewhere (account / order numbers) becomes *** unless it is a timestamp.
+const accountHeader = /account|acct|账户|账号|帐户|帳戶|client|customer|user.?id|login/i;
+const longDigits = /^[A-Za-z]{0,4}[-_]?\d{6,}$/;
+const temporal = /^(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:\d{4}|\d{6})?|1\d{9}(?:\d{3})?)$/;
+function maskCell(header: string, cell: string): string {
+  if (!cell) return cell;
+  if (accountHeader.test(header)) return '***';
+  const v = cell.trim();
+  return longDigits.test(v) && !temporal.test(v) ? '***' : cell;
+}
+
+/** /ai/suggest-csv-mapping body: real header names and three masked sample rows. */
+function mappingSample(text: string) {
+  const { header, rows } = readRows(text, 3);
+  return { headers: header, sample_rows: rows.map((r) => header.map((h, i) => maskCell(h, r[i] ?? ''))) };
+}
+
+interface AIMappingNote { applied: number; dropped: string[]; warnings: string[]; zone: string | null; zenRedacted: boolean }
 
 const steps = ['选择文件', '格式与映射', '试算预览', '确认导入', '批次记录'];
 
@@ -67,7 +99,8 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<CSVImportPreview | null>(null);
   const [committed, setCommitted] = useState<CSVImportCommit | null>(null);
-  const [busy, setBusy] = useState<'preview' | 'commit' | null>(null);
+  const [busy, setBusy] = useState<'preview' | 'commit' | 'ai' | null>(null);
+  const [aiNote, setAINote] = useState<AIMappingNote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [armed, setArmed] = useState<string | null>(null);
@@ -86,6 +119,33 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
     if (f.size > 8 * 1024 * 1024) { setError('文件超过 8 MB 上限，请按日期拆分后分批导入。'); return; }
     setFile({ name: f.name, text: await f.text() });
     setMapping({});
+    setAINote(null);
+  }
+
+  async function suggestMapping() {
+    if (!file) return;
+    setBusy('ai'); setError(null); setAINote(null);
+    try {
+      const r = await api.suggestCSVMapping({ domain: 'INTRADAY', ...mappingSample(file.text) });
+      const known = new Set(mappingFields.map((f) => f.key));
+      const columns = new Set(headers);
+      const picked: Record<string, string> = {};
+      const dropped: string[] = [];
+      for (const [field, column] of Object.entries(r.column_mapping)) {
+        if (known.has(field) && columns.has(column)) picked[field] = column;
+        else dropped.push(`${field} → ${column}`);
+      }
+      const zoneOK = r.date_time_zone ? timeZones.some((z) => z.value === r.date_time_zone) : false;
+      resetResults();
+      setFormat('CUSTOM');
+      setMapping(picked);
+      if (zoneOK && r.date_time_zone) setZone(r.date_time_zone);
+      const warnings = [...r.warnings];
+      if (r.date_time_zone && !zoneOK) warnings.push(`推荐时区 ${r.date_time_zone} 不在可选列表中，请手动选择。`);
+      setAINote({ applied: Object.keys(picked).length, dropped, warnings, zone: zoneOK ? r.date_time_zone ?? null : null, zenRedacted: r.zen_redacted });
+    } catch (e) {
+      setError(`AI 表头识别失败：${errorText(e)}`);
+    } finally { setBusy(null); }
   }
 
   function input(): CSVImportInput | null {
@@ -166,6 +226,20 @@ export function CsvImport({ workbooks, defaultWorkbookId, zen, onViewBatch }: {
                 {timeZones.map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
               </select></label>
           </div>
+          {file && headers.length > 0 && <div className="ix-ai-map">
+            <button type="button" className="ix-btn ix-btn-sm ix-ai-btn" disabled={busy !== null} onClick={() => void suggestMapping()}
+              title="在本地解析表头与前 3 行（账号类长串数字先打码为 ***），交由 AI 推荐字段映射与时区">
+              {busy === 'ai' ? <Loader2 size={14} className="ix-spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}{busy === 'ai' ? '识别中…' : 'AI 智能识别表头映射'}
+            </button>
+            <small className="ix-hint">仅发送表头与前 3 行样本，账号类长数字已在本地打码。</small>
+          </div>}
+          {aiNote && <div className="ix-ai-note" role="status">
+            <b><Sparkles size={13} aria-hidden="true" />已切换到「通用 / 自定义映射」并填入 {aiNote.applied} 个字段{aiNote.zone ? ` · 时区 ${aiNote.zone}` : ''}</b>
+            {aiNote.zenRedacted && <span className="ix-tag">隐私脱敏</span>}
+            {aiNote.warnings.length > 0 && <ul>{aiNote.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+            {aiNote.dropped.length > 0 && <small className="ix-hint">已忽略无法对应的建议：{aiNote.dropped.join('，')}</small>}
+            <small className="ix-hint">请在下方「字段映射」核对后再试算预览。</small>
+          </div>}
           {format === 'CUSTOM' && file && <details className="ix-mapping" open={headers.length > 0}>
             <summary>字段映射 <em>留空 = 按常见列名自动识别{tripMode ? ' · 当前为买卖配对模式' : ''}</em></summary>
             <div className="ix-form-grid ix-form-grid-3">

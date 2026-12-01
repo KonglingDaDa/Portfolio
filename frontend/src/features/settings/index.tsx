@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { BookMarked, BriefcaseBusiness, DatabaseBackup, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { BookMarked, BrainCircuit, BriefcaseBusiness, DatabaseBackup, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { InfoTip } from '../../components/ui/InfoTip';
 import { InstrumentsPanel } from './InstrumentsPanel';
 import { RedLinesPanel } from './RedLinesPanel';
 import { PatternCardsPanel } from './PatternCardsPanel';
 import { AIPrefsPanel } from './AIPrefsPanel';
 import { BackupPanel } from './BackupPanel';
+import { MemoryKnowledgePanel } from './MemoryKnowledgePanel';
 import { StockPrefsPanel } from './StockPrefsPanel';
 import './settings.css';
 
@@ -15,6 +16,7 @@ const tabs = [
   { id: 'stocks', label: '股票组合', icon: BriefcaseBusiness, Panel: StockPrefsPanel },
   { id: 'red-lines', label: '纪律红线', icon: ShieldAlert, Panel: RedLinesPanel },
   { id: 'patterns', label: '形态卡片库', icon: BookMarked, Panel: PatternCardsPanel },
+  { id: 'memory', label: '知识库与长期记忆', icon: BrainCircuit, Panel: MemoryKnowledgePanel },
   { id: 'ai-prefs', label: 'AI 与界面偏好', icon: SlidersHorizontal, Panel: AIPrefsPanel },
   { id: 'backup', label: '备份与迁移', icon: DatabaseBackup, Panel: BackupPanel },
 ] as const;
@@ -57,7 +59,7 @@ export function SettingsPage() {
   return (
     <section className="pf-page st-page" aria-labelledby="page-title">
       <header className="pf-head">
-        <h1 id="page-title" className="st-heading">设置与数据中心<InfoTip label="设置与数据中心说明" content="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" /></h1>
+        <h1 id="page-title" className="st-heading">设置与数据中心<InfoTip label="设置与数据中心说明" content="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口（主模型 / Jev / Embedding / 白名单搜索）与界面偏好、知识库与长期记忆，以及跨 Windows ↔ Mac 的整包备份迁移。" /></h1>
       </header>
       <div className="st-tabs" role="tablist" aria-label="设置分组" onKeyDown={onKey}>
         {tabs.map((t) => {

@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { ArrowDownUp, ChevronRight, Pencil, Search } from 'lucide-react';
+import { ArrowDownUp, ChevronRight, Pencil, Search, Sparkles } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { InfoTip } from '../../components/ui/InfoTip';
 import { api } from '../../contracts/api';
-import type { HoldingPosition, HoldingStatus, StockAccount } from '../../contracts/types';
+import type { HoldingPosition, HoldingStatus, StockAccount, StockAuditResponse } from '../../contracts/types';
+import { AuditReport } from './ai/AuditReport';
+import { useAudit } from './ai/useAudit';
 import { HoldingDossier } from './HoldingDossier';
 import type { QuickKind } from './HoldingDossier';
 import { StockCommandBar, useRecordAction } from './StockCommandBar';
@@ -148,10 +150,15 @@ export function StockHoldingsPage() {
     return new Set([...seen.entries()].filter(([, n]) => n > 1).map(([s]) => s));
   }, [openRows.data, closedRows.data]);
   const rowProps = { zen, merged, dupSymbols, accountName, expanded, toggle, openWith, planWith, action, setAction, pulse, planFocus, limits, classes, sparks, accounts: accounts.accounts };
+  const stockAudit = useStockAudit(accounts.selected);
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
-      <PageHead title="持仓明细" info="点击任意持仓在原地展开四宫格档案：FIFO 税批与卖出预演、止损 / 目标计划、价格买卖点、流水时间轴。加仓、减仓、记分红与改价都在行内完成。" />
+      <PageHead title="持仓明细" info="点击任意持仓在原地展开四宫格档案：FIFO 税批与卖出预演、止损 / 目标计划、价格买卖点、流水时间轴。加仓、减仓、记分红与改价都在行内完成。"
+        actions={<StockAuditTrigger audit={stockAudit} />} />
       <StockCommandBar valuation holdings={openRows.data} onRecord={record} />
+      {stockAudit.audit.state && <AuditReport title="纪律与风控盲区体检" state={stockAudit.audit.state} zen={zen} findingsTitle="仓位与计划盲区"
+        scope={`${accounts.selected ? accountName(accounts.selected) : '全部未归档账户'}${stockAudit.external ? ' · 含公开公告' : ''}`}
+        onRerun={stockAudit.audit.start} onClose={stockAudit.audit.close} />}
       {error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={() => { openRows.reload(); closedRows.reload(); }}>重试</button>}>{error}</Notice>}
       <div className={`pf-data${stale ? ' pf-stale' : ''}`} aria-busy={stale} inert={stale}>
       {openRows.data && closedRows.data && <SummaryBand rows={openRows.data} allRows={[...openRows.data, ...closedRows.data]} zen={zen} />}
@@ -180,6 +187,31 @@ export function StockHoldingsPage() {
 }
 
 const rowId = (key: string) => `holding-${key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
+/**
+ * 「纪律与风控盲区体检」: concentration, holdings without a stop/target plan, cash drift and
+ * optional public filings, scoped to the selected account. No price predictions by contract.
+ */
+function useStockAudit(accountId: string) {
+  const [external, setExternal] = useState(false);
+  const request = { ...(accountId ? { account_id: accountId } : {}), ...(external ? { use_external_search: true } : {}) };
+  const audit = useAudit(JSON.stringify(request), (signal) => api.auditStocks(request, signal),
+    (r: StockAuditResponse) => ({ summary: r.summary, findings: r.findings, sources: r.external_sources, zen_redacted: r.zen_redacted, insufficient_evidence: r.insufficient_evidence }));
+  return { external, setExternal, audit };
+}
+
+function StockAuditTrigger({ audit: { external, setExternal, audit } }: { audit: ReturnType<typeof useStockAudit> }) {
+  return (
+    <div className="pf-audit-tools">
+      <label className="pf-audit-check" title="仅通过设置中的白名单搜索抓取公开公告，并按美东收盘时间锁定上限">
+        <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />结合最新公开公告
+      </label>
+      <button type="button" className="ai-trigger" aria-expanded={audit.open} disabled={audit.state?.status === 'loading'} onClick={audit.start}>
+        <Sparkles size={14} aria-hidden="true" />{audit.state?.status === 'loading' ? '体检中…' : '纪律与风控盲区体检'}
+      </button>
+    </div>
+  );
+}
 
 interface RowCtx {
   zen: boolean; merged: boolean; dupSymbols: Set<string>; accountName: (id: string) => string; expanded: Set<string>;
