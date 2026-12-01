@@ -70,7 +70,7 @@ export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpen
             <div>MAE 最大浮亏 <b style="float:right;margin-left:12px">${escapeHTML(fmtR(p.mae_r))}</b></div>
             <div>MFE 最大浮盈 <b style="float:right;margin-left:12px">${escapeHTML(fmtR(p.mfe_r))}</b></div>
             <div>Realized <b style="float:right;margin-left:12px;color:${colorOf(p)}">${escapeHTML(fmtR(p.realized_r))}</b></div>
-            ${gaveBack(p) ? `<div style="color:${colors.warning}">⚠ 浮盈回吐</div>` : ''}<div style="color:${colors.quiet}">点击查看详情</div></div>`;
+            ${gaveBack(p) ? `<div style="color:${colors.warning}">浮盈回吐</div>` : ''}<div style="color:${colors.quiet}">点击查看详情</div></div>`;
         },
       },
       xAxis: { type: 'value', name: 'MAE 最大浮亏 (R)', nameLocation: 'middle', nameGap: 28, min: 0, max: Number(maxX.toFixed(1)),
@@ -116,7 +116,7 @@ export function MaeMfeCard({ points, loading, error, onRetry, zen, theme, onOpen
       <div className="ix-card-head">
         <div>
           <h2 id="ix-mae-title"><Crosshair size={17} aria-hidden="true" />MAE / MFE 四象限</h2>
-          <p className="ix-card-sub">横轴最大浮亏、纵轴最大浮盈（以 1R 为单位）· 绿=盈利 红=亏损 ◆=F 违纪 · 琥珀描边=浮盈大幅回吐</p>
+          <p className="ix-card-sub">横轴最大浮亏、纵轴最大浮盈（以 1R 为单位）· 绿=盈利 红=亏损 菱形=F 违纪 · 琥珀描边=浮盈大幅回吐</p>
         </div>
       </div>
       {data.length > 0 && <dl className="ix-rstats">

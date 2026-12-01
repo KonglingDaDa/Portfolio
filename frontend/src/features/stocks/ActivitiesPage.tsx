@@ -50,7 +50,7 @@ export function StockActivitiesPage() {
 
   return (
     <section className="pf-page" aria-labelledby="page-title">
-      <PageHead eyebrow="股票投资 / ACTIVITIES" title="交易数据" description="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。所有持仓与收益都由这里重放计算。"
+      <PageHead title="交易数据" description="标准化股票会计流水：以券商实收实付净额核算现金，拆股按比例无损调整批次。所有持仓与收益都由这里重放计算。"
         actions={<>
           <button type="button" className="pf-btn" onClick={() => setImporting(true)} disabled={zen || !target}><FileUp size={14} aria-hidden="true" />CSV 批量导入</button>
           <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')} disabled={zen || !target}><Plus size={14} aria-hidden="true" />手工录入股票流水</button>

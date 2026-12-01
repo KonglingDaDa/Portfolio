@@ -73,7 +73,6 @@ export function JournalPage() {
 
   return <section className="jr-page" aria-labelledby="page-title">
     <header className="page-heading jr-page-heading">
-      <p className="eyebrow">日内交易 / JOURNAL</p>
       <h1 id="page-title">复盘日志</h1>
       <p>多表格页汇总按单穿透复盘，按交易日 6 章节深度复盘；Ctrl+V 贴图，一键导出 Markdown / Notion。</p>
     </header>

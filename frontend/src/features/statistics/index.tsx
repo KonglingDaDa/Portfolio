@@ -48,7 +48,7 @@ export function StatisticsPage() {
   const chartFallback = (label: string) => <section className="ix-card" aria-label={label}><Loading label="正在加载图表…" /></section>;
   return (
     <section className="ix-page ix-stats" aria-labelledby="page-title">
-      <PageHead eyebrow="日内交易 / OVERVIEW" title="统计总览"
+      <PageHead title="统计总览"
         description={`${caption} · ${workbookId ? '当前工作表' : '全部参与统计的实盘工作表'} · 单位 ${prefs.unit}`}
         actions={<button type="button" className="ix-btn ix-btn-primary" onClick={() => navigate('entry')}><Plus size={15} aria-hidden="true" />录入新交易</button>} />
 

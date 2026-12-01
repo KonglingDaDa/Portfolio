@@ -102,7 +102,7 @@ try {
 
   // P1-04: switch dates while a stale draft is mounted; switch workbook on the same date as well.
   await open('journal', `?jview=day&date=${dayA}`);
-  const comment = page.getByRole('textbox', { name: '✎ 评级点评' });
+  const comment = page.getByRole('textbox', { name: '评级点评' });
   const pickDay = (day) => page.locator(`.jr-week [title^="${day} "]`).click();
   const draftA = 'A unsaved — must remain with workbook A and date A';
   await waitValue(comment, '');

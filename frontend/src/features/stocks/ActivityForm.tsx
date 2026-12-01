@@ -169,7 +169,7 @@ export function ActivityForm({ activity, accounts, defaultAccount, zen, onSaved,
           <small>{outflowTypes.includes(d.type) ? '填正数，按现金流出记账' : '现金流入'}</small>
         </label>}
       </div>
-      {isTrade && <div className="pf-card" style={{ padding: '.75rem .85rem', display: 'grid', gap: '.55rem' }}>
+      {isTrade && <div className="pf-sub">
         <div className="pf-inline">
           <span className="pf-section-title"><Calculator size={14} aria-hidden="true" />现金净额（net_amount）</span>
           <span className="pf-muted">自动计算 {auto ? signedMoney(auto, zen) : '—'}</span>

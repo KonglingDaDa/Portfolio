@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, Triangle } from 'lucide-react';
 import type { Last100RBar, Theme } from '../../contracts/types';
 import { cmp, div, fromInt, parseDec, sign, sumDecimals, toFixed } from './shared/decimal';
 import type { Dec } from './shared/decimal';
@@ -148,7 +148,7 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
         <div><dt>平均</dt><dd className={toneClass(stats.avg)}>{fmtR(stats.avg)}</dd></div>
         <div><dt>最大盈</dt><dd className="ix-positive">{fmtR(stats.best)}</dd></div>
         <div><dt>最大亏</dt><dd className="ix-negative">{fmtR(stats.worst)}</dd></div>
-        <div><dt>F 违纪</dt><dd className={stats.fCount ? 'ix-negative' : ''}>{stats.fCount} 单 <span className="ix-f-mark" aria-hidden="true">▼</span></dd></div>
+        <div><dt>F 违纪</dt><dd className={stats.fCount ? 'ix-negative' : ''}>{stats.fCount} 单 <span className="ix-f-mark" aria-hidden="true"><Triangle size={11} fill="currentColor" strokeWidth={0} /></span></dd></div>
       </dl>}
       {error && <ErrorBanner message={`近 R 统计读取失败：${error}`} onRetry={onRetry} />}
       {loading && !bars && <Loading />}

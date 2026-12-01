@@ -97,7 +97,7 @@ function WorkbookEditor({ state, nextOrder, onClose, onSaved }: {
   return <Modal open={state !== null} onClose={onClose} labelledBy={titleId} className="jr-modal-sm">
     <form className="jr-modal-body" onSubmit={submit}>
       <header className="jr-modal-head">
-        <div><p className="jr-eyebrow">WORKBOOK SHEET</p><h1 id={titleId}>{state?.mode === 'edit' ? '表格页设置' : '新建表格页'}</h1></div>
+        <div><h1 id={titleId}>{state?.mode === 'edit' ? '表格页设置' : '新建表格页'}</h1></div>
         <CloseButton onClick={onClose} />
       </header>
       <label className="jr-field">

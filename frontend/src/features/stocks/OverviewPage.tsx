@@ -40,7 +40,7 @@ export function StockOverviewPage() {
 
   return (
     <section className="pf-page" aria-labelledby="page-title">
-      <PageHead eyebrow="股票投资 / PORTFOLIO" title="股票总览" description="组合净值、现金水位、基准对比与仓位集中度一屏掌握。所有金额以 USD 计价。"
+      <PageHead title="股票总览" description="组合净值、现金水位、基准对比与仓位集中度一屏掌握。所有金额以 USD 计价。"
         actions={<>
           <button type="button" className="pf-btn" onClick={() => void refreshQuotes()} disabled={refreshing}>
             <RefreshCw size={14} aria-hidden="true" />{refreshing ? '正在拉取收盘价…' : '刷新公开收盘价'}
@@ -192,7 +192,7 @@ function Allocation({ items, zen, mode }: { items: StockAllocation[]; zen: boole
       <div className="pf-alloc">
         {sorted.map((a, i) => (
           <div className="pf-alloc-row" key={a.key}>
-            <span><span aria-hidden="true" style={{ color: p.series[i % p.series.length] }}>● </span>
+            <span><span aria-hidden="true" className="pf-alloc-dot" style={{ background: p.series[i % p.series.length] }} />
               {mode === 'ASSET_CLASS' || a.key === 'CASH' ? classLabels[a.key] ?? a.label : <><strong>{a.key}</strong> <span className="pf-muted">{a.label}</span></>}
               {Number(a.weight_pct) > 15 && a.key !== 'CASH' && mode === 'SYMBOL' && <AlertTriangle size={12} className="is-warn" aria-label="超过 15% 集中度阈值" style={{ marginInlineStart: '.3rem', verticalAlign: '-1px' }} />}
             </span>

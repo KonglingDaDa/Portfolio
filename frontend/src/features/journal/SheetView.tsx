@@ -147,7 +147,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
               <td className={`num ${toneClass(row.realized_r)}`}>{rText(row.realized_r)}</td>
               <td><GradeSeal grade={row.grade} /></td>
               <td>{pics ? <ImageIcon size={16} className="jr-has-pic" aria-label="含截图" /> : <span className="jr-muted">—</span>}</td>
-              <td className="jr-col-note">{note || <span className="jr-muted">—</span>}</td>
+              <td className="jr-col-note">{note ? <span className="jr-col-note-text" title={note}>{note}</span> : <span className="jr-muted">—</span>}</td>
             </tr>;
           })}
         </tbody>

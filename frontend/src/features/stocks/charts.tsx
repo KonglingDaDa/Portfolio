@@ -29,11 +29,11 @@ export function usePalette(): Palette {
       theme,
       text: v('--text'), muted: v('--muted'), quiet: v('--quiet'), border: v('--border'), surface: v('--surface'), raised: v('--raised'),
       accent: v('--accent'), positive: v('--positive'), negative: v('--negative'), warning: v('--warning'),
-      spy: dark ? '#86b7ff' : '#2a5fb0',
-      qqq: dark ? '#d1a6ff' : '#7442ad',
+      spy: dark ? '#8fb8f0' : '#2f5ea8',
+      qqq: dark ? '#bda9f5' : '#6447b8',
       series: dark
-        ? ['#6ee0aa', '#86b7ff', '#f0c483', '#d1a6ff', '#ff948a', '#7fd6e0', '#c4d17a', '#f2a7c9', '#a2b2b9']
-        : ['#176345', '#2a5fb0', '#815516', '#7442ad', '#a53832', '#1d6f7a', '#5c6b16', '#9b3d6a', '#54685d'],
+        ? ['#6cca99', '#8fb8f0', '#e3bc72', '#bda9f5', '#ef9283', '#7fd0d6', '#c3cf7d', '#eaa7c4', '#a8b6ad']
+        : ['#1e7a4e', '#2f5ea8', '#8a5a10', '#6447b8', '#a8321f', '#1d6f7a', '#5c6b16', '#9b3d6a', '#5c6a62'],
     };
   }, [theme]);
 }

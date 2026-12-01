@@ -87,7 +87,7 @@ func TestOpenMigratesAndSeedsLedger(t *testing.T) {
 		}
 	}
 	execSQL(t, database, "UPDATE instruments SET multiplier='101' WHERE symbol='GC'")
-	execSQL(t, database, `UPDATE app_settings SET value_json='"light"' WHERE key='theme'`)
+	execSQL(t, database, `UPDATE app_settings SET value_json='"dark"' WHERE key='theme'`)
 	execSQL(t, database, "DELETE FROM instruments WHERE symbol='AAPL'")
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestOpenMigratesAndSeedsLedger(t *testing.T) {
 	if err := reopened.QueryRow(`SELECT count(*),max(CASE WHEN symbol='GC' THEN multiplier END) FROM instruments`).Scan(&count, &multiplier); err != nil || count != 9 || multiplier != "101" {
 		t.Fatalf("reopening lost instrument edits: count %d, GC %s (%v)", count, multiplier, err)
 	}
-	if err := reopened.QueryRow("SELECT value_json FROM app_settings WHERE key='theme'").Scan(&theme); err != nil || theme != `"light"` {
+	if err := reopened.QueryRow("SELECT value_json FROM app_settings WHERE key='theme'").Scan(&theme); err != nil || theme != `"dark"` {
 		t.Fatalf("theme %s (%v)", theme, err)
 	}
 	if err := reopened.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != db.SchemaVersion {

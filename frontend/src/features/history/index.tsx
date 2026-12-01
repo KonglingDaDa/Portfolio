@@ -156,7 +156,7 @@ export function HistoryPage() {
 
   return (
     <section className="ix-page ix-history" aria-labelledby="page-title">
-      <PageHead eyebrow="日内交易 / HISTORY" title="交易历史"
+      <PageHead title="交易历史"
         description={`全量交易审计台 · ${workbookId ? '当前工作表' : '全部工作表（含模拟/演练）'} · 点击行展开原始成交腿`}
         actions={<button type="button" className="ix-btn" onClick={() => setDrawer(true)}><Layers size={15} aria-hidden="true" />导入批次管理</button>} />
 

@@ -38,7 +38,7 @@ func seedV1(ctx context.Context, tx *sql.Tx) error {
 		{"max_profit_drawback_pct", `{"enabled":true,"threshold":"50"}`},
 		{"max_consecutive_losses", `{"enabled":true,"threshold":"3"}`},
 		{"max_daily_trades", `{"enabled":true,"threshold":"5"}`},
-		{"theme", `"dark"`}, {"unit", `"$"`}, {"show_stocks_section", "true"}, {"zen_mode", "false"},
+		{"theme", `"light"`}, {"unit", `"$"`}, {"show_stocks_section", "true"}, {"zen_mode", "false"},
 	} {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO app_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", row[0], row[1]); err != nil {
 			return fmt.Errorf("setting %s: %w", row[0], err)

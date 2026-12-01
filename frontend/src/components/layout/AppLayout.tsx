@@ -38,7 +38,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       }}>跳到主内容</a>
       <aside id="sidebar" className={`sidebar${menuOpen ? ' is-open' : ''}`}>
         <a className="brand" href="#statistics" onClick={() => setMenuOpen(false)}>
-          <span className="brand-icon"><BarChart3 size={24} aria-hidden="true" /></span>
+          <span className="brand-icon"><BarChart3 size={22} aria-hidden="true" /></span>
           <span><strong>Portfolio</strong><small>Investment &amp; Trading</small></span>
         </a>
         <nav className="main-navigation" aria-label="主要导航">
@@ -69,7 +69,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <option value="">全部实盘合并</option>
               {workbooks.filter((book) => !book.is_archived).map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
             </select>
-            <div className="unit-control" role="group" aria-label="计价单位">
+            <div className="track-control" role="group" aria-label="计价单位">
               {(['R', '$'] as const).map((unit) => <button key={unit} type="button" aria-pressed={prefs.unit === unit}
                 disabled={controlsDisabled} onClick={() => { if (unit !== prefs.unit) void updatePrefs({ unit }); }}>{unit}</button>)}
             </div>
@@ -83,10 +83,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
               disabled={controlsDisabled} onClick={() => void updatePrefs({ zen_mode: !prefs.zen_mode })}>
               {prefs.zen_mode ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
             </button>
-            <button className="icon-button" type="button" aria-label="亮色主题" aria-pressed={prefs.theme === 'light'} title="切换深浅主题"
-              disabled={controlsDisabled} onClick={() => void updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}>
-              {prefs.theme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-            </button>
+            <div className="track-control" role="group" aria-label="界面主题">
+              <button type="button" aria-label="亮色主题" title="亮色主题" aria-pressed={prefs.theme === 'light'} disabled={controlsDisabled}
+                onClick={() => { if (prefs.theme !== 'light') void updatePrefs({ theme: 'light' }); }}><Sun size={16} aria-hidden="true" /></button>
+              <button type="button" aria-label="深色主题" title="深色主题" aria-pressed={prefs.theme === 'dark'} disabled={controlsDisabled}
+                onClick={() => { if (prefs.theme !== 'dark') void updatePrefs({ theme: 'dark' }); }}><Moon size={16} aria-hidden="true" /></button>
+            </div>
           </div>
         </header>
         {error && <div className="load-error" role="status">{error}<button type="button" onClick={retry} disabled={savingPrefs}>重试</button></div>}

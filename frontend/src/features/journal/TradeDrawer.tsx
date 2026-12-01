@@ -101,7 +101,6 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom 
     }}>
       <header className="jr-drawer-head">
         <div>
-          <p className="jr-eyebrow">TRADE REVIEW · 单笔完整复盘</p>
           <h1 id={titleId}>{trade ? <>{trade.symbol} · {dayTitle(trade.trading_day)} {etClock(trade.opened_at)}</> : '单笔复盘'}</h1>
           {trade && <div className="jr-chip-row">
             <DirectionPill direction={trade.direction} /><StylePill style={trade.trade_style} />

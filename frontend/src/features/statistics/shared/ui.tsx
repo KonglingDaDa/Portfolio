@@ -1,4 +1,4 @@
-import { AlertTriangle, Inbox, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Inbox, Loader2, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
 import { adherenceLabel, directionLabel } from './labels';
@@ -7,10 +7,10 @@ export function Segmented<T extends string | number>({ label, value, options, on
   label: string; value: T; options: readonly { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; size?: 'sm' | 'md';
 }) {
   return (
-    <div className={`ix-seg ix-seg-${size}`} role="group" aria-label={label}>
+    <fieldset className={`ix-seg ix-seg-${size}`} aria-label={label}>
       {options.map((option) => <button key={String(option.value)} type="button" aria-pressed={option.value === value}
         title={option.title} onClick={() => onChange(option.value)}>{option.label}</button>)}
-    </div>
+    </fieldset>
   );
 }
 
@@ -20,7 +20,8 @@ export function GradeBadge({ grade, size = 'md' }: { grade: Grade; size?: 'sm' |
 }
 
 export function DirectionBadge({ direction }: { direction: Direction }) {
-  return <span className={`ix-pill ix-dir-${direction.toLowerCase()}`}>{direction === 'LONG' ? '↗' : '↘'} {directionLabel[direction]}</span>;
+  const Icon = direction === 'LONG' ? ArrowUpRight : ArrowDownRight;
+  return <span className={`ix-pill ix-dir-${direction.toLowerCase()}`}><Icon size={13} aria-hidden="true" />{directionLabel[direction]}</span>;
 }
 export function StyleBadge({ style }: { style: TradeStyle }) {
   return <span className={`ix-pill ix-style-${style.toLowerCase()}`}>{style}</span>;
@@ -53,11 +54,10 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
-export function PageHead({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) {
+export function PageHead({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
   return (
     <header className="ix-head">
       <div>
-        <p className="eyebrow">{eyebrow}</p>
         <h1 id="page-title">{title}</h1>
         <p className="ix-head-desc">{description}</p>
       </div>

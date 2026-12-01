@@ -6,7 +6,7 @@ import { allPages, stockPages } from './navigation';
 import type { PageID } from './navigation';
 export { formatMoney } from './formatMoney';
 
-const defaults: AppPrefs = { theme: 'dark', unit: '$', show_stocks_section: true, zen_mode: false };
+const defaults: AppPrefs = { theme: 'light', unit: '$', show_stocks_section: true, zen_mode: false };
 const dayPattern = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
 

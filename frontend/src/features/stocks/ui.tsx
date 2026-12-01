@@ -5,11 +5,10 @@ import './stocks.css';
 
 // Shared feature primitives for the stock section and the settings center.
 
-export function PageHead({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) {
+export function PageHead({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
   return (
     <header className="pf-head">
       <div>
-        <p className="eyebrow">{eyebrow}</p>
         <h1 id="page-title">{title}</h1>
         <p>{description}</p>
       </div>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Layers3, Pencil, RefreshCw, Target } from 'lucide-react';
+import { ArrowDown, ArrowUp, Layers3, Pencil, RefreshCw, Target } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
 import type { HoldingPosition, HoldingStatus } from '../../contracts/types';
@@ -42,7 +42,7 @@ export function StockHoldingsPage() {
 
   return (
     <section className="pf-page" aria-labelledby="page-title">
-      <PageHead eyebrow="股票投资 / HOLDINGS" title="持仓明细" description="FIFO 成本批次、计划止损/目标位与离线手动改价。点击任意持仓行查看税批与计划。"
+      <PageHead title="持仓明细" description="FIFO 成本批次、计划止损/目标位与离线手动改价。点击任意持仓行查看税批与计划。"
         actions={<button type="button" className="pf-btn" onClick={holdings.reload}><RefreshCw size={14} aria-hidden="true" />重新计算</button>} />
       <AccountBar />
       <div className="pf-card">
@@ -150,7 +150,7 @@ export function StockHoldingsPage() {
 
 function Distance({ stop, target }: { stop: string | null; target: string | null }) {
   if (stop == null && target == null) return <span className="pf-muted">未设</span>;
-  return <span><span className="is-neg" title="距计划止损价">↓{pct(stop, 1)}</span> / <span className="is-pos" title="距目标价">↑{pct(target, 1)}</span></span>;
+  return <span><span className="is-neg" title="距计划止损价"><ArrowDown size={12} aria-hidden="true" className="pf-dist-icon" />{pct(stop, 1)}</span> / <span className="is-pos" title="距目标价"><ArrowUp size={12} aria-hidden="true" className="pf-dist-icon" />{pct(target, 1)}</span></span>;
 }
 
 function QuoteDialog({ holding, zen, onClose, onSaved }: { holding: HoldingPosition | null; zen: boolean; onClose: () => void; onSaved: () => void }) {

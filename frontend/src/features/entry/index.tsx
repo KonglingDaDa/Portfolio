@@ -52,7 +52,7 @@ export function EntryPage() {
 
   return (
     <section className="ix-page ix-entry-page" aria-labelledby="page-title">
-      <PageHead eyebrow="日内交易 / ENTRY" title={editing ? '编辑交易' : '交易录入'}
+      <PageHead title={editing ? '编辑交易' : '交易录入'}
         description="手工极速录单（快速 / 分批成交），或从 IBKR、TradingView、Tradovate、NinjaTrader 交割单批量导入。金额由后端定点数精算落库。" />
 
       <div className="ix-tabs" role="tablist" aria-label="录入方式" onKeyDown={onTabKey}>

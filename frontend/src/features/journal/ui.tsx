@@ -1,19 +1,19 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, X } from 'lucide-react';
 import type { Direction, Grade, PlanAdherence, TradeStyle, WorkbookKind } from '../../contracts/types';
 import { ADHERENCE_META, KIND_META } from './labels';
 
 export function GradeSeal({ grade, size = 'sm', title }: { grade: Grade; size?: 'sm' | 'lg'; title?: string }) {
   const label = grade === 'NONE' ? '—' : grade;
-  return <span className={`jr-grade jr-grade-${grade.toLowerCase()} jr-grade-${size}`} title={title ?? `评级 ${label}`}
+  return <span role="img" className={`jr-grade jr-grade-${grade.toLowerCase()} jr-grade-${size}`} title={title ?? `评级 ${label}`}
     aria-label={`评级 ${grade === 'NONE' ? '未评' : grade}`}>{label}</span>;
 }
 
 export function DirectionPill({ direction }: { direction: Direction }) {
   return direction === 'LONG'
-    ? <span className="jr-pill jr-pill-long">↗ 做多</span>
-    : <span className="jr-pill jr-pill-short">↘ 做空</span>;
+    ? <span className="jr-pill jr-pill-long"><ArrowUpRight size={13} aria-hidden="true" />做多</span>
+    : <span className="jr-pill jr-pill-short"><ArrowDownRight size={13} aria-hidden="true" />做空</span>;
 }
 
 export function StylePill({ style }: { style: TradeStyle }) {

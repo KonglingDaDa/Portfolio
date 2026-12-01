@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
-import { Scale } from 'lucide-react';
+import { AlertTriangle, Scale } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { AnalyticsDimension, TiltSummary } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
@@ -17,7 +17,7 @@ const MaeMfeCard = lazy(() => import('./MaeMfeCard').then((m) => ({ default: m.M
 function tiltMessage(tilt: TiltSummary, zen: boolean) {
   if (tilt.on_plan_trade_count + tilt.off_plan_trade_count === 0) return '尚无评级样本：录单时选择计划遵守度或评级即可看到对比。';
   const offTone = tone(tilt.off_plan_pnl);
-  if (offTone === 'positive') return '⚠ 违纪交易本期净盈利——运气会强化坏习惯，复盘时仍应按违规处理。';
+  if (offTone === 'positive') return '违纪交易本期净盈利——运气会强化坏习惯，复盘时仍应按违规处理。';
   if (offTone === 'negative') return `若这些违纪单不做，本区间可少亏 ${fmtUnit(tilt.tilt_cost, tilt.unit, zen).replace('+', '')}。`;
   return '本区间违纪交易盈亏持平。';
 }
@@ -44,7 +44,7 @@ function TiltBanner({ tilt, zen }: { tilt: TiltSummary; zen: boolean }) {
           <div className="ix-tilt-bar" role="img" aria-label={`守纪与违纪盈亏绝对值占比 ${share.toFixed(0)}% 比 ${(100 - share).toFixed(0)}%`}>
             <span className="is-on" style={{ inlineSize: `${share}%` }} /><span className="is-off" style={{ inlineSize: `${100 - share}%` }} />
           </div>
-          <p className="ix-quiet">{tiltMessage(tilt, zen)}</p>
+          <p className={`ix-quiet ix-tilt-msg${tone(tilt.off_plan_pnl) === 'positive' ? ' is-warn' : ''}`}>{tone(tilt.off_plan_pnl) === 'positive' && <AlertTriangle size={14} aria-hidden="true" />}{tiltMessage(tilt, zen)}</p>
         </div>
         <div className="ix-tilt-side ix-tilt-off">
           <span>违纪 / 没按计划 · {tilt.off_plan_trade_count} 笔</span>
@@ -68,7 +68,7 @@ export function AnalyticsPage() {
 
   return (
     <section className="ix-page ix-analytics" aria-labelledby="page-title">
-      <PageHead eyebrow="日内交易 / ANALYTICS" title="深度分析"
+      <PageHead title="深度分析"
         description={`${rangeCaption(filter.range, month)} · 违纪代价、维度交叉与 MAE/MFE 诊断 · 单位 ${prefs.unit}`} />
       <IntradayFilterBar state={filter} onChange={setFilter} instruments={instruments.data} />
       {tilt.error && <ErrorBanner message={`违纪统计读取失败：${tilt.error}`} onRetry={tilt.reload} />}

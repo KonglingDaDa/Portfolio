@@ -43,8 +43,11 @@ function inline(text: string, key: string, onImage?: (src: string, alt: string) 
   return out;
 }
 
+const headingTags = ['h3', 'h4', 'h5'] as const;
+
 export function Markdown({ source, onImage }: { source: string; onImage?: (src: string, alt: string) => void }) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  const minHeading = Math.min(4, ...lines.map((entry) => /^(#{1,4})\s/.exec(entry)?.[1]?.length ?? 4));
   const blocks: ReactNode[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -63,7 +66,10 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
     if (heading) {
       const level = heading[1]?.length ?? 1;
       const content = inline(heading[2] ?? '', key, onImage);
-      blocks.push(level <= 1 ? <h3 key={key}>{content}</h3> : level === 2 ? <h4 key={key}>{content}</h4> : <h5 key={key}>{content}</h5>);
+      // Rank headings relative to the shallowest one in the note, so the outline never skips a level.
+      const rank = level - minHeading;
+      const Tag = headingTags[Math.min(Math.max(rank, 0), 2)] ?? 'h5';
+      blocks.push(<Tag key={key}>{content}</Tag>);
       i += 1;
       continue;
     }
@@ -74,7 +80,7 @@ export function Markdown({ source, onImage }: { source: string; onImage?: (src: 
         const text = (lines[i] ?? '').replace(/^\s*([-*]|\d+\.)\s+/, '');
         const task = /^\[( |x|X)\]\s+(.*)$/.exec(text);
         items.push(<li key={`${key}-${i}`}>{task
-          ? <><span aria-hidden="true">{task[1] === ' ' ? '☐ ' : '☑ '}</span>{inline(task[2] ?? '', `${key}-${i}`, onImage)}</>
+          ? <><input type="checkbox" className="jr-md-task" checked={task[1] !== ' '} readOnly disabled aria-label={task[1] === ' ' ? '未完成' : '已完成'} />{inline(task[2] ?? '', `${key}-${i}`, onImage)}</>
           : inline(text, `${key}-${i}`, onImage)}</li>);
         i += 1;
       }

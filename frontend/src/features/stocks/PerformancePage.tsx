@@ -37,7 +37,7 @@ export function StockPerformancePage() {
   const a = data?.attribution;
   return (
     <section className="pf-page" aria-labelledby="page-title">
-      <PageHead eyebrow="股票投资 / PERFORMANCE" title="收益分析" description="TWR 剔除出入金衡量选股能力，IRR 反映资金时点的真实回报；归因拆解净值从哪里来。"
+      <PageHead title="收益分析" description="TWR 剔除出入金衡量选股能力，IRR 反映资金时点的真实回报；归因拆解净值从哪里来。"
         actions={<Segmented label="统计区间" value={range} onChange={setRange} options={ranges} />} />
       <AccountBar />
       {perf.error && <Notice tone="error" title="收益分析加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={perf.reload}>重试</button>}>{perf.error}</Notice>}
@@ -175,8 +175,9 @@ function heatColor(p: Palette, value: number | null): { background: string; colo
   if (value == null) return undefined;
   const intensity = Math.min(Math.abs(value) / 8, 1);
   const base = value >= 0 ? p.positive : p.negative;
-  const alpha = Math.round((0.14 + intensity * 0.6) * 100);
-  return { background: `color-mix(in srgb, ${base} ${alpha}%, transparent)`, color: intensity > .6 ? p.surface : p.text };
+  // Tint stays light enough that body text keeps ≥4.5:1 contrast at every intensity, in both themes.
+  const alpha = Math.round((0.12 + intensity * 0.33) * 100);
+  return { background: `color-mix(in srgb, ${base} ${alpha}%, transparent)`, color: p.text };
 }
 
 function MonthlyHeatmap({ months }: { months: StockMonthlyReturn[] }) {

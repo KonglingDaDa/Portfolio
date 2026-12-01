@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookMarked, Check, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BookMarked, Check, ChevronsRight, Gauge, Pencil, Plus, Quote, Search, Trash2, TrendingUp, X } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type {
   DailyConclusion, DailyExecution, DailyOverview, DailyReview, ExecutionNote, Lesson, MarketPhase, PatternCard, TradeDetail, Unit,
@@ -110,7 +110,7 @@ export function OverviewSection({ overview, onChange, review, zen }: {
   return <>
     <div className="jr-overview">
       <div className="jr-summary-card">
-        <label className="jr-field-label" htmlFor="jr-exec-summary">Executive Summary · 一句话总结</label>
+        <label className="jr-field-label jr-summary-label" htmlFor="jr-exec-summary"><Quote size={15} aria-hidden="true" />Executive Summary · 一句话总结</label>
         <textarea id="jr-exec-summary" className="jr-quote" rows={5} value={overview.executive_summary}
           placeholder="今天做对了什么、错在哪里、下个交易日第一条执行规则是什么。"
           onChange={(event) => onChange({ ...overview, executive_summary: event.target.value })} />
@@ -118,17 +118,17 @@ export function OverviewSection({ overview, onChange, review, zen }: {
       </div>
       <div className="jr-diag-cards">
         <article className="jr-diag jr-diag-edge">
-          <header><span className="jr-diag-tag">EDGE</span><span>今天的优势</span></header>
+          <header><TrendingUp size={15} aria-hidden="true" /><span className="jr-diag-tag">EDGE</span><span>今天的优势</span></header>
           <textarea aria-label="EDGE 今天的优势" rows={3} value={overview.edge_note} placeholder={best ? `${best.setup_tags[0] ?? best.symbol} · ${money(best.net_pnl, zen, true)}` : '最有效的 Setup / 行为'}
             onChange={(event) => onChange({ ...overview, edge_note: event.target.value })} />
         </article>
         <article className="jr-diag jr-diag-danger">
-          <header><span className="jr-diag-tag">DANGER</span><span>今天的风险</span></header>
+          <header><AlertTriangle size={15} aria-hidden="true" /><span className="jr-diag-tag">DANGER</span><span>今天的风险</span></header>
           <textarea aria-label="DANGER 今天的风险" rows={3} value={overview.danger_note} placeholder="暂无明确发现"
             onChange={(event) => onChange({ ...overview, danger_note: event.target.value })} />
         </article>
         <article className="jr-diag jr-diag-exec">
-          <header><span className="jr-diag-tag">EXECUTION</span><span>执行质量</span></header>
+          <header><Gauge size={15} aria-hidden="true" /><span className="jr-diag-tag">EXECUTION</span><span>执行质量</span></header>
           <p className="jr-diag-line"><GradeSeal grade={overview.daily_grade === 'NONE' ? review.discipline.suggested_grade : overview.daily_grade} />
             <span>A {dist.a} · B {dist.b} · C {dist.c} · F {dist.f}{dist.none ? ` · 未评 ${dist.none}` : ''}</span></p>
           <p className="jr-diag-line"><span>红线合规率 {pctText(review.discipline.compliance_rate, 0)}</span></p>
@@ -190,7 +190,7 @@ export function ExecutionSection({ execution, onChange, review, onFocusTrade }: 
           <div className="jr-note-top">
             <input aria-label={`评语 ${index + 1} 维度`} className="jr-note-cat" value={note.category} placeholder="维度（如 出场与利润保护）" onChange={(e) => setNote(index, { ...note, category: e.target.value })} />
             <TradeSelect trades={review.trades} label={`评语 ${index + 1} 关联交易`} value={note.trade_id} onChange={(id) => setNote(index, withTrade(note, id))} />
-            {note.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(note.trade_id ?? '')}>{tradeLabel(review.trades, note.trade_id) ?? '交易'} →</button>}
+            {note.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(note.trade_id ?? '')}>{tradeLabel(review.trades, note.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
             <button type="button" className="jr-icon-btn" aria-label={`删除评语 ${index + 1}`} onClick={() => onChange({ notes: execution.notes.filter((_, i) => i !== index) })}><Trash2 size={14} aria-hidden="true" /></button>
           </div>
           <textarea aria-label={`评语 ${index + 1} 内容`} className="jr-textarea" rows={2} value={note.comment} onChange={(e) => setNote(index, { ...note, comment: e.target.value })} />
@@ -208,12 +208,12 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
   const recurrences = [...review.discipline.mistake_recurrences].sort((a, b) => b.days_with_mistake - a.days_with_mistake);
   return <>
     <div className="jr-behavior">
-      <article className="jr-card">
+      <article className="jr-panel">
         <h3 className="jr-h3">当日错误标签</h3>
         {counts.size === 0 ? <p className="jr-ok-line"><Check size={15} aria-hidden="true" />今天没有勾选错误标签。</p>
           : <ul className="jr-mistakes">{[...counts].sort((a, b) => b[1] - a[1]).map(([tag, count]) => <li key={tag}><span>{tag}</span><b>{count} 笔</b></li>)}</ul>}
       </article>
-      <article className="jr-card">
+      <article className="jr-panel">
         <h3 className="jr-h3">近 10 个交易日复发 · Mistake Recurrences</h3>
         {recurrences.length === 0 ? <p className="jr-muted">近 10 个交易日没有错误标签记录。</p>
           : <ul className="jr-recur">{recurrences.map((item) => <li key={item.tag}>
@@ -249,7 +249,7 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
             <span className="jr-gauge-fill" style={{ inlineSize: `${fill}%` }} />
             <span className="jr-gauge-warn" aria-hidden="true" />
             <span className="jr-gauge-limit" aria-hidden="true" />
-            {ratio > 150 && <span className="jr-gauge-over" aria-hidden="true">»</span>}
+            {ratio > 150 && <span className="jr-gauge-over" aria-hidden="true"><ChevronsRight size={13} strokeWidth={2.5} /></span>}
           </div>
           <p className="jr-gauge-rule">{meta.rule}{line.trade_i_ds.length > 0 && <> 触发：{line.trade_i_ds.map((id) => tradeLabel(review.trades, id) ?? id).join('、')}</>}</p>
         </li>;
@@ -334,13 +334,13 @@ export function ReviewSection({ conclusion, onChange, review, onFocusTrade }: {
         </div>
         <div className="jr-lesson-side">
           <TradeSelect trades={review.trades} label={`教训 ${index + 1} 关联交易`} value={lesson.trade_id} onChange={(id) => setLesson(index, withTrade(lesson, id))} />
-          {lesson.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(lesson.trade_id ?? '')}>{tradeLabel(review.trades, lesson.trade_id) ?? '交易'} →</button>}
+          {lesson.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(lesson.trade_id ?? '')}>{tradeLabel(review.trades, lesson.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
           <button type="button" className="jr-icon-btn" aria-label={`删除教训 ${index + 1}`} onClick={() => onChange({ ...conclusion, lessons: conclusion.lessons.filter((_, i) => i !== index) })}><Trash2 size={14} aria-hidden="true" /></button>
         </div>
       </li>)}
     </ol>
 
-    <article className="jr-card jr-patterns-card">
+    <article className="jr-panel jr-patterns-card">
       <div className="jr-subhead">
         <h3 className="jr-h3"><BookMarked size={16} aria-hidden="true" /> 标准形态 / 原书战法依据</h3>
         <span className="jr-muted">紫标 = 原书明确观点（书名 · 章节 · 印刷页 / PDF 页）；灰标 = 个人实战推论</span>

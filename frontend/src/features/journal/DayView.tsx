@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Loader2, Save, Sparkles, Trophy, Undo2 } from 'lucide-react';
+import { ArrowRight, Loader2, PenLine, Save, Sparkles, Trophy, Undo2 } from 'lucide-react';
 import { api } from '../../contracts/api';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import type { DailyReview, DailyReviewInput, Grade, TradeDetail, Unit, Workbook } from '../../contracts/types';
@@ -219,8 +219,8 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosi
   return <header className="jr-dayhead">
     <div className="jr-dayhead-title">
       <div>
-        <p className="jr-eyebrow"><KindBadge kind={workbook.kind} /> {workbook.name}</p>
         <h2 className="jr-day-title">{dayTitle(date)} <span className="jr-muted">({date.slice(0, 4)}{symbols && ` · ${symbols}`})</span></h2>
+        <p className="jr-day-book"><KindBadge kind={workbook.kind} /> {workbook.name}</p>
       </div>
       <div className="jr-dayhead-actions">
         {dirty && <span className="jr-dirty">未保存</span>}
@@ -258,11 +258,11 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, diagnosi
         <p className={`jr-best-val ${toneClass(best.net_pnl)}`}>{money(best.net_pnl, zen, true)}</p>
         <p className="jr-best-meta">{etClock(best.opened_at)} · {best.symbol} · {best.setup_tags[0] ?? best.trade_style} · {rText(best.realized_r)}</p>
         {review.trades.length > 1 && <p className="jr-best-meta">其余 {review.trades.length - 1} 笔合计 <b className={toneClass(subtractDecimals(perf.net_pnl, best.net_pnl))}>{money(subtractDecimals(perf.net_pnl, best.net_pnl), zen, true)}</b></p>}
-        <button type="button" className="jr-link" onClick={() => onFocusTrade(best.id)}>查看这笔 →</button>
+        <button type="button" className="jr-link" onClick={() => onFocusTrade(best.id)}>查看这笔<ArrowRight size={13} aria-hidden="true" /></button>
       </section>}
 
       <label className="jr-comment-card">
-        <span className="jr-field-label">✎ 评级点评</span>
+        <span className="jr-field-label jr-inline"><PenLine size={13} aria-hidden="true" />评级点评</span>
         <textarea rows={3} value={draft.overview.grade_comment} placeholder="为什么是这个评级？哪条纪律守住了 / 破了？" onChange={(event) => onComment(event.target.value)} />
       </label>
     </div>

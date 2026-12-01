@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpenText, ChevronDown, ChevronUp, ExternalLink, ImagePlus, Languages, Loader2, Maximize2, Plus, Trash2 } from 'lucide-react';
+import { BookOpenText, ChevronDown, ChevronUp, ExternalLink, ImagePlus, Languages, Loader2, Maximize2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import type { RedLineResult, ReferenceReview, TradeDetail } from '../../contracts/types';
 import { addDecimals, durationText, etClock, minutesBetween, money, numText, rText, toneClass } from './format';
@@ -88,7 +88,7 @@ function BilingualReader({ open, onClose, reference, onChange, day, onZoom }: {
   return <Modal open={open} onClose={onClose} labelledBy={titleId} className="jr-reader">
     <div className="jr-reader-body">
       <header className="jr-modal-head">
-        <div><p className="jr-eyebrow">{day} · EXTERNAL REVIEW</p><h1 id={titleId}>{reference.ref_source_title || '外部参考复盘（BTC / 盘后标注）'}</h1></div>
+        <div><h1 id={titleId}>{reference.ref_source_title || '外部参考复盘（BTC / 盘后标注）'}</h1><p className="jr-modal-sub">{day} · 外部参考复盘</p></div>
         <div className="jr-inline">
           {reference.ref_source_url && /^https?:\/\//i.test(reference.ref_source_url) && <a className="jr-chip-btn" href={reference.ref_source_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} aria-hidden="true" />官网原文</a>}
           <CloseButton onClick={onClose} />
@@ -205,6 +205,7 @@ export function TradeTimeline({ trades, zen, redLines, focusId, onOpenTrade }: T
               <b className="jr-tl-setup">{trade.setup_tags[0] ?? '未填 Setup'}</b>
               <span className="jr-tl-qty">{story.adds > 0 ? `${numText(story.firstQty, 4)} → ${numText(story.maxQty, 4)} 手` : `${numText(trade.total_qty, 4)} 手`}</span>
               <StylePill style={trade.trade_style} />
+              {violated.has(trade.id) && <span className="jr-pill jr-pill-violation"><ShieldAlert size={12} aria-hidden="true" />触发红线</span>}
             </span>
             <span className="jr-tl-sub">
               {[...trade.setup_tags.slice(1), trade.market_cycle].filter(Boolean).join(' · ') || '—'} · 持仓 {durationText(minutes)} · {trade.symbol}

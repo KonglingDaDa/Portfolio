@@ -54,7 +54,7 @@ export function SettingsPage() {
   const Panel = current.Panel;
   return (
     <section className="pf-page" aria-labelledby="page-title">
-      <PageHead eyebrow="工作区 / SETTINGS" title="设置与数据中心" description="品种规格单真源、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" />
+      <PageHead title="设置与数据中心" description="品种规格单真源、个人纪律红线、原书形态卡片、AI 接口与界面偏好，以及跨 Windows ↔ Mac 的整包备份迁移。" />
       <div className="st-tabs" role="tablist" aria-label="设置分组" onKeyDown={onKey}>
         {tabs.map((t) => {
           const Icon = t.icon;

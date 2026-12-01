@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Loader2, Plus } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Loader2, Plus } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import type { Direction, Grade, Instrument, PlanAdherence, TradeDetail, TradeInput, TradeStyle } from '../../contracts/types';
 import { quickPreview } from '../entry/preview';
@@ -98,7 +98,7 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
       if (file) { event.preventDefault(); void attachShot(file); }
     }}>
       <header className="jr-modal-head">
-        <div><p className="jr-eyebrow">QUICK ENTRY</p><h1 id={titleId}>在「{workbookName}」记一笔</h1></div>
+        <div><h1 id={titleId}>在「{workbookName}」记一笔</h1></div>
         <CloseButton onClick={onClose} />
       </header>
       <div className="jr-form-grid">
@@ -112,8 +112,8 @@ export function QuickTradeDialog({ zen, workbookId, workbookName, defaultDay, on
         </label>
         <fieldset className="jr-field"><legend className="jr-field-label">方向</legend>
           <div className="jr-seg">
-            <button type="button" aria-pressed={form.direction === 'LONG'} onClick={() => set('direction', 'LONG')}>↗ 做多</button>
-            <button type="button" aria-pressed={form.direction === 'SHORT'} onClick={() => set('direction', 'SHORT')}>↘ 做空</button>
+            <button type="button" aria-pressed={form.direction === 'LONG'} onClick={() => set('direction', 'LONG')}><ArrowUpRight size={14} aria-hidden="true" />做多</button>
+            <button type="button" aria-pressed={form.direction === 'SHORT'} onClick={() => set('direction', 'SHORT')}><ArrowDownRight size={14} aria-hidden="true" />做空</button>
           </div>
         </fieldset>
         <fieldset className="jr-field"><legend className="jr-field-label">风格</legend>
