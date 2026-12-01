@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, CircleDashed, Crosshair, Flag, Target, TimerOff } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { api } from '../../contracts/api';
-import type { HoldingPosition, StockActivity, StockAllocation, StockOverview } from '../../contracts/types';
+import type { HoldingPosition, StockActivity, StockActivityType, StockAllocation, StockOverview } from '../../contracts/types';
 import { EChart, axisBase, divergingColor, escapeHTML, labelOn, tooltipBase, usePalette } from './charts';
 import { StockCommandBar, useRecordAction } from './StockCommandBar';
 import { StockPriceRuler } from './StockPriceRuler';
@@ -37,15 +38,18 @@ export function StockOverviewPage() {
   const holdings = useLoader(`ov-h:${accounts.selected}:${rev}`, (signal) => api.getHoldings({ ...scope, status: 'OPEN' }, signal));
   const recent = useLoader(`ov-a:${accounts.selected}:${rev}`, (signal) => api.listStockActivities({ ...scope, limit: 6 }, signal));
   const data = overview.data;
+  const stale = Boolean(overview.stale || holdings.stale || recent.stale);
   const exp = useMemo(() => exposures(holdings.data ?? [], classes), [holdings.data, classes]);
   const focus = (accountId: string, symbol: string, zone?: string) => navigate('stocks-holdings', { params: { focus: `${accountId}:${symbol}${zone ? `:${zone}` : ''}` }, preserveParams: true });
 
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
-      <PageHead title="股票总览" description="30 秒晨检：资产多少、今天靠什么涨跌、是否跑赢大盘、哪些仓位临近止损或目标。所有金额以 USD 计价。" />
+      <PageHead title="股票总览" info="30 秒晨检：资产多少、今天靠什么涨跌、是否跑赢大盘、哪些仓位临近止损或目标。所有金额以 USD 计价。" />
       <StockCommandBar holdings={holdings.data} onRecord={record} />
       {overview.error && <Notice tone="error" title="总览加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={overview.reload}>重试</button>}>{overview.error}</Notice>}
       {!data && !overview.error && <div className="pf-kpis kpi-band pf-kpi-band-6">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} />)}</div>}
+      {holdings.error && <Notice tone="error" title="持仓加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={holdings.reload}>重试</button>}>{holdings.error}</Notice>}
+      <div className={`pf-data${stale ? ' pf-stale' : ''}`} aria-busy={stale} inert={stale}>
       {data && <>
         <KpiBand data={data} zen={zen} bench={limits.benchmark} />
         <StructureBars data={data} zen={zen} limits={limits} />
@@ -57,11 +61,14 @@ export function StockOverviewPage() {
       <div className="pf-grid-3">
         <MoversCard exposures={exp} zen={zen} netWorth={data?.net_worth ?? null} accountScope={accounts.selected} rangeFilter={filter} rangeKey={range.raw} rev={rev}
           onPick={(symbol) => { const e = exp.find((x) => x.symbol === symbol); if (e) focus(e.accountId, e.symbol); }} />
-        <SignalsCard holdings={holdings.data ?? []} exposures={exp} overview={data} limits={limits} onPick={focus} />
+        {holdings.data && data ? <SignalsCard holdings={holdings.data} exposures={exp} overview={data} limits={limits} onPick={focus}
+          onRecord={record} zen={zen} merged={!accounts.selected && accounts.accounts.length > 1}
+          accountName={(id) => accounts.accounts.find((a) => a.id === id)?.name ?? id} /> : !holdings.error && !overview.error ? <Skeleton label="正在加载风险与信号…" /> : null}
         <RecentCard items={recent.data?.activities ?? null} error={recent.error} zen={zen} merged={!accounts.selected}
           accountName={(id) => accounts.accounts.find((a) => a.id === id)?.name ?? id}
           onPick={(id) => navigate('stocks-activities', { params: { focus: id }, preserveParams: true })}
           onAll={() => navigate('stocks-activities', { preserveParams: true })} />
+      </div>
       </div>
     </section>
   );
@@ -87,12 +94,12 @@ function KpiBand({ data, zen, bench }: { data: StockOverview; zen: boolean; benc
   return (
     <div className="pf-kpis kpi-band pf-kpi-band-6">
       <Kpi label="总资产净值" value={money(data.net_worth, zen)} sub={data.net_worth == null ? '存在缺价持仓，暂无法估值' : <>现金 {pct(data.cash_pct, 1)} · 市值 {compactMoney(data.market_value, zen)}</>} />
-      <Kpi label={<>今日{multiDay && <span className="pf-badge pf-badge--warn">多日累计</span>}</>} value={signedMoney(data.day_pnl, zen)} valueClass={tone(data.day_pnl)}
+      <Kpi info="账户净值相对前一估值日的变动，含现金利息、费税；与仅按在仓股数计算的持仓今日变动不同。" label={<>净值日变动{multiDay && <span className="pf-badge pf-badge--warn">多日累计</span>}</>} value={signedMoney(data.day_pnl, zen)} valueClass={tone(data.day_pnl)}
         sub={<><span className={tone(data.day_pnl)}>{fpct(dayPct, 2, true)}</span> · vs {data.day_pnl_base_date ? data.day_pnl_base_date.slice(5) : '—'} 收盘</>} />
       <Kpi label="区间收益" value={signedMoney(data.total_pnl, zen)} valueClass={tone(data.total_pnl)} sub={<>TWR <b className={tone(data.twr)}>{pct(data.twr, 2, true)}</b> · 净入金 {compactMoney(data.net_deposits, zen, true)}</>} />
       <Kpi label="浮动盈亏" value={signedMoney(data.unrealized_pnl, zen)} valueClass={tone(data.unrealized_pnl)}
         sub={<>成本 {compactMoney(data.cost_basis, zen)} · <span className={tone(data.unrealized_pnl)}>{fpct(costPct, 1, true)}</span></>} />
-      <Kpi label={`vs ${bench} 超额`} value={pp(twr != null && benchRet != null ? twr - benchRet : null)} valueClass={twr != null && benchRet != null ? (twr >= benchRet ? 'is-pos' : 'is-neg') : ''}
+      <Kpi label={`vs ${bench} 超额`} info="此处为算术百分点差：组合收益率 Rp − 基准收益率 Rb，单位 pp。主图「超额」采用几何超额 (1+Rp)/(1+Rb)−1，单位 %；两者衡量口径不同。" value={`算术 ${pp(twr != null && benchRet != null ? twr - benchRet : null)}`} valueClass={twr != null && benchRet != null ? (twr >= benchRet ? 'is-pos' : 'is-neg') : ''}
         sub={<>{bench === 'SPY' ? 'QQQ' : 'SPY'} {pp(twr != null && otherRet != null ? twr - otherRet : null)} · {bench} {fpct(benchRet, 1, true)}</>} />
       <Kpi label="最大回撤" value={data.max_drawdown_pct == null ? '—' : fpct(-(num(data.max_drawdown_pct) ?? 0), 2)} valueClass="is-neg"
         sub={span ? `${span.peak.slice(5)} → ${span.trough.slice(5)}${span.recovery ? ` · ${span.recovery.slice(5)} 收复` : ' · 未收复'}` : '区间内无回撤'} />
@@ -190,14 +197,14 @@ function HeroCard({ data, zen, defaultBench, rangeLabel }: { data: StockOverview
       }
       return [
         { id: 'nw', kind: 'area', color: p.portfolio, data: points.map((pt) => ({ time: pt.date, value: num(pt.net_worth) })), format: 'money', lastValue: true },
-        { id: 'inv', kind: 'line', color: p.invested, data: points.map((pt) => ({ time: pt.date, value: num(pt.invested_capital) })), format: 'money', dashed: true, steps: true, width: 1, markers },
+        { id: 'inv', kind: 'line', color: p.quiet, data: points.map((pt) => ({ time: pt.date, value: num(pt.invested_capital) })), format: 'money', dashed: true, steps: true, width: 1, markers },
       ];
     }
     if (view === 'returns') {
       return [
         { id: 'port', kind: 'area', color: p.portfolio, data: at(derived.port), format: 'pct', lastValue: true },
-        { id: 'spy', kind: 'line', color: p.spy, data: at(derived.spy), format: 'pct', dashed: true, width: 1, lastValue: true },
-        { id: 'qqq', kind: 'line', color: p.qqq, data: at(derived.qqq), format: 'pct', dashed: true, width: 1, lastValue: true },
+        { id: 'spy', kind: 'line', color: p.quiet, data: at(derived.spy), format: 'pct', dashed: true, width: 1, lastValue: true },
+        { id: 'qqq', kind: 'line', color: p.quiet, data: at(derived.qqq), format: 'pct', dashed: true, width: 1, lastValue: true },
       ];
     }
     if (view === 'excess') {
@@ -209,7 +216,7 @@ function HeroCard({ data, zen, defaultBench, rangeLabel }: { data: StockOverview
     ] : [];
     return [
       { id: 'dd', kind: 'area', color: p.negative, fill: [p.negative + '10', p.negative + '66'], invert: true, data: points.map((pt) => ({ time: pt.date, value: num(pt.drawdown_pct) })), format: 'pct', width: 1, markers: ddMarkers, lastValue: true },
-      { id: 'bdd', kind: 'line', color: bench === 'SPY' ? p.spy : p.qqq, dashed: true, width: 1, data: at(bench === 'SPY' ? derived.spyDD : derived.qqqDD), format: 'pct' },
+      { id: 'bdd', kind: 'line', color: p.quiet, dashed: true, width: 1, data: at(bench === 'SPY' ? derived.spyDD : derived.qqqDD), format: 'pct' },
     ];
   }, [view, bench, points, derived, span, p, zen]);
 
@@ -219,23 +226,24 @@ function HeroCard({ data, zen, defaultBench, rangeLabel }: { data: StockOverview
     const idx = points.indexOf(pt);
     const item = (label: string, value: string, cls = '', swatch?: string) => <span className="pf-tl-item" key={label}>
       <em>{swatch && <i style={{ background: swatch }} aria-hidden="true" />}{label}</em><b className={cls}>{value}</b></span>;
-    const date = <span className="pf-tl-date" key="d">{pt.date}{time ? '' : ' · 最新'}</span>;
+    const date = <span className="pf-tl-date" key="d">{pt.date}{time ? '' : ' · 最新'}
+      {data.quote_as_of && data.quote_as_of < (points.at(-1)?.date ?? '') && <span> · 估值截至 {data.quote_as_of.slice(5)} 收盘</span>}</span>;
     if (view === 'networth') {
       const surplus = pt.net_worth && pt.invested_capital ? sub(pt.net_worth, pt.invested_capital) : null;
       const surplusPct = surplus && pt.invested_capital && sign(pt.invested_capital) > 0 ? ((num(surplus) ?? 0) / (num(pt.invested_capital) ?? 1)) * 100 : null;
-      return [item('净值', money(pt.net_worth, zen), '', p.portfolio), item('投入本金', money(pt.invested_capital, zen), 'is-quiet', p.invested),
+      return [item('净值', money(pt.net_worth, zen), '', p.portfolio), item('投入本金', money(pt.invested_capital, zen), 'is-quiet', p.quiet),
         item('盈余', `${signedMoney(surplus, zen)} ${fpct(surplusPct, 1, true)}`, tone(surplus)), date];
     }
     if (view === 'returns') {
-      return [item('组合', pct(pt.portfolio_return_pct, 2, true), tone(pt.portfolio_return_pct), p.portfolio), item('SPY', pct(pt.spy_return_pct, 2, true), '', p.spy),
-        item('QQQ', pct(pt.qqq_return_pct, 2, true), '', p.qqq), date];
+      return [item('组合', pct(pt.portfolio_return_pct, 2, true), tone(pt.portfolio_return_pct), p.portfolio), item('SPY', pct(pt.spy_return_pct, 2, true), '', p.quiet),
+        item('QQQ', pct(pt.qqq_return_pct, 2, true), '', p.quiet), date];
     }
     if (view === 'excess') {
       const ex = geometricExcess(derived.port[idx] ?? null, (bench === 'SPY' ? derived.spy : derived.qqq)[idx] ?? null);
       return [item(`几何超额 vs ${bench}`, fpct(ex, 2, true), ex == null ? '' : ex >= 0 ? 'is-pos' : 'is-neg'), item('组合', pct(pt.portfolio_return_pct, 2, true)), date];
     }
     const bdd = (bench === 'SPY' ? derived.spyDD : derived.qqqDD)[idx] ?? null;
-    return [item('组合回撤', pct(pt.drawdown_pct, 2), 'is-neg', p.negative), item(`${bench} 回撤`, fpct(bdd, 2), '', bench === 'SPY' ? p.spy : p.qqq),
+    return [item('组合回撤', pct(pt.drawdown_pct, 2), 'is-neg', p.negative), item(`${bench} 回撤`, fpct(bdd, 2), '', p.quiet),
       ...(span ? [item('最大回撤', `${fpct(span.depth, 2)} · ${span.peak.slice(5)}→${span.trough.slice(5)}`, 'is-neg')] : []), date];
   };
 
@@ -260,7 +268,7 @@ function HeroCard({ data, zen, defaultBench, rangeLabel }: { data: StockOverview
   return (
     <article className="pf-card hero-scope pf-hero">
       <div className="pf-card-head">
-        <div><h2>组合净值与基准</h2><p>{rangeLabel} · 悬停查看逐日数值 · 双击复位</p></div>
+        <div><h2>组合净值与基准 <InfoTip label="主图说明" content="悬停查看逐日数值，双击复位。实线面积 = 组合净值；阶梯虚线 = 投入本金（期初净值 + 累计净出入金），▲ 入金 ▼ 出金；两线之差即赚到的钱。超额视图：几何超额 = (1 + 组合) ÷ (1 + 基准) − 1，绿色在上表示跑赢。" /></h2><p>{rangeLabel}</p></div>
         <div className="pf-card-tools">
           <Segmented label="主图视角" value={view} onChange={setView} options={viewOptions} size="sm" />
           {(view === 'excess' || view === 'drawdown') && <Segmented label="对比基准" value={bench} onChange={setBench} size="sm" options={[{ value: 'SPY', label: 'SPY' }, { value: 'QQQ', label: 'QQQ' }]} />}
@@ -270,8 +278,7 @@ function HeroCard({ data, zen, defaultBench, rangeLabel }: { data: StockOverview
       {backfill.text && <Notice tone="info">{backfill.text}</Notice>}
       {points.length < 2
         ? <Empty art title="净值曲线需要至少两个估值日">先在「交易数据」录入入金与买入流水。</Empty>
-        : <StockTimeChart series={series} zen={zen} label={label} size="xl" legend={legend}
-          footnote={view === 'networth' ? '实线面积 = 组合净值；阶梯虚线 = 投入本金（期初净值 + 累计净出入金），▲ 入金 ▼ 出金；两线之差即赚到的钱。' : view === 'excess' ? '几何超额 = (1 + 组合) ÷ (1 + 基准) − 1，绿色在上表示跑赢。' : undefined} />}
+        : <StockTimeChart series={series} zen={zen} label={label} size="xl" legend={legend} />}
     </article>
   );
 }
@@ -333,7 +340,7 @@ function MapCard({ exposures: items, data, zen, onPick }: { exposures: SymbolExp
   return (
     <article className="pf-card pf-map-card">
       <div className="pf-card-head">
-        <div><h2>持仓地图</h2><p>面积 = 市值（现金 {pct(data.cash_pct, 1)} 未计入）· 颜色 = {color === 'day' ? '今日涨跌 ±3%' : '浮盈 ±30%'} · 点击直达档案</p></div>
+        <div><h2>持仓地图 <InfoTip label="持仓地图说明" content={<>面积 = 市值（现金 {pct(data.cash_pct, 1)} 未计入）；颜色 = {color === 'day' ? '今日涨跌 ±3%' : '浮盈 ±30%'}；点击直达档案。</>} /></h2></div>
         <div className="pf-card-tools">
           <Segmented label="地图视图" value={mode} onChange={setMode} size="sm" options={[{ value: 'heat', label: '热力' }, { value: 'class', label: '类别' }]} />
           {mode === 'heat' && <Segmented label="着色指标" value={color} onChange={setColor} size="sm" options={[{ value: 'day', label: '今日' }, { value: 'pnl', label: '浮盈%' }]} />}
@@ -418,9 +425,9 @@ function MoversCard({ exposures: items, zen, netWorth, accountScope, rangeFilter
   }, [rows, p, zen, mode]);
   const onEvents = useMemo(() => ({ click: (params: { name?: string }) => { if (params.name) onPick(params.name); } }), [onPick]);
   return (
-    <article className="pf-card">
+    <article className={`pf-card${mode === 'range' && perf.stale ? ' pf-stale' : ''}`} aria-busy={mode === 'range' && perf.loading} inert={mode === 'range' && perf.stale}>
       <div className="pf-card-head">
-        <div><h2>涨跌贡献榜</h2><p>{mode === 'day' ? '今日盈亏 Top / Bottom 5' : '区间总贡献（已实现 + 未实现 + 股息）'}</p></div>
+        <div><h2>涨跌贡献榜 <InfoTip label="贡献口径说明" content="今日视图显示今日盈亏 Top / Bottom 5；区间总贡献 = 已实现 + 未实现 + 股息。点击标的直达持仓档案。" /></h2><p>{mode === 'day' ? '今日 · Top / Bottom 5' : '区间 · 总贡献'}</p></div>
         <Segmented label="贡献口径" value={mode} onChange={setMode} size="sm" options={[{ value: 'day', label: '今日' }, { value: 'range', label: '区间' }]} />
       </div>
       {mode === 'range' && perf.loading && !perf.data ? <Skeleton />
@@ -431,14 +438,23 @@ function MoversCard({ exposures: items, zen, netWorth, accountScope, rangeFilter
   );
 }
 
-interface Signal { id: string; kind: 'stop' | 'target' | 'concentration' | 'stale' | 'plan'; symbol: string; accountId: string; text: ReactNode; holding: HoldingPosition | null; zone?: string }
+interface Signal { id: string; kind: 'stop' | 'target' | 'concentration' | 'stale' | 'plan' | 'move' | 'cash'; symbol: string; accountId: string; text: ReactNode; holding: HoldingPosition | null; zone?: string }
 
-function SignalsCard({ holdings, exposures: items, overview, limits, onPick }: {
+function SignalsCard({ holdings, exposures: items, overview, limits, onPick, onRecord, zen, merged, accountName }: {
   holdings: HoldingPosition[]; exposures: SymbolExposure[]; overview: StockOverview | null; limits: Thresholds; onPick: (accountId: string, symbol: string, zone?: string) => void;
+  onRecord: (type?: StockActivityType) => void; zen: boolean; merged: boolean; accountName: (id: string) => string;
 }) {
   const signals = useMemo(() => {
     const out: Signal[] = [];
     const open = holdings.filter((h) => h.status === 'OPEN');
+    const cash = num(overview?.cash_pct);
+    if (cash != null && cash < limits.cashLow) out.push({ id: 'cash', kind: 'cash', symbol: '现金', accountId: '', holding: null,
+      text: <><b className="is-warn">{fpct(cash, 1)}</b> &lt; {limits.cashLow}%</> });
+    for (const h of open) {
+      const change = num(h.day_change_pct);
+      if (change != null && Math.abs(change) >= 5) out.push({ id: `m:${holdingKey(h)}`, kind: 'move', symbol: h.symbol, accountId: h.account_id, holding: h,
+        text: <>单日异动 <b className={change >= 0 ? 'is-pos' : 'is-neg'}>{fpct(change, 1, true)}</b></> });
+    }
     for (const h of open) {
       const d = num(h.stop_distance_pct);
       if (d != null && d <= limits.stopAlert) out.push({ id: `s:${holdingKey(h)}`, kind: 'stop', symbol: h.symbol, accountId: h.account_id, holding: h, zone: 'plan', text: <>距止损 <b className="is-neg">{fpct(d, 1)}</b></> });
@@ -460,35 +476,40 @@ function SignalsCard({ holdings, exposures: items, overview, limits, onPick }: {
     }
     const seen = new Set<string>();
     for (const h of open) {
-      if (seen.has(h.symbol)) continue;
-      seen.add(h.symbol);
+      if (seen.has(holdingKey(h))) continue;
+      seen.add(holdingKey(h));
       if (!h.plan || (h.plan.stop_price == null && h.plan.target_price == null)) out.push({ id: `p:${holdingKey(h)}`, kind: 'plan', symbol: h.symbol, accountId: h.account_id, holding: h, zone: 'plan', text: <>未设止损 / 目标</> });
     }
     return out;
   }, [holdings, items, overview, limits]);
-  const icon = { stop: Crosshair, target: Target, concentration: AlertTriangle, stale: TimerOff, plan: CircleDashed };
+  const alerts = signals.filter((s) => s.kind !== 'plan');
+  const plans = signals.filter((s) => s.kind === 'plan');
+  const icon = { stop: Crosshair, target: Target, concentration: AlertTriangle, stale: TimerOff, plan: CircleDashed, move: AlertTriangle, cash: AlertTriangle };
+  const signalRow = (s: Signal) => {
+    const Icon = icon[s.kind];
+    return <li key={s.id}>
+      {s.kind === 'cash' ? <div className="pf-signal is-cash">
+        <Icon size={16} aria-hidden="true" />
+        <span className="pf-signal-text"><strong>现金</strong> {s.text}</span>
+        <button type="button" className="pf-btn pf-btn--sm" disabled={zen} title={zen ? '关闭隐私模式后可记入金' : undefined} onClick={() => onRecord('DEPOSIT')}>记入金</button>
+      </div> : <button type="button" className={`pf-signal is-${s.kind}`} onClick={() => s.accountId && onPick(s.accountId, s.symbol, s.zone)}>
+        <Icon size={16} aria-hidden="true" />
+        <span className="pf-signal-text"><strong>{s.symbol}</strong>{merged && s.accountId && <span className="pf-acct-tag">{s.kind === 'concentration' ? '合并' : accountName(s.accountId)}</span>} {s.text}</span>
+        {s.holding && (s.kind === 'stop' || s.kind === 'target') && <StockPriceRuler compact symbol={s.symbol} alertPct={limits.stopAlert}
+          input={{ stop: s.holding.plan?.stop_price ?? null, avg: s.holding.avg_cost, price: s.holding.latest_price, target: s.holding.plan?.target_price ?? null }} />}
+      </button>}
+    </li>;
+  };
   return (
     <article className="pf-card">
       <div className="pf-card-head">
-        <div><h2>风险与信号</h2><p>止损 ≤{limits.stopAlert}% · 目标 ≤{limits.targetAlert}% · 个股 &gt;{limits.concentration ?? '—'}% · 过期 · 未设计划</p></div>
-        <span className={`pf-badge${signals.length ? ' pf-badge--warn' : ''}`}>{signals.length} 条</span>
+        <div><h2>风险与信号 <InfoTip label="风险阈值说明" content={<>止损 ≤{limits.stopAlert}%；目标 ≤{limits.targetAlert}%；个股集中度 &gt;{limits.concentration ?? '—'}%，ETF &gt;{limits.etfConcentration ?? '—'}%；单日涨跌绝对值 ≥5%；现金占比 &lt;{limits.cashLow}%；行情过期或缺失。未设止损 / 目标按账户与标的独立核查，作为平静提示单独列示，不计入预警数。</>} /></h2></div>
+        <span className={`pf-badge${alerts.length ? ' pf-badge--warn' : ''}`}>{alerts.length} 条预警</span>
       </div>
-      {signals.length === 0 ? <Empty title="一切正常">没有临近止损、目标或集中度超限的仓位。</Empty> : <ul className="pf-signals">
-        {signals.slice(0, 8).map((s) => {
-          const Icon = icon[s.kind];
-          return (
-            <li key={s.id}>
-              <button type="button" className={`pf-signal is-${s.kind}`} onClick={() => s.accountId && onPick(s.accountId, s.symbol, s.zone)}>
-                <Icon size={14} aria-hidden="true" />
-                <span className="pf-signal-text"><strong>{s.symbol}</strong> {s.text}</span>
-                {s.holding && <StockPriceRuler compact symbol={s.symbol} alertPct={limits.stopAlert}
-                  input={{ stop: s.holding.plan?.stop_price ?? null, avg: s.holding.avg_cost, price: s.holding.latest_price, target: s.holding.plan?.target_price ?? null }} />}
-              </button>
-            </li>
-          );
-        })}
-      </ul>}
-      {signals.length > 8 && <p className="pf-muted">另有 {signals.length - 8} 条，前往持仓明细查看。</p>}
+      {alerts.length > 0 ? <ul className="pf-signals">{alerts.slice(0, 8).map(signalRow)}</ul>
+        : <Empty title={holdings.length ? '暂无触发预警' : '暂无持仓'}>{holdings.length ? '当前已观测数据未触发风险阈值。' : '录入持仓后检查价格、计划与集中度。'}</Empty>}
+      {alerts.length > 8 && <details className="pf-signal-more"><summary>其余预警 {alerts.length - 8}</summary><ul className="pf-signals">{alerts.slice(8).map(signalRow)}</ul></details>}
+      {plans.length > 0 && <details className="pf-signal-more"><summary>计划提示 {plans.length}</summary><ul className="pf-signals">{plans.map(signalRow)}</ul></details>}
     </article>
   );
 }
@@ -498,7 +519,7 @@ function RecentCard({ items, error, zen, merged, accountName, onPick, onAll }: {
 }) {
   return (
     <article className="pf-card">
-      <div className="pf-card-head"><div><h2>最近动态</h2><p>最新 6 条流水 · 点击定位</p></div><Flag size={15} className="pf-muted" aria-hidden="true" /></div>
+      <div className="pf-card-head"><div><h2>最近动态 <InfoTip label="最近动态说明" content="最新 6 条流水；点击定位至交易数据中的对应记录。" /></h2></div><Flag size={15} className="pf-muted" aria-hidden="true" /></div>
       {error && <Notice tone="error">{error}</Notice>}
       {!items && !error && <Skeleton />}
       {items && items.length === 0 && <Empty title="还没有流水">从「入金」开始记录。</Empty>}

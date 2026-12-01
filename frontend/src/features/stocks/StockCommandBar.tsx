@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { CalendarRange, Plus, RefreshCw, X } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { DateRangePopover } from '../../components/ui/DatePopover';
 import { api } from '../../contracts/api';
-import type { HoldingPosition, QuoteRefresh } from '../../contracts/types';
+import type { HoldingPosition, QuoteRefresh, StockActivityType } from '../../contracts/types';
 import { errorText } from './lib/format';
 import { bumpStockRevision, selectStockAccount, useLoader, useStockAccounts, useStockRevision } from './lib/hooks';
 import { rangePresets, useStockRange } from './lib/range';
@@ -58,8 +59,6 @@ export function StockCommandBar({ showRange = true, holdings, onRecord, valuatio
   const rows = holdings === undefined ? own.data : holdings;
   const telemetry = useMemo(() => (rows ? quoteTelemetry(rows) : null), [rows]);
   const [custom, setCustom] = useState(false);
-  const [from, setFrom] = useState(range.from ?? '');
-  const [to, setTo] = useState(range.to ?? '');
   const [refreshing, setRefreshing] = useState(false);
   const [result, setResult] = useState<{ ok: QuoteRefresh | null; error: string | null } | null>(null);
 
@@ -101,16 +100,12 @@ export function StockCommandBar({ showRange = true, holdings, onRecord, valuatio
           <div className="pf-seg pf-seg--sm" role="group" aria-label="统计区间">
             {rangePresets.map((key) => <button key={key} type="button" aria-pressed={range.preset === key} onClick={() => { setCustom(false); setRange(key); }}>{key}</button>)}
             <button type="button" aria-pressed={range.preset === null || custom} aria-expanded={custom} aria-label="自定义区间" title="自定义起止日期"
-              onClick={() => { setCustom((v) => !v); setFrom(range.from ?? ''); setTo(range.to ?? ''); }}><CalendarRange size={13} aria-hidden="true" /></button>
+              onClick={() => setCustom((v) => !v)}><CalendarRange size={13} aria-hidden="true" /></button>
           </div>
           {range.preset === null && !custom && <span className="pf-chip">{range.label}
             <button type="button" aria-label="清除自定义区间" onClick={() => setRange(null)}><X size={12} aria-hidden="true" /></button></span>}
-          {custom && <form className="pf-cmd-custom" onSubmit={(e) => { e.preventDefault(); if (from || to) { setRange(`${from}~${to}`); setCustom(false); } }}>
-            <input type="date" aria-label="区间起始日" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-            <span aria-hidden="true">→</span>
-            <input type="date" aria-label="区间结束日" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-            <button type="submit" className="pf-btn pf-btn--sm" disabled={!from && !to}>应用</button>
-          </form>}
+          {custom && <DateRangePopover pill from={range.from ?? ''} to={range.to ?? ''} label="自定义日期区间"
+            onChange={({ from, to }) => { setRange(from || to ? `${from}~${to}` : null); setCustom(false); }} />}
         </div>}
         {valuation && <span className="pf-cmd-valuation">估值日 <b>{telemetry?.asOf ?? '—'}</b> 收盘</span>}
         <span className="pf-cmd-spacer" />
@@ -121,7 +116,7 @@ export function StockCommandBar({ showRange = true, holdings, onRecord, valuatio
           <RefreshCw size={13} aria-hidden="true" className={refreshing ? 'pf-spin' : undefined} />{refreshing ? '拉取中…' : '刷新收盘价'}
         </button>
         {onRecord !== undefined
-          ? <button type="button" className="pf-btn pf-btn--sm pf-btn--primary" onClick={onRecord} disabled={prefs.zen_mode}><Plus size={13} aria-hidden="true" />记一笔</button>
+          ? <button type="button" className="pf-btn pf-btn--sm pf-btn--primary" onClick={() => onRecord()} disabled={prefs.zen_mode}><Plus size={13} aria-hidden="true" />记一笔</button>
           : null}
       </div>
       {result && <RefreshSummary result={result} onClose={() => setResult(null)} onManual={() => navigate('stocks-holdings')} />}
@@ -133,7 +128,7 @@ export function StockCommandBar({ showRange = true, holdings, onRecord, valuatio
 /** Navigates to the activities page with the inline entry bar open. */
 export function useRecordAction() {
   const { navigate } = useAppShell();
-  return () => navigate('stocks-activities', { params: { entry: 'new' }, preserveParams: true });
+  return (type?: StockActivityType) => navigate('stocks-activities', { params: { entry: 'new', entry_type: type ?? null }, preserveParams: true });
 }
 
 function RefreshSummary({ result, onClose, onManual }: { result: { ok: QuoteRefresh | null; error: string | null }; onClose: () => void; onManual: () => void }) {

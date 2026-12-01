@@ -3,16 +3,17 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Inbox, X, XCircle } from 'lucide-react';
 import { AsciiStandby } from '../../components/ascii/AsciiStandby';
 import { useStickyTableFit } from '../../components/ui/stickyTable';
+import { InfoTip } from '../../components/ui/InfoTip';
 import './stocks.css';
 
 // Shared feature primitives for the stock section and the settings center.
 
-export function PageHead({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
+export function PageHead({ title, description, actions, info }: { title: string; description?: string; actions?: ReactNode; info?: ReactNode }) {
   return (
     <header className="pf-head">
       <div>
-        <h1 id="page-title">{title}</h1>
-        <p>{description}</p>
+        <h1 id="page-title">{title}{info && <InfoTip content={info} label={`${title}说明`} />}</h1>
+        {description && <p>{description}</p>}
       </div>
       {actions && <div className="pf-actions">{actions}</div>}
     </header>
@@ -33,10 +34,10 @@ export function Notice({ tone, title, children, action }: { tone: Tone; title?: 
   );
 }
 
-export function Kpi({ label, value, sub, valueClass, title }: { label: ReactNode; value: ReactNode; sub?: ReactNode; valueClass?: string; title?: string | undefined }) {
+export function Kpi({ label, value, sub, valueClass, title, info }: { label: ReactNode; value: ReactNode; sub?: ReactNode; valueClass?: string; title?: string | undefined; info?: ReactNode }) {
   return (
     <article className="pf-kpi" title={title}>
-      <h2>{label}</h2>
+      <h2>{label}{info && <InfoTip content={info} />}</h2>
       <strong className={valueClass}>{value}</strong>
       {sub && <small>{sub}</small>}
     </article>
