@@ -351,6 +351,16 @@ p { text-wrap: pretty; }
   .main-navigation a[aria-current="page"], .icon-button[aria-pressed="true"], .track-control button[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
   :focus-visible { outline-color: Highlight; }
 }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: var(--scrim); }
+
 @media (prefers-reduced-motion: no-preference) {
   .sidebar, .topbar, .panel { transition: background-color 160ms ease, border-color 160ms ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

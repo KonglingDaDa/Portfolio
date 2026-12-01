@@ -64,6 +64,14 @@ export function tradeToInput(trade: TradeDetail, patch: Partial<TradeInput> = {}
   optional('mae_price', trade.mae_price);
   optional('mfe_price', trade.mfe_price);
   optional('screenshot_attachment_id', trade.screenshot_attachment_id);
+  if (Array.isArray(trade.attachments)) {
+    input.attachments = trade.attachments.map((att, index) => ({
+      attachment_id: att.attachment_id,
+      category: att.category,
+      caption: att.caption,
+      sort_order: index,
+    }));
+  }
   if (trade.is_manual_r && trade.realized_r != null) { input.is_manual_r = true; input.realized_r = trade.realized_r; }
   if (input.mode === 'EXECUTIONS') {
     input.execution_legs = trade.executions.map((leg) => ({
