@@ -34,7 +34,7 @@ SELECT EXISTS(SELECT 1 FROM workbooks WHERE id=?1),
  (SELECT count(*) FROM rules),
  COALESCE((SELECT json_object('daily_grade',daily_grade,'grade_comment',grade_comment,
   'executive_summary',executive_summary,'edge_note',edge_note,'danger_note',danger_note,
-  'market_phases',json(market_phases_json),'execution_notes',json(execution_notes_json),
+  'ref_english_text',ref_english_text,'market_phases',json(market_phases_json),'execution_notes',json(execution_notes_json),
   'what_worked',json(what_worked_json),'what_didnt',json(what_didnt_json),'lessons',json(lessons_json),
   'scratchpad',scratchpad_md)
  FROM daily_reviews WHERE workbook_id=?1 AND trading_day=?2),'null')`
@@ -181,10 +181,11 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		aiError(w, r, upstream("AI diagnosis did not match the expected JSON fields or trade IDs"))
 		return
 	}
-	// No OHLC/bar source exists in the frozen input contract. Suppress invented
-	// market phases even if a model ignores the explicit evidence instruction.
-	out.MarketPhases = nil
-	out.MarketPhasesInsufficientEvidence = true
+	if !hasPrimaryMarketEvidence(input) {
+		// Without primary reference commentary or external sources, suppress invented bar phases.
+		out.MarketPhases = nil
+		out.MarketPhasesInsufficientEvidence = true
+	}
 	out.ZenRedacted = zen
 	out.JevUsed = jevUsed
 	out.JevDegradedReason = degraded
@@ -270,4 +271,17 @@ func validDiagnosisSection(out c.DiagnoseDayResponse, ids map[string]bool, secti
 		}
 	}
 	return true
+}
+
+func hasPrimaryMarketEvidence(input []byte) bool {
+	var probe struct {
+		Review *struct {
+			RefEnglishText string `json:"ref_english_text"`
+		} `json:"review"`
+		ExternalSources []c.ExternalContextItem `json:"external_sources"`
+	}
+	if json.Unmarshal(input, &probe) != nil {
+		return false
+	}
+	return (probe.Review != nil && strings.TrimSpace(probe.Review.RefEnglishText) != "") || len(probe.ExternalSources) > 0
 }

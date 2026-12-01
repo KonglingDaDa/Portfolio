@@ -65,8 +65,13 @@ func run(ctx context.Context, addr, stateDir string, desktop bool) (err error) {
 		return errors.Join(err, listener.Close())
 	}
 	defer func() { err = errors.Join(err, database.Close()) }()
+	routerHandler, closeRouter, err := server.NewRouterWithCleanup(database, stateDir)
+	if err != nil {
+		return errors.Join(err, listener.Close())
+	}
+	defer func() { err = errors.Join(err, closeRouter()) }()
 	httpServer := &http.Server{
-		Handler:           server.NewRouter(database, stateDir),
+		Handler:           routerHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
