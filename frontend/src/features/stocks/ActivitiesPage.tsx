@@ -83,13 +83,14 @@ export function StockActivitiesPage() {
   const list = useLoader(`acts:${JSON.stringify(filter)}:${rev}`, (signal) => api.listStockActivities(filter, signal));
   const batches = useLoader(`stock-batches:${rev}`, (signal) => api.listStockImportBatches(signal));
   const target = writableAccount(accounts);
+  const listStale = Boolean(list.stale);
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const merged = !accounts.selected;
   const accountName = (id: string) => accounts.accounts.find((a) => a.id === id)?.name ?? id;
   // Deleting the last row of the last page (or any shrink of the result) must not strand the user
   // on an empty page past the end: step back to the last page that still has rows.
-  const overflow = list.data !== null && page > 0 && page * pageSize >= total;
+  const overflow = !list.loading && list.data !== null && page > 0 && page * pageSize >= total;
   useEffect(() => {
     if (overflow) setPaging({ key: baseKey, page: Math.max(0, Math.ceil(total / pageSize) - 1) });
   }, [overflow, baseKey, total]);
@@ -98,7 +99,7 @@ export function StockActivitiesPage() {
   const locate = useLoader(focusId ? `locate:${focusId}:${baseKey}:${rev}` : 'locate:none', (signal) => focusId
     ? api.listStockActivities({ ...base, limit: 0 }, signal) : Promise.resolve(null));
   useEffect(() => {
-    if (!focusId || !locate.data) return;
+    if (!focusId || locate.loading || !locate.data) return;
     const index = locate.data.activities.findIndex((a) => a.id === focusId);
     if (index < 0) {
       if (group !== 'all' || symbol || q) { setGroup('all'); setSymbol(''); setQuery(''); setQ(''); return; }
@@ -114,7 +115,7 @@ export function StockActivitiesPage() {
     updateSearchParams({ focus: null });
     window.setTimeout(() => setPulse(null), 900);
     window.setTimeout(() => document.getElementById(`act-${focusId}`)?.scrollIntoView({ block: 'center' }), 60);
-  }, [focusId, locate.data]);
+  }, [focusId, locate.data, locate.loading]);
 
   function setMode(id: string, mode: RowMode | null) {
     setRows((prev) => {
@@ -148,7 +149,7 @@ export function StockActivitiesPage() {
         {target && (zen ? <Notice tone="info">隐私模式下不显示导入内容。</Notice>
           : <ImportWizard accounts={accounts.accounts} defaultAccount={target.id} zen={zen} onClose={() => setImportOpen(false)} />)}
       </Reveal>
-      <CashBand data={list.data} zen={zen} active={group} onPick={setGroup} loading={list.loading} />
+      <CashBand data={list.data} zen={zen} active={group} onPick={setGroup} loading={list.loading} stale={listStale} />
       <div className="pf-card pf-ledger-card">
         <div className="pf-toolbar pf-toolbar--wrap" role="search" aria-label="筛选流水">
           <div className="pf-seg pf-seg--sm" role="group" aria-label="类型分组">
@@ -163,19 +164,19 @@ export function StockActivitiesPage() {
           <span className="pf-toolbar-spacer" />
           <span className="pf-muted">共 {total} 条 · {range.label}</span>
         </div>
-        {(list.data?.symbol_counts.length ?? 0) > 0 && <div className="pf-symchips" role="group" aria-label="标的快筛">
+        {(list.data?.symbol_counts.length ?? 0) > 0 && <div className={`pf-symchips${listStale ? ' pf-stale' : ''}`} role="group" aria-label="标的快筛" aria-busy={listStale} inert={listStale}>
           {list.data?.symbol_counts.map((s) => <button key={s.symbol} type="button" className="pf-chip" aria-pressed={symbol === s.symbol}
             onClick={() => setSymbol(symbol === s.symbol ? '' : s.symbol)}>{s.symbol} <span className="pf-count">{s.count}</span></button>)}
         </div>}
         {list.error && <Notice tone="error" title="流水加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={list.reload}>重试</button>}>{list.error}</Notice>}
         {list.loading && !list.data && <Skeleton />}
         {list.data && list.data.activities.length === 0 && <Empty title="没有符合条件的流水">从「入金」开始记录，再录入买入、分红与拆股。</Empty>}
-        {list.data && list.data.activities.length > 0 && <div className={list.loading && Boolean(list.data) ? 'pf-stale' : undefined} aria-busy={list.loading}>
+        {list.data && list.data.activities.length > 0 && <div className={listStale ? 'pf-stale' : undefined} aria-busy={listStale} inert={listStale}>
           <LedgerTable items={list.data.activities} zen={zen} merged={merged} accountName={accountName}
             rows={rows} setMode={setMode} pulse={pulse} accounts={accounts.accounts} defaultAccount={target?.id ?? ''}
             onFlash={(text, ok = true) => setFlash({ tone: ok ? 'ok' : 'error', text })} />
         </div>}
-        {pages > 1 && <nav className="pf-pager" aria-label="流水分页">
+        {pages > 1 && <nav className={`pf-pager${listStale ? ' pf-stale' : ''}`} aria-label="流水分页" aria-busy={listStale} inert={listStale}>
           <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
           <span className="pf-muted">第 {page + 1} / {pages} 页 · 每页 {pageSize} 条</span>
           <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
@@ -198,7 +199,7 @@ function sumCounts(data: StockActivityPage | null, types: StockActivityType[] | 
   return data.type_totals.filter((t) => !types || types.includes(t.activity_type)).reduce((n, t) => n + t.count, 0);
 }
 
-function CashBand({ data, zen, active, onPick, loading }: { data: StockActivityPage | null; zen: boolean; active: GroupID; onPick: (g: GroupID) => void; loading: boolean }) {
+function CashBand({ data, zen, active, onPick, loading, stale }: { data: StockActivityPage | null; zen: boolean; active: GroupID; onPick: (g: GroupID) => void; loading: boolean; stale: boolean }) {
   const pick = (types: StockActivityType[]) => {
     const items = (data?.type_totals ?? []).filter((t) => types.includes(t.activity_type));
     return { net: sum(items.map((t) => t.net_amount)), count: items.reduce((n, t) => n + t.count, 0) };
@@ -212,7 +213,7 @@ function CashBand({ data, zen, active, onPick, loading }: { data: StockActivityP
   ];
   const all = sum((data?.type_totals ?? []).map((t) => t.net_amount));
   return (
-    <div className={`pf-cashband${loading && Boolean(data) ? ' pf-stale' : ''}`} role="group" aria-label="现金流汇总（随筛选变化，点击筛选）" aria-busy={loading}>
+    <div className={`pf-cashband${stale ? ' pf-stale' : ''}`} role="group" aria-label="现金流汇总（随筛选变化，点击筛选）" aria-busy={loading} inert={stale}>
       {cells.map((c) => (
         <button key={c.label} type="button" aria-pressed={active === c.id} onClick={() => onPick(active === c.id ? 'all' : c.id)}>
           <span>{c.label} <small>{c.value.count} 笔</small></span>
