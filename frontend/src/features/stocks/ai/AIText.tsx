@@ -8,7 +8,9 @@ import { formatMoney } from '../../../components/layout/formatMoney';
 // outside a marker is masked too, so no amount reaches the DOM.
 
 const marker = /⟦([$R]):([^⟧]{1,48})⟧/g;
-const strayDollar = /[-−+]?(?:US)?\$\s?\d[\d,]*(?:\.\d+)?\s?[kKmMbB万亿]?|[-−+]?\d[\d,]*(?:\.\d+)?\s?(?:美元|美金|USD|usd)/g;
+// Prefix: $123 / US$123.45 / USD 123.45 / $1.2k; suffix: 123.45 USD / 123.45 美元 / 123美元 / 1.2万美元.
+// R multiples and percentages carry no currency and are never matched.
+const strayDollar = /[-−+]?(?:(?:US\s?)?\$|(?<![A-Za-z])(?:USD|usd|Usd)\s?)\s?[-−+]?\d[\d,]*(?:\.\d+)?(?:[kKmMbB](?![A-Za-z])|[万亿])?|[-−+]?\d[\d,]*(?:\.\d+)?\s?(?:[kKmMbB]|[万亿])?\s?(?:美元|美金|USD(?![A-Za-z])|usd(?![A-Za-z])|Usd(?![A-Za-z]))/g;
 const plainDecimal = /^-?\d+(?:\.\d+)?$/;
 
 /** Masks dollar figures outside markers; percentages and R multiples are left intact. */

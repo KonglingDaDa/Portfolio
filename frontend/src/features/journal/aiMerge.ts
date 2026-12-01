@@ -142,7 +142,24 @@ export function groupNotes(notes: readonly ExecutionNote[]): ExecutionNote[] {
 
 /* ---------- provenance bookkeeping ---------- */
 
-const isAI = (entry: AIProvenanceEntry | undefined) => Boolean(entry && entry.origin.startsWith('ai'));
+/** The only origin the frontend writes; the backend (memory engine, exporter) matches it exactly. */
+const AI_ORIGIN = 'ai';
+/** Pre-unification origin of AI-created execution notes; rewritten to AI_ORIGIN on normalization. */
+const LEGACY_NEW_NOTE = 'ai-new';
+/**
+ * Execution notes the AI created (rather than filled), by run + content hash: discarding one removes the
+ * whole note instead of blanking its comment. Session memory only, never persisted as an origin value.
+ */
+const createdNotes = new Set<string>();
+const noteMark = (entry: AIProvenanceEntry) => `${entry.run_id}\u0000${entry.content_hash}`;
+const isAI = (entry: AIProvenanceEntry | undefined) => Boolean(entry && (entry.origin === AI_ORIGIN || entry.origin === LEGACY_NEW_NOTE));
+/** Rewrites a legacy origin to AI_ORIGIN, remembering that the note was AI-created. */
+function canonicalEntry(entry: AIProvenanceEntry): AIProvenanceEntry {
+  if (entry.origin !== LEGACY_NEW_NOTE) return entry;
+  const next = { ...entry, origin: AI_ORIGIN };
+  createdNotes.add(noteMark(next));
+  return next;
+}
 const itemPath = /^(.+)\.(\d+)$/;
 /** Items of a list path (or execution notes) and the hash that identifies each one. */
 function itemsOf(input: DailyReviewInput, prefix: string): { hashes: string[] } | null {
@@ -181,7 +198,7 @@ export function normalizeProvenance(input: DailyReviewInput): DailyReviewInput {
     if (field.kind !== 'text') continue;
     const entry = source[field.key];
     const current = field.get(input) as string;
-    if (entry && current.trim() && (entry.accepted || contentHash(current) === entry.content_hash)) kept[field.key] = entry;
+    if (entry && current.trim() && (entry.accepted || contentHash(current) === entry.content_hash)) kept[field.key] = canonicalEntry(entry);
   }
   for (const prefix of [...FIELDS.filter((field) => field.kind === 'list').map((field) => field.key), NOTES]) {
     const items = itemsOf(input, prefix);
@@ -191,7 +208,7 @@ export function normalizeProvenance(input: DailyReviewInput): DailyReviewInput {
       const at = pool.findIndex((entry) => entry.content_hash === hash);
       if (at < 0) return;
       const [entry] = pool.splice(at, 1);
-      if (entry) kept[`${prefix}.${index}`] = entry;
+      if (entry) kept[`${prefix}.${index}`] = canonicalEntry(entry);
     });
   }
   return { ...input, ai_provenance: kept };
@@ -227,8 +244,8 @@ export function sectionOfKey(key: string): DiagnoseSection {
   return fieldByKey.get(base)?.section ?? 'OVERVIEW_CONCLUSION';
 }
 
-const entryFor = (runId: string, value: unknown, origin = 'ai', accepted = false): AIProvenanceEntry =>
-  ({ origin, run_id: runId, content_hash: contentHash(value), accepted });
+const entryFor = (runId: string, value: unknown, accepted = false): AIProvenanceEntry =>
+  ({ origin: AI_ORIGIN, run_id: runId, content_hash: contentHash(value), accepted });
 
 /** A list is AI-owned (safe to replace) when it is empty or every item is still an unconfirmed draft. */
 function listReplaceable(input: DailyReviewInput, field: FieldSpec) {
@@ -262,12 +279,16 @@ export function mergeAI(input: DailyReviewInput, output: DiagnoseDayResponse, ru
     const index = notes.findIndex((entry) => normCategory(entry.category) === normCategory(note.category));
     const existing = index >= 0 ? notes[index] : undefined;
     if (!existing) {
-      provenance[noteKeyAt(notes.length)] = entryFor(runId, note.comment, 'ai-new');
+      const entry = entryFor(runId, note.comment);
+      createdNotes.add(noteMark(entry));
+      provenance[noteKeyAt(notes.length)] = entry;
       notes.push(note);
     } else if (!existing.comment.trim() || pendingNotes.has(index)) {
-      const origin = provenance[noteKeyAt(index)]?.origin ?? 'ai';
+      const previous = provenance[noteKeyAt(index)];
       notes[index] = { ...existing, comment: note.comment, ...(existing.trade_id || !note.trade_id ? {} : { trade_id: note.trade_id }) };
-      provenance[noteKeyAt(index)] = entryFor(runId, note.comment, origin);
+      const entry = entryFor(runId, note.comment);
+      if (previous && createdNotes.has(noteMark(previous))) createdNotes.add(noteMark(entry));
+      provenance[noteKeyAt(index)] = entry;
     }
   }
   return { ...next, execution: { notes }, ai_provenance: provenance };
@@ -309,7 +330,7 @@ export function discardKey(input: DailyReviewInput, key: string): DailyReviewInp
   if (path?.[1] !== NOTES) return next;
   const index = Number(path[2]);
   const entry = provenance[key];
-  const notes = entry?.origin === 'ai-new'
+  const notes = entry && createdNotes.has(noteMark(entry))
     ? next.execution.notes.filter((_, i) => i !== index)
     : next.execution.notes.map((note, i) => (i === index ? { ...note, comment: '' } : note));
   return normalizeProvenance({ ...next, execution: { notes } });
@@ -385,7 +406,7 @@ export function applySuggestion(input: DailyReviewInput, suggestion: Suggestion,
     const comment = (suggestion.value as string).trim();
     const notes = next.execution.notes.map((note, i) => (i === index
       ? { ...note, comment: mode === 'append' ? `${note.comment.trim()}\n${comment}` : comment } : note));
-    if (mode === 'replace') provenance[noteKeyAt(index)] = entryFor(runId, comment, 'ai', true);
+    if (mode === 'replace') provenance[noteKeyAt(index)] = entryFor(runId, comment, true);
     else delete provenance[noteKeyAt(index)];
     return { ...next, execution: { notes }, ai_provenance: provenance };
   }
@@ -394,7 +415,7 @@ export function applySuggestion(input: DailyReviewInput, suggestion: Suggestion,
   const current = field.get(next);
   if (field.kind === 'text') {
     const value = mode === 'append' ? `${(current as string).trim()}\n\n${(suggestion.value as string).trim()}` : (suggestion.value as string);
-    if (mode === 'replace') provenance[field.key] = entryFor(runId, value, 'ai', true);
+    if (mode === 'replace') provenance[field.key] = entryFor(runId, value, true);
     else delete provenance[field.key];
     return field.set({ ...next, ai_provenance: provenance }, value);
   }
@@ -403,7 +424,7 @@ export function applySuggestion(input: DailyReviewInput, suggestion: Suggestion,
   const value = mode === 'append' ? [...(current as unknown[]), ...incoming] : incoming;
   const base = mode === 'replace' ? withoutPrefix(provenance, field.key) : provenance;
   const offset = mode === 'append' ? (current as unknown[]).length : 0;
-  incoming.forEach((item, index) => { base[`${field.key}.${offset + index}`] = entryFor(runId, item, 'ai', true); });
+  incoming.forEach((item, index) => { base[`${field.key}.${offset + index}`] = entryFor(runId, item, true); });
   return field.set({ ...next, ai_provenance: base }, value);
 }
 

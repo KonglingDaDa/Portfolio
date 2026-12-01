@@ -67,8 +67,10 @@ export function PnLSequence({ values, zen }: { values: string[]; zen: boolean })
 
 /* ---------------- 01 OVERVIEW ---------------- */
 
-function PhaseCard({ phase, index, onChange, onRemove }: { phase: MarketPhase; index: number; onChange: (next: MarketPhase) => void; onRemove: () => void }) {
+function PhaseCard({ phase, index, zen, onChange, onRemove }: { phase: MarketPhase; index: number; zen: boolean; onChange: (next: MarketPhase) => void; onRemove: () => void }) {
   const [editing, setEditing] = useState(!phase.title && !phase.narrative);
+  // Zen mode never puts amounts or the MM price level into raw input values: the card stays in masked read mode.
+  const locked = zen && (hasMoneyText(phase.title) || hasMoneyText(phase.narrative) || Boolean(phase.measured_move_target));
   const set = (key: keyof MarketPhase, value: string) => {
     const next: MarketPhase = { ...phase };
     if (key === 'first_bar' || key === 'last_bar') {
@@ -81,7 +83,7 @@ function PhaseCard({ phase, index, onChange, onRemove }: { phase: MarketPhase; i
   };
   const bars = phase.first_bar ? `Bar ${phase.first_bar}${phase.last_bar ? `–${phase.last_bar}` : ''}` : null;
   const time = phase.start_time ? `${phase.start_time}${phase.end_time ? `–${phase.end_time}` : ''}` : null;
-  if (editing) {
+  if (editing && !locked) {
     return <li className="jr-phase is-editing">
       <div className="jr-form-grid jr-form-grid-tight">
         <label className="jr-field jr-span-2"><span className="jr-field-label">阶段标题</span><input value={phase.title} onChange={(e) => set('title', e.target.value)} placeholder="大幅低开假突破" /></label>
@@ -108,14 +110,17 @@ function PhaseCard({ phase, index, onChange, onRemove }: { phase: MarketPhase; i
   return <li className={`jr-phase bias-${(phase.bias ?? 'none').toLowerCase()}`}>
     <div className="jr-phase-head">
       <span className="jr-phase-no">{String(index + 1).padStart(2, '0')}</span>
-      <h4>{phase.title || '未命名阶段'}</h4>
-      <button type="button" className="jr-icon-btn" aria-label={`编辑阶段 ${index + 1}`} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" /></button>
+      <h4>{phase.title ? <AINumberText text={phase.title} zen={zen} /> : '未命名阶段'}</h4>
+      <button type="button" className="jr-icon-btn" aria-label={`编辑阶段 ${index + 1}`} disabled={locked}
+        title={locked ? '隐私模式：含金额或点位，关闭后可编辑' : '编辑'} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" /></button>
     </div>
     <p className="jr-phase-meta">
       {time && <span>{time}</span>}{bars && <span>{bars}</span>}{biasLabel && <span className="jr-phase-bias">{biasLabel}</span>}
-      {phase.measured_move_target && <span>MM {numText(phase.measured_move_target, 2)}</span>}
+      {phase.measured_move_target && (zen
+        ? <span className="is-masked" aria-label="等距目标已隐藏" title="隐私模式：点位已隐藏">MM ••••</span>
+        : <span>MM {numText(phase.measured_move_target, 2)}</span>)}
     </p>
-    <p className="jr-phase-text">{phase.narrative || <span className="jr-muted">（暂无描述）</span>}</p>
+    <p className="jr-phase-text">{phase.narrative ? <AINumberText text={phase.narrative} zen={zen} /> : <span className="jr-muted">（暂无描述）</span>}</p>
   </li>;
 }
 
@@ -190,7 +195,7 @@ export function OverviewSection({ overview, onChange, review, zen, ai }: {
     <AIField ai={ai} k="overview.market_phases">
       {overview.market_phases.length === 0
         ? <p className="jr-muted jr-empty-line">按时间与 K 线编号记录大盘怎么走、每个阶段在干嘛（如 Bar 1–8 低开假突破 → Bar 30–81 微通道强趋势）。没有图表证据时 AI 只写时段描述。</p>
-        : <ol className="jr-phases">{overview.market_phases.map((phase, index) => <PhaseCard key={index} phase={phase} index={index}
+        : <ol className="jr-phases">{overview.market_phases.map((phase, index) => <PhaseCard key={index} phase={phase} index={index} zen={zen}
           onChange={(next) => onChange({ ...overview, market_phases: overview.market_phases.map((entry, i) => i === index ? next : entry) })}
           onRemove={() => onChange({ ...overview, market_phases: overview.market_phases.filter((_, i) => i !== index) })} />)}</ol>}
     </AIField>
@@ -443,6 +448,31 @@ function PatternCardView({ card, onRemove }: { card: PatternCard; onRemove?: () 
   </li>;
 }
 
+/** One Trading Lesson. In Zen mode a lesson carrying an amount renders masked and read-only, never as raw input values. */
+function LessonRow({ lesson, index, trades, zen, onChange, onRemove, onFocusTrade }: {
+  lesson: Lesson; index: number; trades: TradeDetail[]; zen: boolean; onChange: (next: Lesson) => void; onRemove: () => void; onFocusTrade: (id: string) => void;
+}) {
+  const locked = zen && (hasMoneyText(lesson.title) || hasMoneyText(lesson.action));
+  return <li className="jr-lesson">
+    <span className="jr-lesson-no">{index + 1}</span>
+    {locked
+      ? <div className="jr-lesson-body" title="隐私模式：含金额，关闭后可编辑">
+        <b className="jr-lesson-title"><AINumberText text={lesson.title || '（未命名规则）'} zen={zen} /></b>
+        {lesson.action.trim() && <AINumberText text={lesson.action} zen={zen} multiline className="jr-item-detail" />}
+        <small className="jr-muted">隐私模式：含金额，关闭后可编辑</small>
+      </div>
+      : <div className="jr-lesson-body">
+        <input aria-label={`教训 ${index + 1} 标题`} className="jr-lesson-title" value={lesson.title} placeholder="规则标题" onChange={(e) => onChange({ ...lesson, title: e.target.value })} />
+        <textarea aria-label={`教训 ${index + 1} 执行动作`} className="jr-textarea" rows={2} value={lesson.action} placeholder="具体动作 / 公式" onChange={(e) => onChange({ ...lesson, action: e.target.value })} />
+      </div>}
+    <div className="jr-lesson-side">
+      <TradeSelect trades={trades} label={`教训 ${index + 1} 关联交易`} value={lesson.trade_id} onChange={(id) => onChange(withTrade(lesson, id))} />
+      {lesson.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(lesson.trade_id ?? '')}>{tradeLabel(trades, lesson.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
+      <button type="button" className="jr-icon-btn" aria-label={`删除教训 ${index + 1}`} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
+    </div>
+  </li>;
+}
+
 export function ReviewSection({ conclusion, onChange, review, onFocusTrade, onJumpTrade, zen, ai }: {
   conclusion: DailyConclusion; onChange: (next: DailyConclusion) => void; review: DailyReview; onFocusTrade: (id: string) => void;
   onJumpTrade: (tradeId: string, anchorId: string) => void; zen: boolean; ai: AIBinding;
@@ -487,18 +517,8 @@ export function ReviewSection({ conclusion, onChange, review, onFocusTrade, onJu
     <AIField ai={ai} k="conclusion.lessons">
     {conclusion.lessons.length === 0 && <p className="jr-muted jr-empty-line">写成能直接执行的规则或公式，如「手数上限 = floor(单笔风险上限 / (止损点数 × 每点价值))」。</p>}
     <ol className="jr-lessons">
-      {conclusion.lessons.map((lesson, index) => <li key={index} className="jr-lesson">
-        <span className="jr-lesson-no">{index + 1}</span>
-        <div className="jr-lesson-body">
-          <input aria-label={`教训 ${index + 1} 标题`} className="jr-lesson-title" value={lesson.title} placeholder="规则标题" onChange={(e) => setLesson(index, { ...lesson, title: e.target.value })} />
-          <textarea aria-label={`教训 ${index + 1} 执行动作`} className="jr-textarea" rows={2} value={lesson.action} placeholder="具体动作 / 公式" onChange={(e) => setLesson(index, { ...lesson, action: e.target.value })} />
-        </div>
-        <div className="jr-lesson-side">
-          <TradeSelect trades={review.trades} label={`教训 ${index + 1} 关联交易`} value={lesson.trade_id} onChange={(id) => setLesson(index, withTrade(lesson, id))} />
-          {lesson.trade_id && <button type="button" className="jr-chip-btn" onClick={() => onFocusTrade(lesson.trade_id ?? '')}>{tradeLabel(review.trades, lesson.trade_id) ?? '交易'}<ArrowRight size={13} aria-hidden="true" /></button>}
-          <button type="button" className="jr-icon-btn" aria-label={`删除教训 ${index + 1}`} onClick={() => onChange({ ...conclusion, lessons: conclusion.lessons.filter((_, i) => i !== index) })}><Trash2 size={14} aria-hidden="true" /></button>
-        </div>
-      </li>)}
+      {conclusion.lessons.map((lesson, index) => <LessonRow key={index} lesson={lesson} index={index} trades={review.trades} zen={zen} onFocusTrade={onFocusTrade}
+        onChange={(next) => setLesson(index, next)} onRemove={() => onChange({ ...conclusion, lessons: conclusion.lessons.filter((_, i) => i !== index) })} />)}
     </ol>
     </AIField>
 

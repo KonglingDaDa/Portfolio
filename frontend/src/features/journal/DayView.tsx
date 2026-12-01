@@ -48,7 +48,13 @@ const inputOf = (review: DailyReview): DailyReviewInput => ({
 /** Key-order independent: the server sorts map keys, local edits do not. */
 const same = (a: DailyReviewInput, b: DailyReviewInput) => stableStringify(a) === stableStringify(b);
 
-interface DraftState { key: string; dirty: boolean; value: DailyReviewInput }
+interface DraftState {
+  key: string;
+  dirty: boolean;
+  value: DailyReviewInput;
+  /** Server revision this draft was branched from; sent as expected_revision so a stale draft can never overwrite a newer save. */
+  baseRevision: number;
+}
 
 /** Unsaved drafts survive switching days/sheets during the session. */
 const draftCache = new Map<string, DraftState>();
@@ -86,7 +92,7 @@ function dayGalleryOf(date: string, reference: ReferenceReview, trades: TradeDet
   return items;
 }
 
-type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string; refresh?: boolean };
+type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string; stale?: boolean };
 
 /**
  * Keyboard day switching for the day review: [ / ] previous / next weekday, Shift+[ / Shift+] ({ / })
@@ -177,8 +183,10 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       const cached = draftCache.get(key);
       if (cached?.key === key && cached.dirty && !same(cached.value, value)) {
         setDraft(cached);
-        setNotice({ tone: 'info', text: '已恢复本日未保存的草稿。' });
-      } else setDraft({ key, dirty: false, value });
+        setNotice(result.revision === cached.baseRevision
+          ? { tone: 'info', text: '已恢复本日未保存的草稿。' }
+          : { tone: 'error', stale: true, text: `已恢复本日未保存的草稿，但服务端已有新版本（草稿基于第 ${cached.baseRevision} 版，最新第 ${result.revision} 版）。直接保存将触发冲突保护，不会覆盖新版本；可重载最新内容，或确认保留你的修改。` });
+      } else setDraft({ key, dirty: false, value, baseRevision: result.revision });
       setLoading(false);
     }, (reason: unknown) => {
       if (controller.signal.aborted || isAbort(reason)) return;
@@ -210,16 +218,23 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     return () => window.clearInterval(timer);
   }, [aiRun]);
 
-  const makeDraft = useCallback((value: DailyReviewInput): DraftState => ({ key, value, dirty: !baseline.current || !same(value, baseline.current) }), [key]);
+  /** A clean draft follows the server; a dirty one keeps the revision it was first branched from. */
+  const makeDraft = useCallback((value: DailyReviewInput, base: number): DraftState => {
+    const dirty = !baseline.current || !same(value, baseline.current);
+    return { key, value, dirty, baseRevision: dirty ? base : reviewRef.current?.revision ?? base };
+  }, [key]);
   const updateDraft = useCallback((change: (value: DailyReviewInput) => DailyReviewInput) => {
-    setDraft((current) => current?.key === key ? makeDraft(change(current.value)) : current);
+    setDraft((current) => current?.key === key ? makeDraft(change(current.value), current.baseRevision) : current);
   }, [key, makeDraft]);
 
   function patch<K extends keyof DailyReviewInput>(field: K, value: DailyReviewInput[K]) {
     updateDraft((current) => ({ ...current, [field]: value }));
   }
 
-  /** Re-reads the day (03/04 aggregates after a trade PATCH) without discarding unsaved daily edits. */
+  /**
+   * Re-reads the day (03/04 aggregates after a trade PATCH) without discarding unsaved daily edits.
+   * A dirty draft keeps its base revision, so it still cannot silently overwrite a newer save.
+   */
   const refreshReview = useCallback(async () => {
     const signal = lifetime.current;
     if (!signal || signal.aborted) return;
@@ -230,11 +245,38 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       const next = inputOf(result);
       setDraft((current) => {
         if (current?.key !== key) return current;
-        if (!current.dirty) return { key, value: next, dirty: false };
-        return { key, value: current.value, dirty: !same(current.value, next) };
+        if (!current.dirty || same(current.value, next)) return { key, value: next, dirty: false, baseRevision: result.revision };
+        return { ...current, dirty: true };
       });
     } catch (reason) {
       if (!signal.aborted && !isAbort(reason)) setNotice({ tone: 'error', text: describeError(reason, '刷新本日复盘') });
+    }
+  }, [lifetime, workbook.id, date, key]);
+
+  /**
+   * Conflict resolution after a 409 or a stale restored draft. `discard` loads the latest server version;
+   * `keep` re-bases the local edits on it, so the next save deliberately replaces that version.
+   */
+  const resolveStale = useCallback(async (mode: 'discard' | 'keep') => {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+    if (mode === 'discard' && !window.confirm('放弃本日未保存的修改并载入服务端最新版本？')) return;
+    try {
+      const result = await api.getDailyReview(workbook.id, date, signal);
+      if (signal.aborted || result.workbook_id !== workbook.id || result.trading_day !== date) return;
+      setReview(result);
+      const next = inputOf(result);
+      setDraft((current) => {
+        if (current?.key !== key) return current;
+        if (mode === 'discard' || same(current.value, next)) return { key, value: next, dirty: false, baseRevision: result.revision };
+        return { key, value: current.value, dirty: true, baseRevision: result.revision };
+      });
+      setUndo(null);
+      setNotice(mode === 'discard'
+        ? { tone: 'info', text: `已载入第 ${result.revision} 版，本地未保存修改已放弃。` }
+        : { tone: 'info', text: `已基于最新第 ${result.revision} 版保留你的修改；保存后将以你的内容为准。` });
+    } catch (reason) {
+      if (!signal.aborted && !isAbort(reason)) setNotice({ tone: 'error', text: describeError(reason, '载入最新版本') });
     }
   }, [lifetime, workbook.id, date, key]);
 
@@ -243,14 +285,16 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     const signal = lifetime.current;
     if (saving || !signal || signal.aborted || submitted?.key !== key || !submitted.dirty) return;
     setSaving(true); setNotice(null);
-    const known = reviewRef.current?.revision;
     try {
-      const body: DailyReviewInput = { ...pruneProvenance(submitted.value), ...(typeof known === 'number' ? { expected_revision: known } : {}) };
+      const body: DailyReviewInput = { ...pruneProvenance(submitted.value), expected_revision: submitted.baseRevision };
       const saved = await api.updateDailyReview(workbook.id, date, body);
       if (saved.workbook_id !== workbook.id || saved.trading_day !== date) throw new Error('保存结果不属于当前工作表和日期。');
       if (signal.aborted) {
-        // A save may finish after navigation. Never delete a newer draft for that day.
-        if (draftCache.get(key) === submitted) draftCache.delete(key);
+        // A save may finish after navigation. Never delete a newer draft for that day; one edited on top
+        // of the submitted draft now descends from the saved revision.
+        const cached = draftCache.get(key);
+        if (cached === submitted) draftCache.delete(key);
+        else if (cached && cached.baseRevision === submitted.baseRevision) draftCache.set(key, { ...cached, baseRevision: saved.revision });
         return;
       }
       const next = inputOf(saved);
@@ -258,14 +302,14 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       setDraft((current) => {
         if (current?.key !== key) return current;
         const value = current === submitted ? next : current.value;
-        return { key, value, dirty: !same(value, next) };
+        return { key, value, dirty: !same(value, next), baseRevision: saved.revision };
       });
       setUndo(null);
       setCalendarTick((v) => v + 1);
       setNotice({ tone: 'ok', text: `${date} 复盘已保存。` });
     } catch (reason) {
       if (signal.aborted) return;
-      if (isConflict(reason)) setNotice({ tone: 'error', refresh: true, text: '这一天的复盘已在别处更新（版本冲突）。你的修改仍保留在页面上：刷新载入最新版本后再保存。' });
+      if (isConflict(reason)) setNotice({ tone: 'error', stale: true, text: `这一天的复盘已在别处更新（版本冲突，你的草稿基于第 ${submitted.baseRevision} 版）。你的修改仍保留在页面上，没有覆盖任何内容：可重载最新内容，或确认保留你的修改后再保存。` });
       else setNotice({ tone: 'error', text: describeError(reason, '保存本日复盘') });
     } finally {
       if (!signal.aborted) setSaving(false);
@@ -421,8 +465,11 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         onRerun={() => void diagnose()} />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
         {notice.text}
-        {undo && notice.tone !== 'error' && <> <button type="button" className="jr-link" onClick={() => { setDraft(makeDraft(undo)); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
-        {notice.refresh && <> <button type="button" className="jr-link" onClick={() => { setNotice(null); void refreshReview(); }}>刷新最新版本</button></>}
+        {undo && notice.tone !== 'error' && <> <button type="button" className="jr-link" onClick={() => { setDraft((current) => current?.key === key ? makeDraft(undo, current.baseRevision) : current); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
+        {notice.stale && <>
+          {' '}<button type="button" className="jr-link" onClick={() => void resolveStale('discard')}>重载最新内容（放弃本地修改）</button>
+          {' '}<button type="button" className="jr-link" onClick={() => void resolveStale('keep')}>保留我的修改（保存时覆盖新版本）</button>
+        </>}
       </Notice>}
       <Chapters>
         {(id) => {
