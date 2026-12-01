@@ -20,4 +20,4 @@
 ## 4. Wave 2 Integration, Full E2E Regression & Independent HardReview (`GPT-6 Astra`)
 
 - [x] 4.1 合入全部并行分支并接通 `internal/server/router.go`，在 `frontend/src/features/regression/hardreview-r1.mjs` 新增 `T10` 端到端测试套件（覆盖 DeepSeek 推理响应、`zen_mode` 抓包零金额外泄、`PATCH` `409` 乐观锁与成交腿保护、`v1/v2/v3` 备份恢复与中文检索、超宽屏自适应展开页与复盘 AI 全流程、防 SSRF 拦截），通过 `./scripts/verify.sh` 与 `./scripts/verify-e2e.sh`
-- [ ] 4.2 启动全新零历史会话的 `HardReview · GPT-6 Astra` 完成终审复核并清零所有 P0/P1/P2 问题，热重启 `127.0.0.1:8791` 服务交付验收
+- [x] 4.2 启动全新零历史会话的 `HardReview · GPT-6 Astra` 完成终审复核并清零所有 P0/P1/P2 问题，热重启 `127.0.0.1:8791` 服务交付验收
