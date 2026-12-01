@@ -2,8 +2,8 @@
 
 /*
  * Portfolio design tokens — single source for every feature stylesheet and canvas chart.
- * Light ("ice slate"): cool silver canvas, flat white panels, obsidian selection pills, cobalt accent,
- *   and one obsidian hero card per page (--hero-*) carrying the main chart.
+ * Light ("mineral dusk-iris"): deep restrained slate-violet canvas, flat white panels, obsidian pills,
+ *   ultramarine-cobalt accent, and one obsidian hero card per page (--hero-*) carrying the main chart.
  * Dark ("carbon terminal"): carbon blue-black canvas, flat dark panels, matrix-green / cobalt / coral signals.
  * Canvas charts read these via getComputedStyle, so keep color tokens as 6-digit hex.
  */
@@ -23,54 +23,54 @@
 
 :root {
   color-scheme: light;
-  --canvas: #eef1f6;
-  --sidebar: #f7f9fc;
+  --canvas: #e6e3f1;
+  --sidebar: #efedf7;
   --surface: #ffffff;
-  --sunken: #f4f6fa;
-  --raised: #e9edf3;
-  --border: #e2e7f0;
-  --border-strong: #cbd2de;
-  --text: #0f141b;
-  --muted: #4a5568;
-  --quiet: #5d6878;
-  --accent: #3d52d5;
-  --accent-strong: #2f42b8;
-  --accent-bg: #e8ebfb;
-  --accent-line: #3d52d5;
+  --sunken: #f1eff8;
+  --raised: #dcd8ec;
+  --border: #d6d2e6;
+  --border-strong: #bdb7d2;
+  --text: #12111d;
+  --muted: #46435b;
+  --quiet: #54506b;
+  --accent: #3944b8;
+  --accent-strong: #2c369c;
+  --accent-bg: #e4e6fa;
+  --accent-line: #3944b8;
   --on-accent: #ffffff;
-  --ink: #11151c;
+  --ink: #141221;
   --on-ink: #ffffff;
-  --positive: #066b37;
-  --positive-bg: #e3f6ec;
-  --negative: #c62f25;
-  --negative-bg: #fce7e5;
-  --warning: #8a5a00;
-  --warning-bg: #fdf1d8;
-  --indigo: #3d52d5;
-  --indigo-bg: #e8ebfb;
-  --wine: #a3263a;
-  --wine-bg: #fbe6e9;
-  --violet: #5b47c9;
-  --violet-bg: #eeebfb;
+  --positive: #066635;
+  --positive-bg: #dff4ea;
+  --negative: #b5261e;
+  --negative-bg: #fae5e4;
+  --warning: #7d5100;
+  --warning-bg: #fcf0d7;
+  --indigo: #3944b8;
+  --indigo-bg: #e4e6fa;
+  --wine: #992235;
+  --wine-bg: #fae6e9;
+  --violet: #4f3fb3;
+  --violet-bg: #eae6f8;
   --gold-bg: #fcf3dc;
   --gold-text: #75500f;
-  --focus: #3d52d5;
-  --seg-track: #e7ebf2;
-  --seg-on: #11151c;
+  --focus: #3944b8;
+  --seg-track: #ddd9ec;
+  --seg-on: #141221;
   --on-seg: #ffffff;
-  --seg-shadow: 0 1px 2px rgb(15 20 27 / .18);
+  --seg-shadow: 0 1px 2px rgb(18 17 29 / .18);
   --shadow-card: none;
-  --shadow-pop: 0 2px 6px rgb(15 20 27 / .06), 0 24px 56px -20px rgb(15 20 27 / .3);
-  --scrim: rgb(15 20 27 / .4);
+  --shadow-pop: 0 2px 6px rgb(18 17 29 / .07), 0 24px 56px -20px rgb(18 17 29 / .32);
+  --scrim: rgb(18 17 29 / .42);
   /* Obsidian hero card: the one dark focal chart per page, in both themes. */
-  --hero-bg: #0c1016;
-  --hero-raised: #171d27;
-  --hero-border: #1f2733;
-  --hero-text: #f3f6fa;
-  --hero-muted: #a9b4c4;
-  --hero-quiet: #8793a6;
+  --hero-bg: #0d0e18;
+  --hero-raised: #171929;
+  --hero-border: #23263b;
+  --hero-text: #f3f4fa;
+  --hero-muted: #abaec4;
+  --hero-quiet: #898da6;
   --hero-line: #18c964;
-  --hero-compare: #7c8bff;
+  --hero-compare: #8490ff;
   --hero-negative: #ff6b5e;
   --hero-warning: #f1c15b;
   --radius: 18px;
