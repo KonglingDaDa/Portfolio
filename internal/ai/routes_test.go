@@ -46,13 +46,13 @@ func TestAISettingsAndGateway(t *testing.T) {
 			if req.ResponseFormat["type"] != "json_object" || !strings.Contains(req.Messages[1].Content, "Always In") {
 				t.Error("missing translation context")
 			}
-			if req.MaxTokens != 2048 {
-				t.Errorf("translation token budget: got %d, want 2048", req.MaxTokens)
+			if req.MaxTokens != 8192 {
+				t.Errorf("translation token budget: got %d, want 8192", req.MaxTokens)
 			}
 			content = `{"chinese_translation":"保持 Always In 并观察 Wedge"}`
 		case system == diagnosisPrompt:
-			if req.MaxTokens != 1500 {
-				t.Errorf("diagnosis token budget: got %d, want 1500", req.MaxTokens)
+			if req.MaxTokens != 8192 {
+				t.Errorf("diagnosis token budget: got %d, want 8192", req.MaxTokens)
 			}
 			for _, s := range []string{`"id":"test-trade"`, `"net_pnl":"-10"`, `"danger_note":"Bad stop"`, `"max_daily_trades"`} {
 				if !strings.Contains(req.Messages[1].Content, s) {
@@ -61,8 +61,8 @@ func TestAISettingsAndGateway(t *testing.T) {
 			}
 			content = `{"executive_summary":"总结","edge_note":"优势","danger_note":"风险","execution_notes":[{"category":"风控","comment":"调整止损","trade_id":"test-trade"}],"lessons":[{"title":"止损","action":"守纪律"}]}`
 		default:
-			if req.MaxTokens != 64 {
-				t.Errorf("connection token budget override: got %d, want 64", req.MaxTokens)
+			if req.MaxTokens != 512 {
+				t.Errorf("connection token budget: got %d, want 512", req.MaxTokens)
 			}
 		}
 		if _, err := fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, content); err != nil {

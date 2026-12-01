@@ -1,0 +1,214 @@
+package ai
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/shopspring/decimal"
+)
+
+var currencyText = regexp.MustCompile(`(?i)(?:⟦\$:[+-]?[0-9][0-9,]*(?:\.[0-9]+)?⟧|(?:\$|USD\s*)[+-]?[0-9][0-9,]*(?:\.[0-9]+)?|[+-]?[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:美元|美金))`)
+var rText = regexp.MustCompile(`(?i)[+-]?[0-9]+(?:\.[0-9]+)?\s*R\b`)
+var freeNumber = regexp.MustCompile(`[+-]?[0-9]+(?:\.[0-9]+)?(?:\s*[Rr%％])?`)
+
+func (s service) zenMode(ctx context.Context) (bool, error) {
+	var raw string
+	err := s.database.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key='zen_mode'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var enabled bool
+	if err = json.Unmarshal([]byte(raw), &enabled); err != nil {
+		return false, errors.New("invalid zen_mode setting")
+	}
+	return enabled, nil
+}
+func sensitiveField(key string) bool {
+	key = strings.ToLower(key)
+	for _, part := range []string{"pnl", "price", "qty", "quantity", "fee", "amount", "balance", "cash_value", "market_value", "cost_basis", "initial_risk", "multiplier", "tick_size", "measured_move_target", "net_worth", "avg_cost", "unit_cost", "prev_close", "net_deposits", "dividends", "tax_withheld"} {
+		if strings.Contains(key, part) {
+			return true
+		}
+	}
+	return key == "max_daily_loss" || key == "max_single_loss" || key == "max_position_qty"
+}
+
+// RedactZenJSON is also available to injected context providers. The gateway
+// repeats this check immediately before sending; a caller cannot bypass it.
+func RedactZenJSON(raw []byte) ([]byte, error) {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	return json.Marshal(redactValue(value, ""))
+}
+func redactValue(value any, key string) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, x := range v {
+			if !sensitiveField(k) {
+				if k == "threshold" && (key == "max_profit_drawback_pct" || key == "max_consecutive_losses" || key == "max_daily_trades") {
+					out[k] = redactValue(x, "count")
+				} else {
+					out[k] = redactValue(x, k)
+				}
+			}
+		}
+		return out
+	case []any:
+		for i, x := range v {
+			v[i] = redactValue(x, key)
+		}
+		return v
+	case string:
+		// Do not leak money embedded in arbitrary prose, tags or titles.
+		if currencyText.MatchString(v) || strings.Contains(v, "$") {
+			return "[隐私内容已移除]"
+		}
+		if safeScalarKey(key) {
+			return v
+		}
+		return freeNumber.ReplaceAllStringFunc(v, func(n string) string {
+			u := strings.ToUpper(strings.TrimSpace(n))
+			if strings.HasSuffix(u, "R") || strings.HasSuffix(u, "%") || strings.HasSuffix(u, "％") {
+				return n
+			}
+			return "[数值已隐藏]"
+		})
+	case float64:
+		if safeScalarKey(key) || strings.Contains(key, "pct") || strings.Contains(key, "rate") || strings.Contains(key, "minutes") || strings.HasSuffix(key, "_r") {
+			return v
+		}
+		return nil
+	default:
+		return value
+	}
+}
+func safeScalarKey(k string) bool {
+	return k == "wins" || k == "losses" || k == "break_even" || strings.HasSuffix(k, "_ratio") || k == "profit_factor" || strings.HasPrefix(k, "has_") || k == "id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids") || strings.HasSuffix(k, "_at") || k == "trading_day" || k == "date" || k == "revision" || k == "expected_revision" || strings.HasSuffix(k, "_r") || strings.Contains(k, "pct") || strings.Contains(k, "rate") || strings.Contains(k, "minutes") || k == "count" || strings.HasSuffix(k, "_count") || k == "ref_aligned"
+}
+func (s service) privateInput(ctx context.Context, input string) (string, bool, error) {
+	zen, err := s.zenMode(ctx)
+	if err != nil || !zen {
+		return input, zen, err
+	}
+	if json.Valid([]byte(input)) {
+		raw, e := RedactZenJSON([]byte(input))
+		return string(raw), true, e
+	}
+	return redactValue(input, "").(string), true, nil
+}
+
+func monetaryField(k string) bool {
+	if strings.HasSuffix(k, "_r") {
+		return false
+	}
+	for _, part := range []string{"pnl", "price", "fee", "amount", "balance", "net_worth", "market_value", "cost_basis", "initial_risk"} {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return k == "max_daily_loss" || k == "max_single_loss"
+}
+
+// verifyNarrativeNumbers checks currency and R claims against typed evidence.
+// It never treats another model response or prose as numeric evidence.
+func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, error) {
+	money, rs := map[string]bool{}, map[string]bool{}
+	var ev any
+	if err := json.Unmarshal(evidence, &ev); err != nil {
+		return nil, err
+	}
+	var collect func(any, string)
+	collect = func(x any, k string) {
+		switch v := x.(type) {
+		case map[string]any:
+			for key, a := range v {
+				collect(a, key)
+			}
+		case []any:
+			for _, a := range v {
+				collect(a, k)
+			}
+		case string:
+			d, err := decimal.NewFromString(v)
+			if err == nil {
+				if monetaryField(k) {
+					money[d.String()] = true
+				}
+				if strings.HasSuffix(k, "_r") {
+					rs[d.String()] = true
+				}
+			}
+		}
+	}
+	collect(ev, "")
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	var walk func(any) (any, error)
+	walk = func(x any) (any, error) {
+		switch v := x.(type) {
+		case map[string]any:
+			for k, a := range v {
+				n, e := walk(a)
+				if e != nil {
+					return nil, e
+				}
+				v[k] = n
+			}
+		case []any:
+			for i, a := range v {
+				n, e := walk(a)
+				if e != nil {
+					return nil, e
+				}
+				v[i] = n
+			}
+		case string:
+			var invalid bool
+			v = currencyText.ReplaceAllStringFunc(v, func(token string) string {
+				if zen {
+					return "[金额已隐藏]"
+				}
+				n := strings.NewReplacer("⟦$:", "", "⟧", "", "$", "", "USD", "", "usd", "", ",", "", "美元", "", "美金", "").Replace(token)
+				d, e := decimal.NewFromString(strings.TrimSpace(n))
+				if e != nil || !money[d.String()] {
+					invalid = true
+					return token
+				}
+				sign := ""
+				if !d.IsNegative() {
+					sign = "+"
+				}
+				return "⟦$:" + sign + d.StringFixed(2) + "⟧"
+			})
+			for _, token := range rText.FindAllString(v, -1) {
+				n := strings.TrimSpace(strings.TrimRight(token, "Rr"))
+				d, e := decimal.NewFromString(n)
+				if e != nil || !rs[d.String()] {
+					invalid = true
+				}
+			}
+			if invalid {
+				return nil, upstream("模型引用了无法从账本核实的金额或 R 倍数，请重新生成")
+			}
+			return v, nil
+		}
+		return x, nil
+	}
+	checked, err := walk(out)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(checked)
+}

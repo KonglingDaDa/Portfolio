@@ -30,14 +30,27 @@ const configKey = "ai_config"
 const localKeyFile = ".ai-key"
 
 // storedConfig is local persistence only. Public responses contain no secret.
+type endpointConfig struct {
+	Enabled      bool     `json:"enabled"`
+	BaseURL      string   `json:"base_url"`
+	Model        string   `json:"model"`
+	SealedKey    string   `json:"sealed_api_key,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	AllowDomains []string `json:"allow_domains,omitempty"`
+}
 type storedConfig struct {
-	BaseURL   string `json:"base_url"`
-	Model     string `json:"model"`
-	SealedKey string `json:"sealed_api_key,omitempty"`
+	BaseURL   string         `json:"base_url"`
+	Model     string         `json:"model"`
+	SealedKey string         `json:"sealed_api_key,omitempty"`
+	MaxTokens int            `json:"max_tokens"`
+	Jev       endpointConfig `json:"jev"`
+	Embedding endpointConfig `json:"embedding"`
+	Search    endpointConfig `json:"search"`
 }
 type provider struct {
 	storedConfig
-	envKey string
+	envKey  string
+	purpose string
 }
 
 type configReader interface {
@@ -60,6 +73,24 @@ func loadProvider(ctx context.Context, q configReader) (p provider, err error) {
 	}
 	if p.BaseURL == "" {
 		p.BaseURL = defaultBaseURL
+	}
+	if p.MaxTokens == 0 {
+		p.MaxTokens = 8192
+	}
+	if p.Jev.BaseURL == "" {
+		p.Jev.BaseURL = "https://api.typesafe.ai"
+	}
+	if p.Jev.Model == "" {
+		p.Jev.Model = "jev-latest"
+	}
+	if p.Search.Provider == "" {
+		p.Search.Provider = "EXA"
+	}
+	if p.Search.BaseURL == "" {
+		p.Search.BaseURL = "https://api.exa.ai"
+	}
+	if p.Search.AllowDomains == nil {
+		p.Search.AllowDomains = append([]string(nil), defaultDomains...)
 	}
 	return p, nil
 }
@@ -92,7 +123,10 @@ func (p provider) public(stateDir string) c.AIConfig {
 	_, urlErr := validateProviderURL(p.BaseURL)
 	hasKey := p.SealedKey != "" || p.envKey != ""
 	key, err := p.apiKey(stateDir)
-	public := c.AIConfig{BaseURL: p.BaseURL, Model: p.Model, HasAPIKey: hasKey, Configured: p.Model != "" && urlErr == nil && err == nil}
+	public := c.AIConfig{BaseURL: p.BaseURL, Model: p.Model, HasAPIKey: hasKey, Configured: p.Model != "" && urlErr == nil && err == nil, MaxTokens: p.MaxTokens}
+	public.Jev = p.Jev.public(stateDir, "JEV")
+	public.Embedding = p.Embedding.public(stateDir, "EMBEDDING")
+	public.Search = c.AISearchConfig{AISubEndpointConfig: p.Search.public(stateDir, "SEARCH"), Provider: p.Search.Provider, AllowDomains: p.Search.AllowDomains}
 	if hasKey {
 		public.APIKeyPreview = "••••"
 		// Never echo any part of short keys.
@@ -111,11 +145,19 @@ func (p provider) apiKey(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sealed, err := base64.RawStdEncoding.DecodeString(p.SealedKey)
+	aad := []byte(p.BaseURL)
+	sealedText := p.SealedKey
+	if strings.HasPrefix(sealedText, "v2:") {
+		sealedText = strings.TrimPrefix(sealedText, "v2:")
+		aad = []byte("v2:" + p.keyPurpose() + ":" + normalizeBaseURL(p.BaseURL))
+	} else if p.keyPurpose() != "MAIN" {
+		return "", errors.New("legacy credential is only valid for MAIN")
+	}
+	sealed, err := base64.RawStdEncoding.DecodeString(sealedText)
 	if err != nil || len(sealed) < aead.NonceSize()+aead.Overhead() {
 		return "", errors.New("invalid stored AI credential")
 	}
-	plaintext, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(p.BaseURL))
+	plaintext, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], aad)
 	if err != nil {
 		return "", errors.New("stored AI credential cannot be decrypted")
 	}
@@ -123,13 +165,16 @@ func (p provider) apiKey(dir string) (string, error) {
 }
 
 func sealKey(dir, baseURL, key string) (string, error) {
+	return sealPurposeKey(dir, "MAIN", baseURL, key)
+}
+func sealPurposeKey(dir, purpose, baseURL, key string) (string, error) {
 	aead, err := localAEAD(dir, true)
 	if err != nil {
 		return "", err
 	}
 	nonce := make([]byte, aead.NonceSize())
 	rand.Read(nonce)
-	return base64.RawStdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(key), []byte(baseURL))), nil
+	return "v2:" + base64.RawStdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(key), []byte("v2:"+purpose+":"+normalizeBaseURL(baseURL)))), nil
 }
 
 func localAEAD(dir string, create bool) (cipher.AEAD, error) {
@@ -228,7 +273,16 @@ func (s service) putConfig(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "Expected a JSON AI configuration")
 		return
 	}
-	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	if in.BaseURL == "" && in.Model == "" && (in.MaxTokens != nil || in.Jev != nil || in.Embedding != nil || in.Search != nil) {
+		old, err := loadProvider(r.Context(), s.database)
+		if err != nil {
+			c.InternalError(w, r, err)
+			return
+		}
+		in.BaseURL = old.BaseURL
+		in.Model = old.Model
+	}
+	in.BaseURL = normalizeBaseURL(in.BaseURL)
 	in.Model = strings.TrimSpace(in.Model)
 	if in.BaseURL == "" {
 		in.BaseURL = defaultBaseURL
@@ -250,8 +304,9 @@ func (s service) putConfig(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "Invalid API key or conflicting clear_api_key instruction")
 		return
 	}
-	p, err := s.saveConfig(r.Context(), in.BaseURL, in.Model, key, clear)
-	if errors.Is(err, errSavedKey) {
+	p, err := s.saveConfigInput(r.Context(), *in, key, clear)
+	var invalid *configInputError
+	if errors.Is(err, errSavedKey) || errors.As(err, &invalid) {
 		badRequest(w, err.Error())
 		return
 	}
@@ -274,7 +329,11 @@ func validAPIKey(key string) bool {
 	return true
 }
 
-func (s service) saveConfig(ctx context.Context, baseURL, model, key string, clear bool) (out provider, err error) {
+func (s service) saveConfig(ctx context.Context, baseURL, model, key string, clear bool) (provider, error) {
+	return s.saveConfigInput(ctx, c.AIConfigInput{BaseURL: baseURL, Model: model}, key, clear)
+}
+func (s service) saveConfigInput(ctx context.Context, in c.AIConfigInput, key string, clear bool) (out provider, err error) {
+	baseURL, model := in.BaseURL, in.Model
 	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
@@ -294,18 +353,67 @@ func (s service) saveConfig(ctx context.Context, baseURL, model, key string, cle
 	case key != "":
 		sealed, err = sealKey(s.stateDir, baseURL, key)
 	case old.SealedKey != "" || old.envKey != "":
-		if strings.TrimRight(old.BaseURL, "/") != baseURL {
+		if normalizeBaseURL(old.BaseURL) != normalizeBaseURL(baseURL) {
 			return out, errSavedKey
 		}
-		sealed = old.SealedKey
-		if old.envKey != "" {
-			sealed, err = sealKey(s.stateDir, baseURL, old.envKey)
+		// Read legacy AAD using the original URL before normalizing persistence.
+		// A successful save upgrades old MAIN ciphertext to purpose-bound v2.
+		var existingKey string
+		existingKey, err = old.apiKey(s.stateDir)
+		if err == nil {
+			sealed, err = sealKey(s.stateDir, baseURL, existingKey)
 		}
 	}
 	if err != nil {
 		return out, fmt.Errorf("store AI credential: %w", err)
 	}
-	out.storedConfig = storedConfig{BaseURL: baseURL, Model: model, SealedKey: sealed}
+	out = old
+	out.envKey = ""
+	out.BaseURL, out.Model, out.SealedKey = baseURL, model, sealed
+	if in.MaxTokens != nil {
+		if *in.MaxTokens < 512 || *in.MaxTokens > 32768 {
+			return out, &configInputError{"max_tokens 必须为 512..32768"}
+		}
+		out.MaxTokens = *in.MaxTokens
+	}
+	if err := s.updateEndpoint(&out.Jev, in.Jev, "JEV"); err != nil {
+		return out, err
+	}
+	if err := s.updateEndpoint(&out.Embedding, in.Embedding, "EMBEDDING"); err != nil {
+		return out, err
+	}
+	if in.Search != nil {
+		if in.Search.Provider != nil {
+			providerName := strings.ToUpper(*in.Search.Provider)
+			if providerName != "EXA" && providerName != "TAVILY" && providerName != "PERPLEXITY" {
+				return out, &configInputError{"搜索 provider 无效"}
+			}
+			if providerName != out.Search.Provider && in.Search.BaseURL == nil {
+				if out.Search.SealedKey != "" && in.Search.APIKey == nil && (in.Search.ClearAPIKey == nil || !*in.Search.ClearAPIKey) {
+					return out, errSavedKey
+				}
+				base := map[string]string{"EXA": "https://api.exa.ai", "TAVILY": "https://api.tavily.com", "PERPLEXITY": "https://api.perplexity.ai"}[providerName]
+				in.Search.BaseURL = &base
+			}
+			out.Search.Provider = providerName
+		}
+		if in.Search.AllowDomains != nil {
+			if len(*in.Search.AllowDomains) > 64 {
+				return out, &configInputError{"域名最多 64 个"}
+			}
+			out.Search.AllowDomains = []string{}
+			for _, domain := range *in.Search.AllowDomains {
+				domain = strings.ToLower(strings.TrimSpace(domain))
+				if !validDomain(domain) {
+					return out, &configInputError{"白名单必须为域名"}
+				}
+				out.Search.AllowDomains = append(out.Search.AllowDomains, domain)
+			}
+		}
+		if err := s.updateEndpoint(&out.Search, &in.Search.AISubEndpointConfigInput, "SEARCH"); err != nil {
+			return out, err
+		}
+	}
 	raw, err := json.Marshal(out.storedConfig)
 	if err != nil {
 		return out, err
@@ -318,4 +426,101 @@ func (s service) saveConfig(ctx context.Context, baseURL, model, key string, cle
 
 // PortableSettingsValue is an SQL expression for exporting/importing app_settings.
 // AI keys are machine-local, and must never accompany a portable ZIP.
-const PortableSettingsValue = `CASE WHEN key = 'ai_config' THEN json_remove(value_json, '$.sealed_api_key', '$.api_key') ELSE value_json END`
+const PortableSettingsValue = `CASE WHEN key = 'ai_config' THEN json_remove(value_json, '$.sealed_api_key', '$.api_key', '$.jev.sealed_api_key', '$.jev.api_key', '$.embedding.sealed_api_key', '$.embedding.api_key', '$.search.sealed_api_key', '$.search.api_key') ELSE value_json END`
+
+var defaultDomains = []string{"brookstradingcourse.com", "federalreserve.gov", "bls.gov", "cmegroup.com", "stlouisfed.org", "sec.gov", "reuters.com", "nasdaq.com"}
+
+func normalizeBaseURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return strings.TrimRight(raw, "/")
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
+}
+func (p provider) keyPurpose() string {
+	if p.purpose == "" {
+		return "MAIN"
+	}
+	return p.purpose
+}
+func (e endpointConfig) provider(purpose string) provider {
+	return provider{storedConfig: storedConfig{BaseURL: e.BaseURL, Model: e.Model, SealedKey: e.SealedKey, MaxTokens: 8192}, purpose: purpose}
+}
+func (e endpointConfig) public(dir, purpose string) c.AISubEndpointConfig {
+	p := e.provider(purpose)
+	key, err := p.apiKey(dir)
+	_, urlErr := validateProviderURL(e.BaseURL)
+	out := c.AISubEndpointConfig{Enabled: e.Enabled, BaseURL: e.BaseURL, Model: e.Model, HasAPIKey: e.SealedKey != "", Configured: e.BaseURL != "" && urlErr == nil && err == nil && (e.Model != "" || purpose == "SEARCH")}
+	if out.HasAPIKey {
+		out.APIKeyPreview = "••••"
+		if len(key) >= 12 {
+			out.APIKeyPreview += key[len(key)-4:]
+		}
+	}
+	return out
+}
+
+type configInputError struct{ message string }
+
+func (e *configInputError) Error() string { return e.message }
+func (s service) updateEndpoint(e *endpointConfig, in *c.AISubEndpointConfigInput, purpose string) error {
+	if in == nil {
+		return nil
+	}
+	oldURL := e.BaseURL
+	if in.Enabled != nil {
+		e.Enabled = *in.Enabled
+	}
+	if in.BaseURL != nil {
+		e.BaseURL = normalizeBaseURL(*in.BaseURL)
+	}
+	if in.Model != nil {
+		e.Model = strings.TrimSpace(*in.Model)
+	}
+	if e.BaseURL != "" {
+		if _, err := validateProviderURL(e.BaseURL); err != nil {
+			return &configInputError{err.Error()}
+		}
+	}
+	if len(e.Model) > 256 || strings.ContainsAny(e.Model, "\r\n\x00") {
+		return &configInputError{"模型名无效"}
+	}
+	key := ""
+	if in.APIKey != nil {
+		key = strings.TrimSpace(*in.APIKey)
+	}
+	clear := in.ClearAPIKey != nil && *in.ClearAPIKey
+	if (clear && key != "") || !validAPIKey(key) {
+		return &configInputError{"密钥无效"}
+	}
+	if clear {
+		e.SealedKey = ""
+	} else if key != "" {
+		sealed, err := sealPurposeKey(s.stateDir, purpose, e.BaseURL, key)
+		if err != nil {
+			return err
+		}
+		e.SealedKey = sealed
+	} else if e.SealedKey != "" && normalizeBaseURL(oldURL) != e.BaseURL {
+		return errSavedKey
+	}
+	return nil
+}
+func validDomain(domain string) bool {
+	if len(domain) > 253 || !strings.Contains(domain, ".") || net.ParseIP(domain) != nil {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}

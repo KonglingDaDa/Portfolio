@@ -1,29 +1,72 @@
-// Package ai offers optional, read-only AI helpers for the local ledger.
+// Package ai provides review-only helpers. AI drafts never modify a trade or
+// accepted daily review; users explicitly accept them with revision guards.
 package ai
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 
 	c "portfolio/internal/contracts"
 )
 
+// Context hooks receive the historical cutoff. Implementations must exclude
+// later evidence. The outbound privacy boundary also sanitizes hook results.
+type HistoryBundle struct {
+	Payload           any
+	MemoryHitCount    int
+	RetrievalMode     string
+	JevUsed           bool
+	JevDegradedReason string
+}
+type HistoryContextFunc func(context.Context, c.DiagnoseDayRequest) (HistoryBundle, error)
+type MacroEventsFunc func(context.Context, string) ([]c.MacroEvent, error)
+type PromptContext struct {
+	Scope         string
+	DefaultPrompt string
+	Evidence      []byte
+}
+type PromptFunc func(context.Context, PromptContext) (string, error)
+type DayEvidenceHasher func(context.Context, *sql.DB, string, string) (string, error)
+type Option func(*service)
+
+func WithDayEvidenceHasher(fn DayEvidenceHasher) Option { return func(s *service) { s.dayHasher = fn } }
+
+func WithHistoryContext(fn HistoryContextFunc) Option { return func(s *service) { s.history = fn } }
+func WithMacroEvents(fn MacroEventsFunc) Option       { return func(s *service) { s.macro = fn } }
+func WithPrompt(fn PromptFunc) Option                 { return func(s *service) { s.prompt = fn } }
+
 type service struct {
-	database *sql.DB
-	stateDir string
-	client   *http.Client
+	database    *sql.DB
+	stateDir    string
+	client      *http.Client
+	fetchClient *http.Client
+	history     HistoryContextFunc
+	macro       MacroEventsFunc
+	prompt      PromptFunc
+	dayHasher   DayEvidenceHasher
 }
 
 func newService(database *sql.DB, stateDir string) service {
-	return service{database, stateDir, gatewayClient}
+	return service{database: database, stateDir: stateDir, client: gatewayClient, fetchClient: newReferenceClient()}
 }
-
 func RegisterRoutes(mux *http.ServeMux, database *sql.DB, stateDir string) {
-	a := newService(database, stateDir)
-	mux.HandleFunc("POST "+c.APIPrefix+"/ai/translate", a.translate)
-	mux.HandleFunc("POST "+c.APIPrefix+"/ai/diagnose-day", a.diagnoseDay)
+	RegisterRoutesWithOptions(mux, database, stateDir)
 }
-
+func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, stateDir string, opts ...Option) {
+	a := newService(database, stateDir)
+	for _, opt := range opts {
+		opt(&a)
+	}
+	for path, handler := range map[string]http.HandlerFunc{
+		"translate": a.translate, "diagnose-day": a.diagnoseDay, "diagnose-trade": a.diagnoseTrade,
+		"batch-suggest-trades": a.batchSuggestTrades, "suggest-csv-mapping": a.suggestCSVMapping,
+		"extract-pattern-card": a.extractPatternCard, "audit-analytics": a.auditAnalytics,
+		"audit-stocks": a.auditStocks, "fetch-reference": a.fetchReference,
+	} {
+		mux.HandleFunc("POST "+c.APIPrefix+"/ai/"+path, handler)
+	}
+}
 func badRequest(w http.ResponseWriter, message string) {
 	c.WriteError(w, http.StatusBadRequest, c.CodeInvalidRequest, message)
 }
