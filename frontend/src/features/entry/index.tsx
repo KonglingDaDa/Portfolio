@@ -4,10 +4,11 @@ import { FileSpreadsheet, SquarePen } from 'lucide-react';
 import { api } from '../../contracts/api';
 import type { TradeDetail, TradeSaveResult } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { clearEditTrade, peekEditTrade } from '../statistics/shared/handoff';
 import { errorText, useApi } from '../statistics/shared/hooks';
 import { isoToZoned } from '../statistics/shared/time';
-import { ErrorBanner, Loading, PageHead } from '../statistics/shared/ui';
+import { ErrorBanner, Loading } from '../statistics/shared/ui';
 import { CsvImport } from './CsvImport';
 import { SavedCard } from './EntryParts';
 import { ManualEntry } from './ManualEntry';
@@ -91,8 +92,9 @@ export function EntryPage() {
 
   return (
     <section className="ix-page ix-entry-page" aria-labelledby="page-title">
-      <PageHead title={editing ? '编辑交易' : '交易录入'}
-        description="手工极速录单（快速 / 分批成交）支持无限多图胶片，或从 IBKR、TradingView、Tradovate、NinjaTrader 交割单批量导入。金额由后端定点数精算落库。" />
+      <header className="ix-head">
+        <h1 id="page-title" aria-label={editing ? '编辑交易' : '交易录入'}>{editing ? '编辑交易' : '交易录入'} <InfoTip label="交易录入说明" content="手工极速录单（快速 / 分批成交）支持无限多图胶片，或从 IBKR、TradingView、Tradovate、NinjaTrader 交割单批量导入。金额由后端定点数精算落库。" /></h1>
+      </header>
 
       <div className="ix-tabs" role="tablist" aria-label="录入方式" onKeyDown={onTabKey}>
         {tabs.map(({ id, label, icon: Icon }) => <button key={id} id={`ix-tab-${id}`} type="button" role="tab" aria-selected={tab === id}

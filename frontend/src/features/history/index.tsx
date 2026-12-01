@@ -4,9 +4,11 @@ import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, use
 import type { SortingFn, SortingState } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { api } from '../../contracts/api';
-import type { PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
+import type { HistorySummary, PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { useStickyTableFit } from '../../components/ui/stickyTable';
+import { DateRangePopover } from '../../components/ui/DatePopover';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { cmp, div, fromInt, parseDec, sumDecimals, toFixed } from '../statistics/shared/decimal';
 import { useInstruments } from '../statistics/shared/filters';
 import { fmtETTime, fmtMoney, fmtPct, fmtPrice, fmtQty, fmtR, toneClass } from '../statistics/shared/format';
@@ -17,7 +19,7 @@ import {
   adherenceLabel, commonMistakes, commonSetups, excursionLabel, holdLabel, holdOptions, marketCycles, sessionName, sessionOptions, tiltLabel,
   UNSET_FILTER, weekdayName, weekdayOptions,
 } from '../statistics/shared/labels';
-import { AdherenceBadge, DirectionBadge, Empty, ErrorBanner, GradeBadge, Loading, PageHead, StyleBadge } from '../statistics/shared/ui';
+import { AdherenceBadge, DirectionBadge, Empty, ErrorBanner, GradeBadge, Loading, StyleBadge } from '../statistics/shared/ui';
 import { BatchDrawer } from './BatchDrawer';
 import { activeFilterKeys, clearAllPatch, filterChipLabel, parseHistorySearch, toHistoryFilter } from './params';
 import { TradeDetailPanel } from './TradeDetailPanel';
@@ -61,6 +63,7 @@ export function HistoryPage() {
   const [rows, setRows] = useState<Trade[]>([]);
   const [pinned, setPinned] = useState<Trade | null>(null);
   const [total, setTotal] = useState(0);
+  const [historySummary, setHistorySummary] = useState<HistorySummary | undefined>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +103,7 @@ export function HistoryPage() {
     const controller = new AbortController();
     setLoading(true); setError(null);
     api.getHistory({ ...query, offset: 0 }, controller.signal).then((r) => {
-      setRows(r.trades); setTotal(r.total); setLoading(false);
+      setRows(r.trades); setTotal(r.total); setHistorySummary(r.history_summary); setLoading(false);
     }, (e: unknown) => { if (!controller.signal.aborted) { setError(errorText(e)); setLoading(false); } });
     return () => controller.abort();
   }, [queryKey, revision]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -130,20 +133,27 @@ export function HistoryPage() {
     setLoadingMore(true);
     try {
       const r = await api.getHistory({ ...query, offset: rows.length });
-      setRows((prev) => [...prev, ...r.trades]); setTotal(r.total);
+      setRows((prev) => [...prev, ...r.trades]); setTotal(r.total); setHistorySummary(r.history_summary);
     } catch (e) { setError(errorText(e)); } finally { setLoadingMore(false); }
   }
 
   const data = useMemo(() => (pinned && !rows.some((r) => r.id === pinned.id) ? [...rows, pinned] : rows), [rows, pinned]);
   const summary = useMemo(() => {
+    if (historySummary) {
+      const { wins, losses } = historySummary;
+      const rate = wins + losses ? div(fromInt(wins * 100), fromInt(wins + losses), 2) : null;
+      return { count: historySummary.trade_count, net: historySummary.net_pnl, r: historySummary.realized_r,
+        winRate: rate ? toFixed(rate, 2) : null, missing: historySummary.missing_r_count, images: historySummary.screenshot_count };
+    }
     const closed = rows.filter((t) => t.closed_at !== null);
     const wins = closed.filter((t) => (parseDec(t.net_pnl)?.v ?? 0n) > 0n).length;
     const losses = closed.filter((t) => (parseDec(t.net_pnl)?.v ?? 0n) < 0n).length;
     const rate = wins + losses ? div(fromInt(wins * 100), fromInt(wins + losses), 2) : null;
-    return { net: toFixed(sumDecimals(closed.map((t) => t.net_pnl)), 2), r: toFixed(sumDecimals(closed.map((t) => t.realized_r)), 4),
+    return { count: total, net: toFixed(sumDecimals(closed.map((t) => t.net_pnl)), 2),
+      r: closed.some((t) => t.realized_r !== null) ? toFixed(sumDecimals(closed.map((t) => t.realized_r)), 4) : null,
       winRate: rate ? toFixed(rate, 2) : null, missing: closed.filter((t) => t.realized_r === null).length,
       images: rows.reduce((n, t) => n + t.attachment_count, 0) };
-  }, [rows]);
+  }, [rows, total, historySummary]);
 
   const toggleRow = useCallback((id: string) => {
     const next = expanded === id ? null : id;
@@ -229,9 +239,10 @@ export function HistoryPage() {
 
   return (
     <section className="ix-page ix-history" aria-labelledby="page-title">
-      <PageHead title="交易历史"
-        description={`全量交易审计台 · ${workbookId ? '当前工作表' : '全部工作表（含模拟/演练）'} · 展开任一行查看 38 项字段完整档案并内联快编`}
-        actions={<button type="button" className="ix-btn" onClick={() => setDrawer(true)}><Layers size={15} aria-hidden="true" />导入批次管理</button>} />
+      <header className="ix-head">
+        <h1 id="page-title" aria-label="交易历史">交易历史 <InfoTip content={`全量交易审计台 · ${workbookId ? '当前工作表' : query.stats_only ? '全部实盘合并' : '全部工作表（含模拟/演练）'} · 展开任一行查看 38 项字段完整档案并内联快编`} label="交易历史说明" /></h1>
+        <div className="ix-head-actions"><button type="button" className="ix-btn" onClick={() => setDrawer(true)}><Layers size={15} aria-hidden="true" />导入批次管理</button></div>
+      </header>
 
       <search className="ix-filterbar ix-history-filters" aria-label="交易筛选">
         <label className="ix-search"><Search size={15} aria-hidden="true" />
@@ -241,13 +252,11 @@ export function HistoryPage() {
         {select('style', '风格', plainOptions(['SWING', 'SCALP']))}
         {select('grade', '评级', (['A', 'B', 'C', 'F', 'NONE'] as const).map((g) => ({ value: g, label: g === 'NONE' ? '未评级' : `${g} 级` })))}
         {select('adh', '执行度', (Object.keys(adherenceLabel) as PlanAdherence[]).map((a) => ({ value: a, label: adherenceLabel[a] })))}
-        <span className="ix-daterange">
-          <input className="ix-input" type="date" aria-label="开始日期" value={state.from} max={state.to || undefined} onChange={(e) => setParams({ from: e.target.value || null })} />
-          <span aria-hidden="true">–</span>
-          <input className="ix-input" type="date" aria-label="结束日期" value={state.to} min={state.from || undefined} onChange={(e) => setParams({ to: e.target.value || null })} /></span>
+        <DateRangePopover from={state.from} to={state.to} onChange={({ from, to }) => setParams({ from: from || null, to: to || null })} label="交易日期区间" placeholder="起止日期" />
         <select className="ix-select ix-select-compact" aria-label="排序方式" value={activePreset} onChange={(e) => setSorting(sortPresets.find((p) => p.value === e.target.value)?.sorting ?? [])}>
           {!activePreset && <option value="">自定义排序</option>}
           {sortPresets.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</select>
+        {workbookId === null && <button type="button" className="ix-chip" aria-pressed={state.all_wb === '1'} onClick={() => setParams({ all_wb: state.all_wb ? null : '1' })}>含模拟/演练表</button>}
         <button type="button" className="ix-chip" aria-pressed={state.missing_r === '1'} onClick={() => setParams({ missing_r: state.missing_r ? null : '1' })}>仅缺 R 单</button>
         <details className="ix-more-filters" open={moreActive > 0 || undefined}>
           <summary><SlidersHorizontal size={14} aria-hidden="true" />更多维度{moreActive > 0 && <b>{moreActive}</b>}</summary>
@@ -275,9 +284,9 @@ export function HistoryPage() {
         {filtered && <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" onClick={clearAll}><RotateCcw size={13} aria-hidden="true" />清空全部</button>}
       </div>}
 
-      <dl className="ix-history-summary">
-        <div><dt>已加载 / 匹配</dt><dd>{rows.length} <small>/ {total}</small></dd></div>
-        <div><dt>净盈亏（已加载）</dt><dd className={toneClass(summary.net)}>{fmtMoney(summary.net, zen)}</dd></div>
+      <dl className={`ix-history-summary${loading ? ' ix-busy' : ''}`} aria-busy={loading}>
+        <div><dt>匹配笔数 <InfoTip content={`已加载 ${rows.length} 笔；${historySummary ? '以下汇总覆盖全部匹配交易。' : '服务尚未提供全量汇总，以下指标仅覆盖已加载交易。'}`} label="汇总范围说明" /></dt><dd>{summary.count}</dd></div>
+        <div><dt>净盈亏{!historySummary && '（已加载）'}</dt><dd className={toneClass(summary.net)}>{fmtMoney(summary.net, zen)}</dd></div>
         <div><dt>合计 R</dt><dd className={toneClass(summary.r)}>{fmtR(summary.r)}</dd></div>
         <div><dt>胜率</dt><dd>{fmtPct(summary.winRate)}</dd></div>
         <div><dt>缺 R 单</dt><dd className={summary.missing ? 'ix-negative' : ''}>{summary.missing}</dd></div>
@@ -317,8 +326,8 @@ export function HistoryPage() {
                 onOpenDay={(t) => navigate('journal', { date: t.trading_day, workbookId: t.workbook_id, params: { jview: 'day', trade: t.id } })}
                 onEdit={(id) => navigate('entry', { params: { edit: id } })}
                 onFilter={applyFilter}
-                onUpdated={(t: TradeDetail) => { setRows((list) => list.map((r) => (r.id === t.id ? t : r))); setPinned((p) => (p?.id === t.id ? t : p)); }}
-                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setPinned((p) => (p?.id === id ? null : p)); setTotal((n) => n - 1); setExpanded(null); setParams({ expand: null }); }} />
+                onUpdated={(t: TradeDetail) => { setRows((list) => list.map((r) => (r.id === t.id ? t : r))); setPinned((p) => (p?.id === t.id ? t : p)); setRevision((v) => v + 1); }}
+                onDeleted={(id) => { setRows((r) => r.filter((t) => t.id !== id)); setPinned((p) => (p?.id === id ? null : p)); setTotal((n) => n - 1); setExpanded(null); setParams({ expand: null }); setRevision((v) => v + 1); }} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table>

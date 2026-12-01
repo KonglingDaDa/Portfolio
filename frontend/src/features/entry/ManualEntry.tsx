@@ -3,6 +3,7 @@ import type { ClipboardEvent, FormEvent, ReactNode } from 'react';
 import { ArrowDownRight, ArrowUpRight, Images, Loader2, Plus, Save } from 'lucide-react';
 import { AttachmentGalleryEditor } from '../../components/attachments/AttachmentGalleryEditor';
 import { galleryProblem, imagesFromClipboard, useAttachmentGallery } from '../../components/attachments/gallery';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { PriceRuler, priceRulerIssues } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
 import type { Direction, Grade, Instrument, PlanAdherence, RedLines, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
@@ -349,8 +350,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
 
           <section className="ix-card" aria-labelledby="ix-risk">
             <div className="ix-card-head">
-              <div><h2 id="ix-risk">价格、风险与盈亏比 (R)</h2>
-                <p className="ix-card-sub">净盈亏与实际 R 可以独立手填；没有手填 R 时按初始止损计算。</p></div>
+              <h2 id="ix-risk" aria-label="价格、风险与盈亏比 (R)">价格、风险与盈亏比 (R) <InfoTip content="净盈亏与实际 R 可以独立手填；没有手填 R 时按初始止损计算。" label="风险与 R 计算说明" /></h2>
               <div>
                 {draft.mode === 'QUICK' && <label className="ix-switch"><input type="checkbox" checked={draft.manualNet} onChange={(e) => set('manualNet', e.target.checked)} />
                   <span>手填净盈亏</span></label>}
@@ -412,8 +412,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
 
           <section className="ix-card" aria-labelledby="ix-media">
             <div className="ix-card-head">
-              <div><h2 id="ix-media"><Images size={17} aria-hidden="true" />多图胶片与笔记</h2>
-                <p className="ix-card-sub">按阶段归类 HTF / 5M / 1M / 入场 / 离场 / 批注，图越多复盘越完整。</p></div>
+              <h2 id="ix-media" aria-label="多图胶片与笔记"><Images size={17} aria-hidden="true" />多图胶片与笔记 <InfoTip content="按阶段归类 HTF / 5M / 1M / 入场 / 离场 / 批注，图越多复盘越完整。" label="胶片与笔记说明" /></h2>
             </div>
             <AttachmentGalleryEditor gallery={gallery} capturePagePaste />
             <div className="ix-notes">
