@@ -247,9 +247,9 @@ func TestReviewMetadataAndAIDraftsInBothFormats(t *testing.T) {
 	}
 	defer database.Close()
 	run(t, database, `UPDATE trades SET notes_md=? WHERE id='trade_b'`, "手写交易心得\n\n<!-- entry-checklist -->\n{\"确认\":true}")
-	run(t, database, `INSERT INTO trade_review_meta(trade_id,lesson_summary_md) VALUES('trade_b','独立经验总结：先等信号')`)
+	run(t, database, `INSERT OR REPLACE INTO trade_review_meta(trade_id,lesson_summary_md) VALUES('trade_b','独立经验总结：先等信号')`)
 	run(t, database, `UPDATE daily_reviews SET executive_summary='未确认总览',lessons_json='[{"title":"手写铁律","action":"等待信号","trade_id":"trade_b"}]' WHERE workbook_id='wb_default_live'`)
-	run(t, database, `INSERT INTO daily_review_meta(workbook_id,trading_day,worked_items_json,didnt_items_json,reflection_prompts_json,ai_provenance_json) VALUES('wb_default_live','2026-11-25',?,?,?,?)`,
+	run(t, database, `INSERT OR REPLACE INTO daily_review_meta(workbook_id,trading_day,worked_items_json,didnt_items_json,reflection_prompts_json,ai_provenance_json) VALUES('wb_default_live','2026-11-25',?,?,?,?)`,
 		`[{"title":"做对的事","detail":"按计划执行","trade_id":"trade_b"}]`,
 		`[{"title":"待确认失误","detail":"过早反手","trade_id":"trade_a"}]`,
 		`[{"question":"为什么提前反手？","evidence":"信号未确认","trade_id":"trade_a"}]`,
