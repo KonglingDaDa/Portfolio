@@ -4,7 +4,9 @@ import type { HistoryURLKey } from '../statistics/shared/handoff';
 import { adherenceLabel, directionLabel, excursionLabel, holdLabel, sessionName, tiltLabel, UNSET_FILTER, weekdayName } from '../statistics/shared/labels';
 
 /** #history filter state. The URL query is its single source of truth. */
-export type HistoryURLState = Record<HistoryURLKey, string> & { expand: string };
+type HistoryFilterKey = HistoryURLKey | 'all_wb' | 'trade_id';
+const filterKeys: readonly HistoryFilterKey[] = [...HISTORY_URL_KEYS, 'all_wb', 'trade_id'];
+export type HistoryURLState = Record<HistoryFilterKey, string> & { expand: string };
 
 const directions: readonly Direction[] = ['LONG', 'SHORT'];
 const styles: readonly TradeStyle[] = ['SWING', 'SCALP'];
@@ -12,7 +14,8 @@ const grades: readonly Grade[] = ['A', 'B', 'C', 'F', 'NONE'];
 const adherences: readonly PlanAdherence[] = ['ON_PLAN', 'PARTIAL', 'OFF_PLAN', 'UNRATED'];
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
-const validators: Partial<Record<HistoryURLKey, (v: string) => boolean>> = {
+const validators: Partial<Record<HistoryFilterKey, (v: string) => boolean>> = {
+  all_wb: (v) => v === '1',
   from: (v) => datePattern.test(v), to: (v) => datePattern.test(v),
   dir: (v) => (directions as readonly string[]).includes(v), style: (v) => (styles as readonly string[]).includes(v),
   grade: (v) => (grades as readonly string[]).includes(v), adh: (v) => (adherences as readonly string[]).includes(v),
@@ -26,7 +29,7 @@ export function parseHistorySearch(search: string): { state: HistoryURLState; in
   const params = new URLSearchParams(search);
   const state = { expand: params.get('expand')?.trim() ?? '' } as HistoryURLState; // SAFETY: every HistoryURLKey is assigned in the loop below.
   const invalid: string[] = [];
-  for (const key of HISTORY_URL_KEYS) {
+  for (const key of filterKeys) {
     const raw = params.get(key)?.trim() ?? '';
     const valid = !raw || (validators[key]?.(raw) ?? true);
     state[key] = valid ? raw : '';
@@ -39,6 +42,8 @@ export function parseHistorySearch(search: string): { state: HistoryURLState; in
 export function toHistoryFilter(state: HistoryURLState, workbookId: string | null, limit: number): HistoryFilter {
   const f: HistoryFilter = { limit };
   if (workbookId) f.workbook_id = workbookId;
+  if (workbookId === null && state.all_wb !== '1' && !state.expand && !state.trade_id && !state.batch) f.stats_only = true;
+  if (state.trade_id) f.trade_id = state.trade_id;
   if (state.q) f.q = state.q;
   if (state.from) f.date_from = state.from;
   if (state.to) f.date_to = state.to;
@@ -63,8 +68,10 @@ export function toHistoryFilter(state: HistoryURLState, workbookId: string | nul
 const unset = (v: string) => (v === UNSET_FILTER ? '未填写' : v.startsWith('\\') ? v.slice(1) : v);
 
 /** Human label of one active filter for the chip bar. */
-export function filterChipLabel(key: HistoryURLKey, value: string): { name: string; value: string } {
+export function filterChipLabel(key: HistoryFilterKey, value: string): { name: string; value: string } {
   switch (key) {
+    case 'all_wb': return { name: '含模拟/演练表', value: '' };
+    case 'trade_id': return { name: '指定交易', value };
     case 'from': return { name: '起', value };
     case 'to': return { name: '止', value };
     case 'sym': return { name: '品种', value };
@@ -86,7 +93,7 @@ export function filterChipLabel(key: HistoryURLKey, value: string): { name: stri
   }
 }
 
-export const activeFilterKeys = (state: HistoryURLState) => HISTORY_URL_KEYS.filter((key) => state[key] !== '');
+export const activeFilterKeys = (state: HistoryURLState) => filterKeys.filter((key) => state[key] !== '');
 
 /** Patch that clears every history filter (keeps the workbook and date shell params). */
-export const clearAllPatch = () => Object.fromEntries([...HISTORY_URL_KEYS, 'expand'].map((k) => [k, null])) as Record<string, null>;
+export const clearAllPatch = () => Object.fromEntries([...filterKeys, 'expand'].map((k) => [k, null])) as Record<string, null>;

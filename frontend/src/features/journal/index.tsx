@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarRange, NotebookTabs, Table2 } from 'lucide-react';
 import { api } from '../../contracts/api';
 import { useAppShell } from '../../components/layout/AppShellContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 import { DayView } from './DayView';
 import { ExportButtons } from './ExportButtons';
 import type { ExportTarget } from './ExportButtons';
@@ -136,8 +137,7 @@ export function JournalPage() {
 
   return <section className="jr-page" aria-labelledby="page-title">
     <header className="page-heading jr-page-heading">
-      <h1 id="page-title">复盘日志</h1>
-      <p>多表格页汇总按单穿透复盘，按交易日 6 章节深度复盘；Ctrl+V 贴图，一键导出 Markdown / Notion。</p>
+      <h1 id="page-title" aria-label="复盘日志">复盘日志 <InfoTip content="多表格页汇总按单穿透复盘，按交易日 6 章节深度复盘；Ctrl+V 贴图，一键导出 Markdown / Notion。" label="复盘日志说明" /></h1>
     </header>
 
     <div className="jr-controls">

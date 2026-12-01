@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, BookMarked, Check, ChevronsRight, Gauge, Pencil, Plus, Quote, Search, Trash2, TrendingUp, X } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { InfoTip } from '../../components/ui/InfoTip';
 import type {
   DailyConclusion, DailyExecution, DailyOverview, DailyReview, ExecutionNote, Lesson, MarketPhase, PatternCard, TradeDetail, Unit,
 } from '../../contracts/types';
@@ -48,10 +49,12 @@ export function PnLSequence({ values, zen }: { values: string[]; zen: boolean })
       {values.length === 0 && <span className="jr-muted">—</span>}
       {values.map((value, index) => {
         // In Zen mode bar heights are uniform so proportions cannot reveal amounts.
-        const height = zen || max === 0 ? 60 : Math.max(8, (magnitude(value) / max) * 100);
         const sign = decimalSign(value);
-        return <span key={index} className={`jr-seq-bar ${sign >= 0 ? 'is-pos' : 'is-neg'}`} style={{ blockSize: `${height}%` }}
-          title={`第 ${index + 1} 笔 ${money(value, zen, true)}`} />;
+        const height = zen ? 30 : max === 0 ? 0 : (magnitude(value) / max) * 50;
+        return <span key={index} className="jr-seq-slot" role="img" aria-label={`第 ${index + 1} 笔 ${money(value, zen, true)}`}
+          title={`第 ${index + 1} 笔 ${money(value, zen, true)}`}>
+          <span className={`jr-seq-bar ${sign === 0 ? 'is-flat' : sign > 0 ? 'is-pos' : 'is-neg'}`} style={{ blockSize: sign === 0 ? '2px' : `${height}%` }} />
+        </span>;
       })}
     </div>
   </figure>;
@@ -173,7 +176,7 @@ function TradeLineStrip({ trades, violated, onFocusTrade }: { trades: TradeDetai
       const hit = violated.has(trade.id);
       return <button key={trade.id} type="button" className={hit ? 'is-bad' : 'is-ok'} onClick={() => onFocusTrade(trade.id)}
         aria-label={`第 ${index + 1} 笔 ${trade.symbol} ${hit ? '触碰红线' : '合规'}，定位到关键交易`}
-        title={`第 ${index + 1} 笔 · ${trade.symbol} · ${hit ? '触线' : '合规'}`}><span aria-hidden="true">█</span></button>;
+        title={`第 ${index + 1} 笔 · ${trade.symbol} · ${hit ? '触线' : '合规'}`}><span aria-hidden="true">{hit ? '×' : '█'}</span></button>;
     })}</span>
     <small aria-hidden="true">逐笔红线 · 按入场顺序 · 点格定位</small>
   </fieldset>;
@@ -242,7 +245,10 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
       <article className="jr-panel">
         <h3 className="jr-h3">当日错误标签</h3>
         {counts.size === 0 ? <p className="jr-ok-line"><Check size={15} aria-hidden="true" />今天没有勾选错误标签。</p>
-          : <ul className="jr-mistakes">{[...counts].sort((a, b) => b[1] - a[1]).map(([tag, count]) => <li key={tag}><span>{tag}</span><b>{count} 笔</b></li>)}</ul>}
+          : <ul className="jr-mistakes">{[...counts].sort((a, b) => b[1] - a[1]).map(([tag, count]) => <li key={tag}>
+            <span>{tag}</span><b>{count} 笔</b>
+            <span className="jr-mistake-track" aria-hidden="true"><span style={{ inlineSize: `${Math.min(100, count / review.trades.length * 100)}%` }} /></span>
+          </li>)}</ul>}
       </article>
       <article className="jr-panel">
         <h3 className="jr-h3">近 10 个交易日复发 · Mistake Recurrences</h3>
@@ -271,7 +277,7 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
         const statusText = disabled ? '未启用' : GAUGE_STATUS[line.status] ?? '安全';
         return <li key={line.key} className={`jr-gauge is-${line.status.toLowerCase()}`}>
           <div className="jr-gauge-head">
-            <b>{meta.title}</b>
+            <b>{meta.title} <InfoTip content={meta.rule} label={`${meta.title}规则说明`} /></b>
             <span className="jr-gauge-status">{statusText}</span>
           </div>
           <p className="jr-gauge-val"><span className="jr-gauge-actual">{format(line.actual)}</span><span className="jr-muted"> / {format(line.threshold)}</span>
@@ -283,7 +289,7 @@ export function BehaviorSection({ review, zen }: { review: DailyReview; zen: boo
             <span className="jr-gauge-limit" aria-hidden="true" />
             {ratio > 150 && <span className="jr-gauge-over" aria-hidden="true"><ChevronsRight size={13} strokeWidth={2.5} /></span>}
           </div>
-          <p className="jr-gauge-rule">{meta.rule}{line.trade_i_ds.length > 0 && <> 触发：{line.trade_i_ds.map((id) => tradeLabel(review.trades, id) ?? id).join('、')}</>}</p>
+          {line.trade_i_ds.length > 0 && <p className="jr-gauge-trigger">触发：{line.trade_i_ds.map((id) => tradeLabel(review.trades, id) ?? id).join('、')}</p>}
         </li>;
       })}
     </ul>
