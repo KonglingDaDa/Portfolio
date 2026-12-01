@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/ui/InfoTip';
 import { useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BarChart3, Triangle, X } from 'lucide-react';
 import type { Last100RBar, Theme } from '../../contracts/types';
@@ -74,16 +75,16 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
         data: ['Realized R', '滚动 20 单 E[R]', '滚动 20 单胜率'] },
       tooltip: {
         trigger: 'axis', axisPointer: { type: 'cross', crossStyle: { color: colors.quiet }, label: { backgroundColor: colors.raised, color: colors.text } },
-        backgroundColor: colors.surface, borderColor: colors.border, textStyle: { color: colors.text, fontSize: 12 },
+        confine: true, backgroundColor: colors.heroBg, borderColor: colors.border, textStyle: { color: colors.heroText, fontSize: 12 },
         formatter: (params: unknown) => {
           const first = Array.isArray(params) ? params[0] : params;
           const i = typeof first === 'object' && first !== null && 'dataIndex' in first && typeof first.dataIndex === 'number' ? first.dataIndex : -1;
           const b = data[i];
           if (!b) return '';
-          const color = (v: string | null) => (tone(v) === 'negative' ? colors.negative : colors.positive);
+          const color = (v: string | null) => (tone(v) === 'negative' ? colors.heroNegative : colors.heroPositive);
           return `<div style="min-width:190px;line-height:1.6;font-size:12px">
             <div style="font-weight:700">第 ${i + 1} 单 · ${escapeHTML(b.trading_day)} · ${escapeHTML(b.symbol)}
-              <span style="margin-left:4px;padding:0 6px;border-radius:9px;border:1px solid ${b.grade === 'F' ? colors.negative : colors.border};color:${b.grade === 'F' ? colors.negative : colors.muted}">${b.grade === 'NONE' ? '未评' : escapeHTML(b.grade)}</span></div>
+              <span style="margin-left:4px;padding:0 6px;border-radius:9px;border:1px solid ${b.grade === 'F' ? colors.negative : colors.border};color:${b.grade === 'F' ? colors.heroNegative : colors.heroMuted}">${b.grade === 'NONE' ? '未评' : escapeHTML(b.grade)}</span></div>
             <div>Realized R <b style="float:right;color:${color(b.realized_r)}">${escapeHTML(fmtR(b.realized_r))}</b></div>
             <div>净盈亏 <b style="float:right;color:${color(b.net_pnl)}">${escapeHTML(fmtMoney(b.net_pnl, zen))}</b></div>
             <div>滚动胜率 <b style="float:right">${escapeHTML(fmtPct(b.rolling_win_rate))}</b></div>
@@ -101,8 +102,8 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
         { type: 'value', name: '胜率', min: 0, max: 100, nameTextStyle: { color: colors.quiet },
           axisLabel: { color: colors.quiet, formatter: '{value}%', fontSize: 10 }, splitLine: { show: false } },
       ],
-      dataZoom: data.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8, borderColor: colors.border,
-        fillerColor: alpha(colors.accent, 0.12), textStyle: { color: colors.quiet }, brushSelect: false }] : [{ type: 'inside' }],
+      dataZoom: data.length > 60 ? [{ type: 'inside', zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false, preventDefaultMouseMove: false }, { type: 'slider', height: 16, bottom: 8, borderColor: colors.border,
+        fillerColor: alpha(colors.accent, 0.12), textStyle: { color: colors.quiet }, brushSelect: false }] : [],
       series: [
         {
           name: 'Realized R', type: 'bar', barMaxWidth: 14, barCategoryGap: '28%',
@@ -156,8 +157,7 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
     <section className="ix-card ix-lastr" aria-labelledby="ix-lastr-title" ref={host}>
       <div className="ix-card-head">
         <div>
-          <h2 id="ix-lastr-title"><BarChart3 size={17} aria-hidden="true" />近 {size === 0 ? '全部有效 R' : `${size}`} 单盈亏比统计</h2>
-          <p className="ix-card-sub">逐单 Realized R（以 0R 为基准）· 滚动 20 单期望值与胜率 · {asOf ? `截至 ${asOf}` : '全部区间'} · 单击柱子 / 三角看摘要，双击直达当日复盘</p>
+          <h2 id="ix-lastr-title"><BarChart3 size={17} aria-hidden="true" />近 {size === 0 ? '全部有效 R' : `${size}`} 单盈亏比统计<InfoTip content={`逐单 Realized R（以 0R 为基准），滚动 20 单期望值与胜率。${asOf ? `截至 ${asOf}` : '全部区间'}。单击柱子 / 三角看摘要，双击直达当日复盘。`} /></h2>
         </div>
         <Segmented<RWindow> label="样本窗口" value={size} onChange={onWindow} size="sm" options={[
           { value: 50, label: '近 50 单' }, { value: 100, label: '近 100 单' }, { value: 0, label: '全部有效 R 单' }]} />

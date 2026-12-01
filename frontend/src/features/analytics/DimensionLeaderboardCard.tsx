@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/ui/InfoTip';
 import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ArrowUpRight, Trophy } from 'lucide-react';
@@ -46,8 +47,7 @@ export function DimensionLeaderboardCard({ data, loading, error, onRetry, dimens
     <section className="ix-card an-card" aria-labelledby="an-board-title">
       <div className="ix-card-head">
         <div>
-          <h2 id="an-board-title"><span className="an-layer">L2</span><Trophy size={17} aria-hidden="true" />单维优势 / 漏水点排行榜</h2>
-          <p className="ix-card-sub">按 {dimensionLabel[shown]} 分组 · 绿条为贡献、红条为漏水 · {shown === 'SETUP' ? 'Setup 为多值，同一笔可计入多个 Setup' : '每笔只计入一组'}</p>
+          <h2 id="an-board-title"><span className="an-layer">L2</span><Trophy size={17} aria-hidden="true" />单维优势 / 漏水点排行榜<InfoTip content={`按 ${dimensionLabel[shown]} 分组；右向绿条为贡献、左向红条为漏水。${shown === 'SETUP' ? 'Setup 为多值，同一笔可计入多个 Setup' : '每笔只计入一组'}。n < 5 为小样本，置灰显示。`} /></h2>
         </div>
       </div>
       <div className="an-dims" role="group" aria-label="排行维度">
@@ -73,7 +73,7 @@ export function DimensionLeaderboardCard({ data, loading, error, onRetry, dimens
               const value = num(b.net_pnl) ?? 0;
               const width = `${Math.round((Math.abs(value) / peak) * 1000) / 20}%`;
               const label = bucketLabel(shown, b.key);
-              return <tr key={b.key}>
+              return <tr key={b.key} className={b.trade_count < 5 ? 'is-tiny' : undefined}>
                 <th scope="row" className="an-board-name" title={label}>{label}</th>
                 <td className="an-bar-col" aria-hidden="true">
                   <span className={`an-bar ${value >= 0 ? 'is-pos' : 'is-neg'}`} style={{ '--an-w': width } as CSSProperties /* SAFETY: custom property read by .an-bar */}><i /></span>
@@ -81,7 +81,7 @@ export function DimensionLeaderboardCard({ data, loading, error, onRetry, dimens
                 <td className="ix-num"><b className={toneClass(b.net_pnl)}>{fmtUnit(b.net_pnl, unit, zen)}</b></td>
                 <td className="ix-num">{fmtPct(b.win_rate)} <small className="ix-quiet">{b.wins}胜/{b.losses}负</small></td>
                 <td className="ix-num"><span className={toneClass(b.expectancy)}>{fmtUnit(b.expectancy, unit, zen)}</span></td>
-                <td className="ix-num">{b.trade_count}</td>
+                <td className="ix-num">{b.trade_count < 5 ? <small className="an-tiny-label" aria-label={`小样本 ${b.trade_count} 笔`}>n={b.trade_count}</small> : b.trade_count}</td>
                 <td className="ix-num">{fmtRatio(b.profit_factor)}</td>
                 <td><button type="button" className="ix-drill" onClick={() => onDrill(b)}>看 {b.trade_count} 笔<ArrowUpRight size={13} aria-hidden="true" /></button></td>
               </tr>;

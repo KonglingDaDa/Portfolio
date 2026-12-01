@@ -50,10 +50,9 @@ export function AnalyticsPage() {
 
   return (
     <section className="ix-page ix-analytics" aria-labelledby="page-title">
-      <PageHead title="深度分析"
+      <PageHead compact title="深度分析"
         description={`${rangeCaption(filter.range, month)} · 期望值 → 单维排行 → 时段/持仓结构 → 双维矩阵 → MAE/MFE，任一数字可穿透到交易历史 · 单位 ${prefs.unit}`} />
       <IntradayFilterBar state={filter} onChange={setFilter} instruments={instruments.data} />
-      {!workbookId && !book && <p className="ix-notice">统计口径为「全部参与统计的实盘工作表」；下钻到交易历史时会列出全部工作表，请在顶栏选定工作表以保持笔数一致。</p>}
 
       <div className="an-pair an-pair-l1">
         <ExpectancyCard kpis={kpis} unit={overview.data?.unit ?? prefs.unit} streaks={streaks} loading={overview.loading} error={overview.error} onRetry={overview.reload} zen={zen} />
@@ -69,7 +68,7 @@ export function AnalyticsPage() {
 
       <CrossMatrixCard data={matrix.data} loading={matrix.loading} error={matrix.error} onRetry={matrix.reload}
         x={axes.x} y={axes.y} onAxes={(x, y) => setAxes({ x, y })} zen={zen}
-        rowTotals={rowTotals.data} colTotals={colTotals.data} grand={kpis ? { count: kpis.trade_count, net: kpis.net_pnl } : null} onDrill={drill} />
+        rowTotals={rowTotals.data} colTotals={colTotals.data} grand={kpis ? { count: prefs.unit === 'R' ? kpis.valid_r_count : kpis.trade_count, net: kpis.net_pnl } : null} onDrill={drill} />
 
       <Suspense fallback={<section className="ix-card" aria-label="MAE / MFE"><Loading label="正在加载图表…" /></section>}>
         <MaeMfeCard points={scatter.data} loading={scatter.loading} error={scatter.error} onRetry={scatter.reload}

@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/ui/InfoTip';
 import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Grid3x3 } from 'lucide-react';
@@ -34,11 +35,11 @@ function heatClass(h: number) {
 function TotalCell({ bucket, unit, zen, label, onDrill }: { bucket: DimensionBucket | undefined; unit: '$' | 'R'; zen: boolean; label: string; onDrill: () => void }) {
   if (!bucket) return <td className="an-total ix-matrix-empty"><span aria-hidden="true">·</span><span className="ix-visually-hidden">无交易</span></td>;
   return (
-    <td className="an-total">
+    <td className={`an-total${bucket.trade_count < 5 ? ' is-tiny' : ''}`}>
       <button type="button" className="an-cell-btn" onClick={onDrill} aria-label={`查看${label}合计 ${bucket.trade_count} 笔交易`}>
         <b className={toneClass(bucket.net_pnl)}>{fmtUnitCompact(bucket.net_pnl, unit, zen)}</b>
         <span>{fmtPct(bucket.win_rate, 0)} · PF {fmtRatio(bucket.profit_factor, 2)}</span>
-        <small>{bucket.trade_count} 笔</small>
+        <small aria-label={bucket.trade_count < 5 ? `小样本 ${bucket.trade_count} 笔` : undefined}>{bucket.trade_count < 5 ? `n=${bucket.trade_count}` : `${bucket.trade_count} 笔`}</small>
       </button>
     </td>
   );
@@ -53,7 +54,7 @@ export function CrossMatrixCard({ data, loading, error, onRetry, x, y, onAxes, z
   const rows = useMemo(() => new Map((data && rowTotals?.dimension === data.y ? rowTotals.buckets : []).map((b) => [b.key, b])), [data, rowTotals]);
   const cols = useMemo(() => new Map((data && colTotals?.dimension === data.x ? colTotals.buckets : []).map((b) => [b.key, b])), [data, colTotals]);
   const best = useMemo(() => {
-    const cells = (data?.cells ?? []).filter((c) => c.trade_count >= 3);
+    const cells = (data?.cells ?? []).filter((c) => c.trade_count >= 5);
     const sorted = [...cells].sort((a, b) => (num(b.net_pnl) ?? 0) - (num(a.net_pnl) ?? 0));
     return { top: sorted[0], bottom: sorted.at(-1) };
   }, [data]);
@@ -64,8 +65,7 @@ export function CrossMatrixCard({ data, loading, error, onRetry, x, y, onAxes, z
     <section className="ix-card an-card" aria-labelledby="ix-matrix-title">
       <div className="ix-card-head">
         <div>
-          <h2 id="ix-matrix-title"><span className="an-layer">L4</span><Grid3x3 size={17} aria-hidden="true" />双维交叉热力矩阵</h2>
-          <p className="ix-card-sub">每格：净盈亏 · 胜率 · 盈利因子 · 笔数 · 点任一格、行头或列头直达对应交易（Setup 为多值，同一笔可落入多格）</p>
+          <h2 id="ix-matrix-title"><span className="an-layer">L4</span><Grid3x3 size={17} aria-hidden="true" />双维交叉热力矩阵<InfoTip content="每格展示净盈亏、胜率、盈利因子与笔数。点任一格、行头或列头查看对应交易。Setup 为多值，同一笔可落入多格。n < 5 为小样本，置灰且不参与最强/最弱组合评选。" /></h2>
         </div>
         <div className="ix-card-tools">
           <label className="ix-axis-pick"><span>Y 轴</span>
@@ -90,7 +90,7 @@ export function CrossMatrixCard({ data, loading, error, onRetry, x, y, onAxes, z
             {name(data.y, best.top.y)} × {name(data.x, best.top.x)}</button> <b className={toneClass(best.top.net_pnl)}>{fmtUnit(best.top.net_pnl, unit, zen)}</b>（{best.top.trade_count} 笔）</span>}
           {best.bottom && best.bottom !== best.top && <span>最弱组合：<button type="button" className="an-inline-drill" onClick={() => onDrill(cellParams(best.bottom?.x ?? '', best.bottom?.y ?? ''))}>
             {name(data.y, best.bottom.y)} × {name(data.x, best.bottom.x)}</button> <b className={toneClass(best.bottom.net_pnl)}>{fmtUnit(best.bottom.net_pnl, unit, zen)}</b>（{best.bottom.trade_count} 笔）</span>}
-          <span className="ix-quiet">（≥3 笔的格子）</span>
+          <span className="ix-quiet">n ≥ 5</span>
         </p>}
         <section className={`ix-table-wrap ix-matrix-wrap${loading ? ' ix-busy' : ''}`} aria-labelledby="ix-matrix-cap">
           <table className="ix-matrix">
@@ -110,12 +110,12 @@ export function CrossMatrixCard({ data, loading, error, onRetry, x, y, onAxes, z
                   const h = heatOf(cell, metric, peak);
                   return (
                     <td key={lx} style={{ '--ix-heat': `${Math.round(Math.abs(h) * 46)}%` } as CSSProperties /* SAFETY: custom property read by .ix-matrix td */}
-                      className={heatClass(h)}>
+                      className={`${heatClass(h)}${cell.trade_count < 5 ? ' is-tiny' : ''}`}>
                       <button type="button" className="an-cell-btn" onClick={() => onDrill(cellParams(lx, ly))}
                         title={`${name(data.y, ly)} × ${name(data.x, lx)}：${fmtUnit(cell.net_pnl, unit, zen)}，胜率 ${fmtPct(cell.win_rate)}，PF ${fmtRatio(cell.profit_factor)}，${cell.trade_count} 笔`}>
                         <b className={toneClass(cell.net_pnl)}>{fmtUnitCompact(cell.net_pnl, unit, zen)}</b>
                         <span>{fmtPct(cell.win_rate, 0)} · PF {fmtRatio(cell.profit_factor, 2)}</span>
-                        <small>{cell.trade_count} 笔</small>
+                        <small aria-label={cell.trade_count < 5 ? `小样本 ${cell.trade_count} 笔` : undefined}>{cell.trade_count < 5 ? `n=${cell.trade_count}` : `${cell.trade_count} 笔`}</small>
                       </button>
                     </td>
                   );

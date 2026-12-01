@@ -57,7 +57,8 @@ export function IntradayFilterBar({ state, onChange, instruments, children }: {
 }) {
   const { futures, others } = useMemo(() => {
     const active = (instruments ?? []).filter((i) => i.is_active);
-    return { futures: active.filter((i) => i.asset_class === 'FUTURES'), others: active.filter((i) => i.asset_class !== 'FUTURES') };
+    const ordered = [...active.filter((i) => i.asset_class === 'FUTURES'), ...active.filter((i) => i.asset_class !== 'FUTURES')];
+    return { futures: ordered.slice(0, 6), others: ordered.slice(6) };
   }, [instruments]);
   const set = (patch: Partial<IntradayFilterState>) => onChange({ ...state, ...patch });
   const otherSelected = others.some((i) => i.symbol === state.symbol);
@@ -70,7 +71,7 @@ export function IntradayFilterBar({ state, onChange, instruments, children }: {
         ]} />
       </div>
       <span className="ix-filter-sep" aria-hidden="true" />
-      <div className="ix-filter-group" role="group" aria-label="品种">
+      <div className="ix-filter-group ix-filter-symbols" role="group" aria-label="品种">
         <span className="ix-filter-label">品种</span>
         <div className="ix-chips">
           <button type="button" className="ix-chip" aria-pressed={state.symbol === ''} onClick={() => set({ symbol: '' })}>全部</button>

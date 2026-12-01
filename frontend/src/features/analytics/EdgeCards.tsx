@@ -1,4 +1,5 @@
-import { AlertTriangle, ArrowUpRight, Flame, Scale, Sigma } from 'lucide-react';
+import { ArrowUpRight, Scale, Sigma } from 'lucide-react';
+import { InfoTip } from '../../components/ui/InfoTip';
 import type { OverviewKPIs, StreakSummary, TiltSummary, Unit } from '../../contracts/types';
 import { abs, div, fromInt, neg, parseDec, toFixed } from '../statistics/shared/decimal';
 import { fmtPct, fmtR, fmtRatio, fmtUnit, num, tone, toneClass } from '../statistics/shared/format';
@@ -17,7 +18,7 @@ function captureMessage(ratio: number, pct: string) {
 export function ExpectancyCard({ kpis, unit, streaks, loading, error, onRetry, zen }: {
   kpis: OverviewKPIs | null; unit: Unit; streaks: StreakSummary | null; loading: boolean; error: string | null; onRetry: () => void; zen: boolean;
 }) {
-  const n = kpis?.trade_count ?? 0;
+  const n = kpis ? (unit === 'R' ? kpis.valid_r_count : kpis.trade_count) : 0;
   const pw = kpis ? share(kpis.wins, n) : null, pl = kpis ? share(kpis.losses, n) : null;
   const avgLoss = parseDec(kpis?.avg_loss);
   const lossMagnitude = avgLoss ? toFixed(abs(avgLoss), 6) : null;
@@ -28,8 +29,7 @@ export function ExpectancyCard({ kpis, unit, streaks, loading, error, onRetry, z
     <section className="ix-card an-card" aria-labelledby="an-exp-title">
       <div className="ix-card-head">
         <div>
-          <h2 id="an-exp-title"><span className="an-layer">L1</span><Sigma size={17} aria-hidden="true" />期望值引擎</h2>
-          <p className="ix-card-sub">E = 胜笔占比 × 平均盈利 − 亏笔占比 × 平均亏损（持平单计入分母）</p>
+          <h2 id="an-exp-title"><span className="an-layer">L1</span><Sigma size={17} aria-hidden="true" />期望值引擎<InfoTip content={`E = 胜笔占比 × 平均盈利 − 亏笔占比 × 平均亏损。持平单计入分母；R 模式仅使用有效 R 样本${unit === 'R' && kpis ? `，已排除 ${kpis.missing_r_count} 笔缺 R 单` : ''}。`} /></h2>
         </div>
       </div>
       {error && <ErrorBanner message={`期望值读取失败：${error}`} onRetry={onRetry} />}
@@ -56,11 +56,9 @@ export function ExpectancyCard({ kpis, unit, streaks, loading, error, onRetry, z
           <div><dt>当前连续</dt><dd className={current > 0 ? 'ix-positive' : current < 0 ? 'ix-negative' : ''}>
             {current === 0 ? '—' : `${current > 0 ? '连胜' : '连亏'} ${Math.abs(current)}`}</dd></div>
           <div><dt>平均 MAE / MFE</dt><dd>{streaks?.avg_mae_r ? fmtR(toFixed(neg(parseDec(streaks.avg_mae_r) ?? fromInt(0)), 4)) : '—'} / {fmtR(streaks?.avg_mfe_r)}</dd></div>
-          <div><dt>MFE 捕获率</dt><dd className={capture && num(streaks?.avg_capture_ratio) !== null && (num(streaks?.avg_capture_ratio) ?? 0) < 0.5 ? 'ix-warn-text' : ''}>
+          <div><dt>MFE 捕获率{capturePct && <InfoTip content={captureMessage(num(streaks?.avg_capture_ratio) ?? 0, capturePct)} />}</dt><dd className={capture && num(streaks?.avg_capture_ratio) !== null && (num(streaks?.avg_capture_ratio) ?? 0) < 0.5 ? 'ix-warn-text' : ''}>
             {capturePct ? `${capturePct}%` : '—'}</dd></div>
         </dl>
-        {capturePct && <p className="an-note"><Flame size={13} aria-hidden="true" />{captureMessage(num(streaks?.avg_capture_ratio) ?? 0, capturePct)}</p>}
-        {unit === 'R' && kpis.missing_r_count > 0 && <p className="an-note">R 模式已排除 {kpis.missing_r_count} 笔缺 R 单。</p>}
       </div>}
     </section>
   );
@@ -82,8 +80,7 @@ export function TiltCard({ tilt, loading, error, onRetry, zen, onDrill }: {
     <section className="ix-card an-card ix-tilt" aria-labelledby="ix-tilt-title">
       <div className="ix-card-head">
         <div>
-          <h2 id="ix-tilt-title"><span className="an-layer">L1</span><Scale size={17} aria-hidden="true" />违纪代价 Tilt Cost</h2>
-          <p className="ix-card-sub">违纪 = F 级或「没按计划」；守纪 = 按计划或 A/B/C 级{tilt ? `；免评 ${tilt.unrated_trade_count} 笔不计入` : ''}。点任一侧直达对应交易。</p>
+          <h2 id="ix-tilt-title"><span className="an-layer">L1</span><Scale size={17} aria-hidden="true" />违纪代价 Tilt Cost<InfoTip content={`违纪 = F 级或「没按计划」；守纪 = 按计划或 A/B/C 级${tilt ? `；免评 ${tilt.unrated_trade_count} 笔不计入` : ''}。点任一侧直达对应交易。${tilt ? tiltMessage(tilt, zen) : ''}`} /></h2>
         </div>
       </div>
       {error && <ErrorBanner message={`违纪统计读取失败：${error}`} onRetry={onRetry} />}
@@ -99,7 +96,6 @@ function TiltBody({ tilt, zen, onDrill, busy }: { tilt: TiltSummary; zen: boolea
   const ratio = on + off > 0 ? (on / (on + off)) * 100 : 50;
   const cost = parseDec(tilt.tilt_cost);
   const signedCost = cost ? toFixed(neg(cost), 6) : null;
-  const warn = tone(tilt.off_plan_pnl) === 'positive';
   return (
     <div className={`ix-tilt-body${busy ? ' ix-busy' : ''}`}>
       <button type="button" className="ix-tilt-side ix-tilt-on" onClick={() => onDrill('ON_PLAN')} disabled={tilt.on_plan_trade_count === 0}>
@@ -111,7 +107,6 @@ function TiltBody({ tilt, zen, onDrill, busy }: { tilt: TiltSummary; zen: boolea
         <div className="ix-tilt-bar" role="img" aria-label={`守纪与违纪盈亏绝对值占比 ${ratio.toFixed(0)}% 比 ${(100 - ratio).toFixed(0)}%`}>
           <span className="is-on" style={{ inlineSize: `${ratio}%` }} /><span className="is-off" style={{ inlineSize: `${100 - ratio}%` }} />
         </div>
-        <p className={`ix-quiet ix-tilt-msg${warn ? ' is-warn' : ''}`}>{warn && <AlertTriangle size={14} aria-hidden="true" />}{tiltMessage(tilt, zen)}</p>
       </div>
       <button type="button" className="ix-tilt-side ix-tilt-off" onClick={() => onDrill('OFF_PLAN')} disabled={tilt.off_plan_trade_count === 0}>
         <span>违纪 · {tilt.off_plan_trade_count} 笔 <ArrowUpRight size={13} aria-hidden="true" /></span>

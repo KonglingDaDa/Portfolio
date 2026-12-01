@@ -9,6 +9,8 @@ import { fmtUnit, num, toneClass, weekdayLabel } from './shared/format';
 import { alpha, useThemeColors } from './shared/hooks';
 import { Empty, Segmented } from './shared/ui';
 
+import { InfoTip } from '../../components/ui/InfoTip';
+
 type Mode = 'cumulative' | 'trade' | 'daily';
 type Axis = 'index' | 'date';
 
@@ -56,7 +58,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
       : `${v < 0 ? '−' : ''}$${Math.abs(v) >= 1000 ? `${(Math.abs(v) / 1000).toFixed(1)}k` : Math.abs(v).toFixed(0)}`;
 
     const chart: IChartApi = createChart(element, {
-      autoSize: true,
+      width: element.clientWidth, height: element.clientHeight,
       layout: { background: { color: 'transparent' }, textColor: colors.muted, fontSize: 11, panes: { separatorColor: colors.border, enableResize: false } },
       grid: { vertLines: { color: alpha(colors.border, 0.35) }, horzLines: { color: alpha(colors.border, 0.6) } },
       rightPriceScale: { visible: !hidden, borderColor: colors.border, scaleMargins: { top: 0.08, bottom: 0.06 } },
@@ -64,6 +66,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
       localization: { timeFormatter: (time: Time) => label(time), priceFormatter },
       crosshair: { horzLine: { labelVisible: !hidden, color: colors.quiet }, vertLine: { color: colors.quiet, labelBackgroundColor: colors.raised } },
       handleScale: { axisPressedMouseMove: false },
+      handleScroll: { vertTouchDrag: false },
     });
 
     const common = { priceLineVisible: false, lastValueVisible: !hidden };
@@ -96,6 +99,15 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
       }));
     }
     chart.timeScale().fitContent();
+    // Fit the whole sample after the responsive grid changes width; keeping old bar spacing clips recent trades.
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      chart.resize(entry.contentRect.width, entry.contentRect.height);
+      chart.timeScale().fitContent();
+      setHover(null);
+      setPin(null);
+    });
+    observer.observe(element);
 
     const onMove = (param: MouseEventParams<Time>) => {
       if (!param.time || !param.point) { setHover(null); return; }
@@ -131,6 +143,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
     };
     chart.subscribeClick(onClick);
     return () => {
+      observer.disconnect();
       chart.unsubscribeCrosshairMove(onMove);
       chart.unsubscribeClick(onClick);
       chart.remove();
@@ -151,8 +164,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
     <section className="ix-card ix-equity hero-scope" aria-labelledby="ix-equity-title">
       <div className="ix-card-head">
         <div>
-          <h2 id="ix-equity-title"><Activity size={17} aria-hidden="true" />收益曲线</h2>
-          <p className="ix-card-sub">{caption} · 按平仓顺序 · {unit === 'R' ? '仅含有效 R 单' : '美元净额'}</p>
+          <h2 id="ix-equity-title"><Activity size={17} aria-hidden="true" />收益曲线<InfoTip content={`${caption} · 按平仓顺序 · ${unit === 'R' ? '仅含有效 R 单' : '美元净额'}。下方红色面积为水下回撤（距历史峰值的回落）；紫色圆点为被剔除的 F 级 / Scalp 交易。单击曲线或柱子钉住详情，可直达交易历史或当日复盘。`} /></h2>
         </div>
         <div className="ix-card-tools">
           <Segmented<Mode> label="曲线类型" value={mode} onChange={setMode} size="sm" options={[
@@ -178,8 +190,6 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
         {pin && <PinCard pin={pin} equity={equity} daily={daily} unit={unit} zen={zen} onClose={() => setPin(null)}
           onOpenTrade={onOpenTrade} onOpenDay={onOpenDay} onOpenDayHistory={onOpenDayHistory} />}
       </div>
-      {mode === 'cumulative' && !isEmpty && <p className="ix-quiet ix-equity-foot">下方红色面积为水下回撤（距历史峰值的回落）。紫色圆点为被剔除的 F 级 / Scalp 交易。单击曲线钉住该笔并下钻。</p>}
-      {mode !== 'cumulative' && !isEmpty && <p className="ix-quiet ix-equity-foot">单击柱子钉住详情，可直达交易历史或当日复盘。</p>}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Inbox, Loader2, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { InfoTip } from '../../../components/ui/InfoTip';
 import { AsciiStandby } from '../../../components/ascii/AsciiStandby';
 import type { Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
 import { adherenceLabel, directionLabel } from './labels';
@@ -61,12 +62,12 @@ export function Empty({ title, children, action, art }: { title: string; childre
   );
 }
 
-export function PageHead({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
+export function PageHead({ title, description, actions, compact = false }: { title: string; description: string; actions?: ReactNode; compact?: boolean }) {
   return (
     <header className="ix-head">
       <div>
-        <h1 id="page-title">{title}</h1>
-        <p className="ix-head-desc">{description}</p>
+        <h1 id="page-title">{title}{compact && <InfoTip content={description} label={`${title}说明`} />}</h1>
+        {!compact && <p className="ix-head-desc">{description}</p>}
       </div>
       {actions && <div className="ix-head-actions">{actions}</div>}
     </header>
