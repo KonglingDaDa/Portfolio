@@ -60,7 +60,7 @@
 - **独占目录**：`frontend/src/features/regression/hardreview-r1.mjs` 及全仓合并验收
 - **依赖**：W1、W2、W3、W4、W5、W6
 - [x] 7.1 将 W1～W6 分支合并回主干并在 `frontend/src/features/regression/hardreview-r1.mjs` 新增 `T09` 回归测试组（验证实盘/模拟工作表口径一致性、`R` 模式期望值分母、股票跨页已实现与 DRIP 被动收入口径、Stale 平滑过渡、`InfoTip` 与 `DatePopover` 键盘/鼠标交互，以及 `3440 / 1440 / 375` 三视口零横向溢出与首屏高度），运行 `./scripts/verify.sh` 与 `./scripts/verify-e2e.sh` 全部通过
-- [ ] 7.2 启动全新零历史会话的独立 `HardReview · GPT-6 Astra` 完成收口审查并清零所有 P0/P1/P2 发现，热重启本地 `127.0.0.1:8791` 服务完成真机实测
+- [x] 7.2 启动全新零历史会话的独立 `HardReview · GPT-6 Astra` 完成收口审查并清零所有 P0/P1/P2 发现，热重启本地 `127.0.0.1:8791` 服务完成真机实测
 
 ## Workflow follow-up
 
