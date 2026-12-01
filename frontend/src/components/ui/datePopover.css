@@ -70,6 +70,65 @@
   gap: .55rem;
 }
 
+.dd-date-range-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .4rem;
+}
+
+.dd-date-range-slot {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dd-date-range-slot.is-active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.dd-date-slot-select {
+  display: grid;
+  gap: .15rem;
+  flex: 1;
+  min-inline-size: 0;
+  padding: .35rem .25rem .35rem .4rem;
+  text-align: start;
+  font-size: .68rem;
+  color: var(--muted);
+  border-radius: 7px;
+}
+
+.dd-date-slot-select strong {
+  font-size: .72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dd-date-slot-clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  border-radius: 6px;
+  color: var(--quiet);
+}
+
+.dd-date-slot-clear:hover {
+  color: var(--negative);
+  background: var(--raised);
+}
+
+.dd-date-pop button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
 .dd-date-nav {
   display: flex;
   align-items: center;

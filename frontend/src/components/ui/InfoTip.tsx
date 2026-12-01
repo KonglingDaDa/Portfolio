@@ -22,7 +22,27 @@ export function InfoTip({ content, label = '查看口径与说明', className = 
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 });
 
-  const close = useCallback(() => setOpen(false), []);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current !== null) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+  const close = useCallback(() => {
+    cancelClose();
+    setOpen(false);
+  }, [cancelClose]);
+  const show = useCallback(() => {
+    cancelClose();
+    setOpen(true);
+  }, [cancelClose]);
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(close, 110);
+  }, [cancelClose, close]);
+
+  useEffect(() => cancelClose, [cancelClose]);
 
   const measure = useCallback(() => {
     const anchor = btnRef.current;
@@ -67,11 +87,11 @@ export function InfoTip({ content, label = '查看口径与说明', className = 
         className="dd-infotip-btn"
         aria-label={label}
         aria-describedby={open ? id : undefined}
-        onPointerEnter={() => setOpen(true)}
-        onPointerLeave={close}
-        onFocus={() => setOpen(true)}
-        onBlur={close}
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        onPointerEnter={show}
+        onPointerLeave={scheduleClose}
+        onFocus={show}
+        onBlur={(e) => { if (!bubbleRef.current?.contains(e.relatedTarget)) close(); }}
+        onClick={(e) => { e.stopPropagation(); cancelClose(); setOpen((v) => !v); }}
       >
         <CircleHelp size={14} strokeWidth={1.5} aria-hidden="true" />
       </button>
@@ -80,6 +100,13 @@ export function InfoTip({ content, label = '查看口径与说明', className = 
           ref={bubbleRef}
           id={id}
           role="tooltip"
+          tabIndex={-1}
+          onPointerEnter={show}
+          onPointerLeave={scheduleClose}
+          onFocus={show}
+          onBlur={(e) => {
+            if (!bubbleRef.current?.contains(e.relatedTarget) && !btnRef.current?.contains(e.relatedTarget)) close();
+          }}
           className="dd-infotip-bubble"
           style={{ left: `${pos.left}px`, top: `${pos.top}px`, maxInlineSize: `min(${maxWidth}px, calc(100vw - 16px))` }}
         >

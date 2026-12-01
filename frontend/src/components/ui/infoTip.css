@@ -48,7 +48,8 @@
   letter-spacing: 0;
   text-transform: none;
   white-space: normal;
-  pointer-events: none;
+  pointer-events: auto;
+  user-select: text;
 }
 
 .dd-infotip-bubble strong,
