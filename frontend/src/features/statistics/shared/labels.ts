@@ -37,3 +37,32 @@ export const mistakeHint: Record<string, string> = {
 };
 export const preEntryChecklist = ['已确认 Always-In 方向与市场周期', '有明确的信号 K 与 Setup', '止损位置已定，单笔风险未超红线',
   '目标位 ≥ 1R 且有合理路径', '情绪平稳，非报复/追单'] as const;
+
+/* ---- Drill-down vocabulary shared by #analytics and #history (appended by T03). ---- */
+
+export const sessionOptions = ['OPEN', 'MIDDAY', 'CLOSE', 'ETH'] as const;
+export const holdOptions = ['<5m', '5–15m', '15–30m', '30–60m', '60m+'] as const;
+export const holdLabel: Record<string, string> = { '<5m': '< 5 分钟', '5–15m': '5–15 分钟', '15–30m': '15–30 分钟', '30–60m': '30–60 分钟', '60m+': '60 分钟以上' };
+export const weekdayOptions = [1, 2, 3, 4, 5, 0, 6] as const;
+export const weekdayName = (n: number) => weekdays[n] ?? String(n);
+export const sessionName = (value: string) => sessionLabel[value] ?? value;
+export const tiltLabel: Record<string, string> = { ON_PLAN: '守纪（按计划 / A·B·C 级）', OFF_PLAN: '违纪（F 级或没按计划）' };
+export const excursionLabel: Record<string, string> = {
+  MAE_DEEP: 'MAE ≥ 1R（扛过止损）', GAVE_BACK: '浮盈 ≥ 1R 后大幅回吐', CLEAN: '浮亏 < 0.5R 且盈利',
+};
+/** History sentinel for the analytics UNSET bucket (empty Setup / market cycle). */
+export const UNSET_FILTER = '__UNSET__';
+
+/** Analytics keys escape literal reserved names with one backslash; strip it for display only. */
+export function decodeLabelKey(key: string) {
+  const rest = key.startsWith('\\') ? key.slice(1) : null;
+  return rest !== null && (rest === 'UNSET' || rest === UNSET_FILTER || rest.startsWith('\\')) ? rest : key;
+}
+
+/** Display name of an analytics bucket key (UNSET → 未填写, escaped literals unescaped). */
+export function bucketLabel(dimension: AnalyticsDimension, key: string): string {
+  if (key === 'UNSET' || key === UNSET_FILTER) return '未填写';
+  const value = decodeLabelKey(key);
+  if (dimension === 'HOLD_DURATION') return holdLabel[value] ?? value;
+  return value === 'UNSET' ? value : axisValueLabel(dimension, value);
+}

@@ -133,6 +133,8 @@
 .ix-field { display: grid; gap: .35rem; min-inline-size: 0; align-content: start; }
 .ix-field > span { font-size: .76rem; font-weight: 600; color: var(--muted); display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; }
 .ix-field > span em { font-style: normal; color: var(--quiet); font-weight: 500; margin-inline-start: auto; font-size: .75rem; }
+fieldset.ix-field { border: 0; margin: 0; padding: 0; }
+.ix-field > legend { padding: 0; margin-block-end: .35rem; font-size: .76rem; font-weight: 600; color: var(--muted); }
 .ix-hint { font-size: .74rem; color: var(--quiet); }
 .ix-check { display: flex; align-items: center; gap: .5rem; font-size: .82rem; color: var(--text); }
 .ix-check input { inline-size: 1rem; block-size: 1rem; }
@@ -151,3 +153,33 @@
 @media (forced-colors: active) {
   .ix-seg button[aria-pressed="true"], .ix-chip[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
+
+/* ---- Shared additions for #entry / #history / #analytics (T03, append-only). ---- */
+.ix-btn-xs { min-block-size: 1.6rem; padding: .1rem .45rem; font-size: .72rem; border-radius: .45rem; }
+.ix-btn-accent { color: var(--accent); background: var(--accent-bg); border-color: transparent; }
+.ix-btn-accent:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 16%, var(--accent-bg)); border-color: transparent; }
+.ix-warn-text { color: var(--warning); }
+.ix-chip-note { font-size: .7rem; font-weight: 600; color: var(--accent); }
+.ix-submit-imgs { display: inline-flex; align-items: center; gap: .25rem; }
+.ix-chip[aria-pressed="true"] .ix-chip-note { color: inherit; opacity: .75; }
+.ix-filter-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .18rem .3rem .18rem .65rem; min-block-size: 1.75rem; border-radius: 999px; font-size: .76rem; color: var(--accent); background: var(--accent-bg); }
+.ix-filter-chip b { font-weight: 650; color: var(--text); }
+.ix-filter-chip button { display: inline-grid; place-items: center; inline-size: 1.3rem; block-size: 1.3rem; border-radius: 50%; color: var(--accent); }
+.ix-filter-chip button:hover { background: color-mix(in oklab, var(--accent) 18%, transparent); }
+.ix-drill { display: inline-flex; align-items: center; gap: .2rem; padding: .12rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 600; color: var(--accent); white-space: nowrap; transition: background-color 140ms ease; }
+.ix-drill:hover { background: var(--accent-bg); }
+
+/* Rendered Markdown (journal renderer reused outside the journal page). */
+.ix-md .jr-md { display: grid; gap: .5rem; font-size: .84rem; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
+.ix-md .jr-md :is(h3, h4, h5) { font-size: .9rem; font-weight: 650; margin-block-start: .3rem; }
+.ix-md .jr-md :is(ul, ol) { padding-inline-start: 1.2rem; display: grid; gap: .2rem; }
+.ix-md .jr-md ul { list-style: disc; }
+.ix-md .jr-md ol { list-style: decimal; }
+.ix-md .jr-md li:has(> .jr-md-task) { list-style: none; margin-inline-start: -1.2rem; display: flex; align-items: center; gap: .4rem; }
+.ix-md .jr-md code { font-family: var(--font-mono); font-size: .78rem; padding: .05rem .3rem; border-radius: .3rem; background: var(--raised); }
+.ix-md .jr-md pre { font-family: var(--font-mono); font-size: .76rem; padding: .6rem .75rem; border-radius: var(--radius-sm); background: var(--raised); overflow-x: auto; }
+.ix-md .jr-md blockquote { padding-inline-start: .75rem; color: var(--muted); background: var(--sunken); border-radius: var(--radius-sm); padding-block: .35rem; }
+.ix-md .jr-md img { max-inline-size: 100%; max-block-size: 18rem; border-radius: var(--radius-sm); }
+.ix-md .jr-md a { color: var(--accent); text-decoration: underline; }
+.ix-md .jr-md-imgbtn { display: block; cursor: zoom-in; }
+.ix-md .jr-md-blocked { color: var(--quiet); font-size: .76rem; }
