@@ -39,7 +39,6 @@ export function StockActivitiesPage() {
   const [symbol, setSymbol] = useState('');
   const [query, setQuery] = useState('');
   const [q, setQ] = useState('');
-  const [page, setPage] = useState(0);
   const [entryOpen, setEntryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [rows, setRows] = useState<Map<string, RowMode>>(new Map());
@@ -50,7 +49,7 @@ export function StockActivitiesPage() {
   const entryParam = params.get('entry');
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { setQ(query.trim()); setPage(0); }, 250);
+    const timer = window.setTimeout(() => setQ(query.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [query]);
   useEffect(() => {
@@ -67,6 +66,13 @@ export function StockActivitiesPage() {
     ...(q ? { q } : {}),
     ...(types.length ? { activity_types: types.join(',') } : {}),
   };
+  // The page number belongs to one filter set (account, range, type, symbol, search): any change of
+  // the filters starts again at page 1 (render-time reset, so the old page is never fetched).
+  const baseKey = JSON.stringify(base);
+  const [paging, setPaging] = useState({ key: baseKey, page: 0 });
+  if (paging.key !== baseKey) setPaging({ key: baseKey, page: 0 });
+  const page = paging.key === baseKey ? paging.page : 0;
+  const setPage = (next: number) => setPaging({ key: baseKey, page: next });
   const filter: StockActivityFilter = { ...base, limit: pageSize, offset: page * pageSize };
   const list = useLoader(`acts:${JSON.stringify(filter)}:${rev}`, (signal) => api.listStockActivities(filter, signal));
   const batches = useLoader(`stock-batches:${rev}`, (signal) => api.listStockImportBatches(signal));
@@ -75,9 +81,15 @@ export function StockActivitiesPage() {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const merged = !accounts.selected;
   const accountName = (id: string) => accounts.accounts.find((a) => a.id === id)?.name ?? id;
+  // Deleting the last row of the last page (or any shrink of the result) must not strand the user
+  // on an empty page past the end: step back to the last page that still has rows.
+  const overflow = list.data !== null && page > 0 && page * pageSize >= total;
+  useEffect(() => {
+    if (overflow) setPaging({ key: baseKey, page: Math.max(0, Math.ceil(total / pageSize) - 1) });
+  }, [overflow, baseKey, total]);
 
   // ?focus=<activity_id>: locate the row under the current filters, widening them if needed.
-  const locate = useLoader(focusId ? `locate:${focusId}:${JSON.stringify(base)}:${rev}` : 'locate:none', (signal) => focusId
+  const locate = useLoader(focusId ? `locate:${focusId}:${baseKey}:${rev}` : 'locate:none', (signal) => focusId
     ? api.listStockActivities({ ...base, limit: 0 }, signal) : Promise.resolve(null));
   useEffect(() => {
     if (!focusId || !locate.data) return;
@@ -105,7 +117,6 @@ export function StockActivitiesPage() {
       return next;
     });
   }
-  function changeFilter(apply: () => void) { apply(); setPage(0); }
 
   return (
     <section className="pf-page pf-stocks" aria-labelledby="page-title">
@@ -129,13 +140,13 @@ export function StockActivitiesPage() {
         {target && (zen ? <Notice tone="info">隐私模式下不显示导入内容。</Notice>
           : <ImportWizard accounts={accounts.accounts} defaultAccount={target.id} zen={zen} onClose={() => setImportOpen(false)} />)}
       </Reveal>
-      <CashBand data={list.data} zen={zen} active={group} onPick={(g) => changeFilter(() => setGroup(g))} />
+      <CashBand data={list.data} zen={zen} active={group} onPick={setGroup} />
       <div className="pf-card pf-ledger-card">
         <div className="pf-toolbar pf-toolbar--wrap" role="search" aria-label="筛选流水">
           <div className="pf-seg pf-seg--sm" role="group" aria-label="类型分组">
             {groups.map((g) => {
               const count = g.types.length === 0 ? sumCounts(list.data, null) : sumCounts(list.data, g.types);
-              return <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => changeFilter(() => setGroup(g.id))}>{g.label} <span className="pf-count">{count}</span></button>;
+              return <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label} <span className="pf-count">{count}</span></button>;
             })}
           </div>
           <label className="pf-search"><Search size={14} aria-hidden="true" />
@@ -146,7 +157,7 @@ export function StockActivitiesPage() {
         </div>
         {(list.data?.symbol_counts.length ?? 0) > 0 && <div className="pf-symchips" role="group" aria-label="标的快筛">
           {list.data?.symbol_counts.map((s) => <button key={s.symbol} type="button" className="pf-chip" aria-pressed={symbol === s.symbol}
-            onClick={() => changeFilter(() => setSymbol(symbol === s.symbol ? '' : s.symbol))}>{s.symbol} <span className="pf-count">{s.count}</span></button>)}
+            onClick={() => setSymbol(symbol === s.symbol ? '' : s.symbol)}>{s.symbol} <span className="pf-count">{s.count}</span></button>)}
         </div>}
         {list.error && <Notice tone="error" title="流水加载失败" action={<button type="button" className="pf-btn pf-btn--sm" onClick={list.reload}>重试</button>}>{list.error}</Notice>}
         {list.loading && !list.data && <Skeleton />}
@@ -155,9 +166,9 @@ export function StockActivitiesPage() {
           rows={rows} setMode={setMode} pulse={pulse} accounts={accounts.accounts} defaultAccount={target?.id ?? ''}
           onFlash={(text, ok = true) => setFlash({ tone: ok ? 'ok' : 'error', text })} />}
         {pages > 1 && <nav className="pf-pager" aria-label="流水分页">
-          <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
+          <button type="button" className="pf-btn pf-btn--sm" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
           <span className="pf-muted">第 {page + 1} / {pages} 页 · 每页 {pageSize} 条</span>
-          <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
+          <button type="button" className="pf-btn pf-btn--sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
         </nav>}
       </div>
       <details className="pf-card pf-batches">

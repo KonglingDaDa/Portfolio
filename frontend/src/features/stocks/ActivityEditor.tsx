@@ -151,16 +151,17 @@ export function DryRunImpact({ input, activityId, zen, hint, compact = false }: 
   input: StockActivityInput | null; activityId: string | null; zen: boolean; hint?: string; compact?: boolean;
 }) {
   const key = input ? JSON.stringify({ activityId, input }) : '';
-  const [state, setState] = useState<{ key: string; impact: StockActivityImpact | null; error: string | null; loading: boolean }>({ key: '', impact: null, error: null, loading: false });
+  // A response only ever describes the exact input it was requested for (`resolved.key`). While the
+  // current input has no response yet, nothing from an older input is shown.
+  const [resolved, setResolved] = useState<{ key: string; impact: StockActivityImpact | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!key || !input || zen) return;
     const controller = new AbortController();
-    setState((prev) => ({ ...prev, key, loading: true }));
     const timer = window.setTimeout(() => {
       api.dryRunStockActivity({ activity_id: activityId, input }, controller.signal).then((impact) => {
-        if (!controller.signal.aborted) setState({ key, impact, error: null, loading: false });
+        if (!controller.signal.aborted) setResolved({ key, impact, error: null });
       }, (error: unknown) => {
-        if (!controller.signal.aborted && !isAbort(error)) setState({ key, impact: null, error: errorText(error), loading: false });
+        if (!controller.signal.aborted && !isAbort(error)) setResolved({ key, impact: null, error: errorText(error) });
       });
     }, 280);
     return () => { controller.abort(); window.clearTimeout(timer); };
@@ -168,13 +169,14 @@ export function DryRunImpact({ input, activityId, zen, hint, compact = false }: 
   }, [key, zen]);
 
   if (zen) return null;
-  const current = state.key === key ? state : null;
+  const current = resolved?.key === key ? resolved : null;
   const impact = current?.impact ?? null;
+  const pending = input !== null && current === null;
   return (
-    <div className={`pf-impact${compact ? ' pf-impact--compact' : ''}`} aria-live="polite">
+    <div className={`pf-impact${compact ? ' pf-impact--compact' : ''}`} aria-live="polite" aria-busy={pending}>
       <span className="pf-impact-tag"><FlaskConical size={12} aria-hidden="true" />影响预演</span>
       {!input && <span className="pf-muted">{hint ?? '填写完整后自动预演记账影响'}</span>}
-      {input && (!current || current.loading) && !impact && <span className="pf-muted">正在按账本重放预演…</span>}
+      {pending && <span className="pf-muted">{resolved ? '正在重算 FIFO 影响…' : '正在按账本重放预演…'}</span>}
       {input && current?.error && <span className="is-neg" role="alert">{current.error}</span>}
       {input && impact?.error && <span className="is-neg" role="alert">{impact.error.message}</span>}
       {input && impact && !impact.error && <ImpactFacts impact={impact} input={input} zen={zen} />}

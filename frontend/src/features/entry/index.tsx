@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { FileSpreadsheet, SquarePen } from 'lucide-react';
 import { api } from '../../contracts/api';
@@ -32,40 +32,47 @@ function seedFrom(t: TradeDetail): EntrySeed {
 
 export function EntryPage() {
   const { workbooks, workbookId, prefs, navigate, reloadWorkbooks, search, updateSearchParams } = useAppShell();
+  // URL ?edit=<id> is the single source of truth for edit mode. The trade body is cached per id and
+  // only counts while the URL still names it, so clearing ?edit (Cmd+K 新建交易, 放弃编辑, back
+  // button) drops edit mode in the same render: no frame can PUT to the old trade.
   const editParam = new URLSearchParams(search).get('edit');
   const [tab, setTab] = useState<Tab>('manual');
-  const [editing, setEditing] = useState<TradeDetail | null>(null);
-  // URL ?edit=<id> is the contract; the sessionStorage handoff stays for older callers.
-  const [pendingEdit, setPendingEdit] = useState<string | null>(() => editParam ?? peekEditTrade());
+  const [loaded, setLoaded] = useState<{ id: string; trade: TradeDetail } | null>(null);
+  const editing = editParam && loaded?.id === editParam ? loaded.trade : null;
+  const pendingEdit = editParam !== null && editing === null;
   const [editError, setEditError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ result: TradeSaveResult; edited: boolean } | null>(null);
-  const [seed, setSeed] = useState<{ value: EntrySeed; rev: number } | null>(null);
+  // Every new-trade form mount gets its own revision; `seed` pre-fills it after 「继续记下一笔」.
+  const [fresh, setFresh] = useState<{ rev: number; seed: EntrySeed | null }>({ rev: 0, seed: null });
   const instruments = useApi((signal) => api.listInstruments(signal), []);
   const redLines = useApi((signal) => api.getRedLines(signal), []);
 
-  useEffect(() => {
-    if (editParam && editParam !== editing?.id) setPendingEdit(editParam);
-  }, [editParam, editing?.id]);
+  // Legacy sessionStorage handoff: move it into the URL once, before paint, then forget it.
+  useLayoutEffect(() => {
+    const legacy = peekEditTrade();
+    if (!legacy) return;
+    clearEditTrade();
+    if (!new URLSearchParams(window.location.search).get('edit')) updateSearchParams({ edit: legacy });
+  }, [updateSearchParams]);
 
   useEffect(() => {
-    if (!pendingEdit) return;
+    if (!editParam) { setLoaded(null); return; }
     const controller = new AbortController();
-    api.getTrade(pendingEdit, controller.signal).then((trade) => {
+    api.getTrade(editParam, controller.signal).then((trade) => {
       if (controller.signal.aborted) return;
-      clearEditTrade(); setEditing(trade); setPendingEdit(null); setEditError(null); setTab('manual');
+      setLoaded({ id: editParam, trade }); setEditError(null); setTab('manual');
+      // The next new-trade form (after Cmd+K 新建交易 / 放弃编辑) mounts blank under a fresh key.
+      setFresh((f) => ({ rev: f.rev + 1, seed: null }));
     }, (e: unknown) => {
       if (controller.signal.aborted) return;
-      clearEditTrade(); setPendingEdit(null);
       updateSearchParams({ edit: null });
       setEditError(`无法载入待编辑交易：${errorText(e)}`);
     });
+    // Aborts the in-flight read when ?edit changes or disappears.
     return () => controller.abort();
-  }, [pendingEdit, updateSearchParams]);
+  }, [editParam, updateSearchParams]);
 
-  const doneEditing = () => {
-    setEditing(null);
-    if (editParam) updateSearchParams({ edit: null });
-  };
+  const doneEditing = () => updateSearchParams({ edit: null });
 
   const onTabKey = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -77,7 +84,7 @@ export function EntryPage() {
   const openJournal = (t: TradeDetail) => navigate('journal', { date: t.trading_day, workbookId: t.workbook_id, params: { jview: 'day', trade: t.id } });
   const openHistory = (t: TradeDetail) => navigate('history', { workbookId: t.workbook_id, params: { expand: t.id } });
   const continueNext = (t: TradeDetail) => {
-    setSeed((s) => ({ value: seedFrom(t), rev: (s?.rev ?? 0) + 1 }));
+    setFresh((f) => ({ rev: f.rev + 1, seed: seedFrom(t) }));
     setSaved(null);
     requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.ix-entry input[inputmode="decimal"]')?.focus());
   };
@@ -101,8 +108,8 @@ export function EntryPage() {
 
       <div role="tabpanel" aria-labelledby="ix-tab-manual" hidden={tab !== 'manual'}>
         {pendingEdit ? <Loading label="正在读取待编辑交易…" /> : instruments.data
-          ? <ManualEntry key={editing?.id ?? `new-${seed?.rev ?? 0}`} instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId}
-            zen={prefs.zen_mode} redLines={redLines.data} editing={editing} seed={editing ? null : seed?.value ?? null}
+          ? <ManualEntry key={editing ? `edit-${editing.id}` : `new-${fresh.rev}`} instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId}
+            zen={prefs.zen_mode} redLines={redLines.data} editing={editing} seed={editing ? null : fresh.seed}
             onDoneEditing={doneEditing} onSaved={(result, edited) => setSaved({ result, edited })} />
           : instruments.loading && <Loading label="正在读取品种表…" />}
       </div>

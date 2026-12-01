@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
-import type { HoldingPosition, StockActivity, StockAttribution, StockContribution, StockEquityPoint, StockMonthlyDividend, StockMonthlyReturn, StockPerformance, StockRiskMetrics } from '../../contracts/types';
+import type { HoldingPosition, StockActivity, StockAttribution, StockContribution, StockEquityPoint, StockFilter, StockMonthlyDividend, StockMonthlyReturn, StockPerformance, StockRiskMetrics } from '../../contracts/types';
 import { EChart, alphaHex, axisBase, divergingColor, escapeHTML, labelOn, tooltipBase, usePalette } from './charts';
 import { StockCommandBar, useRecordAction } from './StockCommandBar';
 import { StockTimeChart } from './StockTimeChart';
@@ -22,15 +22,17 @@ export function StockPerformancePage() {
   const accounts = useStockAccounts();
   const rev = useStockRevision();
   const { range, setRange, filter } = useStockRange();
-  const limits = thresholdsOf(useStockPrefs().data);
+  const stockPrefs = useStockPrefs();
+  const limits = thresholdsOf(stockPrefs.data);
   const record = useRecordAction();
   const scope = accounts.selected ? { account_id: accounts.selected } : {};
-  const perf = useLoader(`perf:${accounts.selected}:${range.raw}:${rev}`, (signal) => api.getStockPerformance({ ...scope, ...filter }, signal));
+  const [bench, setBench] = useState<Bench | null>(null);
+  // Until the stored preference arrives the default benchmark is unknown; wait instead of guessing.
+  const benchmark = bench ?? limits.benchmark;
+  const perf = useBenchPerformance({ ...scope, ...filter }, `${accounts.selected}:${range.raw}:${rev}`, benchmark, bench !== null || stockPrefs.loaded);
   const full = useLoader(range.preset === 'ALL' ? 'perf-all:same' : `perf-all:${accounts.selected}:${rev}`, (signal) => range.preset === 'ALL' ? Promise.resolve(null) : api.getStockPerformance(scope, signal));
   const closed = useLoader(`perf-closed:${accounts.selected}:${rev}`, (signal) => api.getHoldings({ ...scope, status: 'CLOSED' }, signal));
   const open = useLoader(`perf-open:${accounts.selected}:${rev}`, (signal) => api.getHoldings({ ...scope, status: 'OPEN' }, signal));
-  const [bench, setBench] = useState<Bench | null>(null);
-  const benchmark = bench ?? limits.benchmark;
   const data = perf.data;
   const matrixSource = range.preset === 'ALL' ? data : full.data;
   const accountOf = useMemo(() => {
@@ -63,7 +65,7 @@ export function StockPerformancePage() {
         </div>
         <div className="pf-grid-2">
           <IncomeCard months={data.monthly_dividends} equity={data.equity} zen={zen} accountScope={accounts.selected} filter={filter} rangeKey={range.raw} rev={rev} />
-          <RiskTable risk={data.risk} riskFree={data.risk_free_pct} bench={benchmark} />
+          <RiskTable risk={data.risk} riskFree={data.risk_free_pct} bench={benchmark} pending={perf.riskPending} />
         </div>
       </>}
     </section>
@@ -470,23 +472,47 @@ const riskRows: { label: string; pick: (r: StockRiskMetrics) => string; relative
   { label: '信息比率', pick: (r) => num(r.information_ratio)?.toFixed(2) ?? '—', relative: true },
 ];
 
-function RiskTable({ risk, riskFree, bench }: { risk: StockRiskMetrics[]; riskFree: string; bench: Bench }) {
+function RiskTable({ risk, riskFree, bench, pending }: { risk: StockRiskMetrics[]; riskFree: string; bench: Bench; pending: boolean }) {
   const cols = ['PORTFOLIO', 'SPY', 'QQQ'].map((series) => risk.find((r) => r.series === series) ?? null);
   const port = cols[0];
+  const cell = (row: typeof riskRows[number], c: StockRiskMetrics | null, i: number) => {
+    if (!c || (row.relative && i > 0)) return '—';
+    // Relative metrics of the previous benchmark are never shown while the new one is computed.
+    if (row.relative && pending) return <span className="pf-muted">重算中…</span>;
+    return row.pick(c);
+  };
   return (
     <article className="pf-card">
-      <div className="pf-card-head"><div><h2>风险指标对照</h2><p>日收益 × 252 年化 · 无风险利率 {pct(riskFree, 2)} · 相对指标以 {bench} 为基准 · 观察 {port?.observed_days ?? 0} 天</p></div></div>
+      <div className="pf-card-head"><div><h2>风险指标对照</h2><p>日收益 × 252 年化 · 无风险利率 {pct(riskFree, 2)} · {pending
+        ? <span role="status">正在以 {bench} 为基准重算相对指标…</span> : <>相对指标以 {bench} 为基准</>} · 观察 {port?.observed_days ?? 0} 天</p></div></div>
       {risk.length === 0 ? <Empty title="数据不足以计算风险指标" /> : <TableRegion label="组合与基准风险指标" className="pf-table-wrap--flat">
-        <table className="pf-table pf-table--dense pf-risk">
+        <table className="pf-table pf-table--dense pf-risk" aria-busy={pending}>
           <thead><tr><th scope="col">指标</th><th scope="col" className="num">组合</th><th scope="col" className="num">SPY</th><th scope="col" className="num">QQQ</th></tr></thead>
           <tbody>{riskRows.map((row) => (
             <tr key={row.label}>
               <th scope="row">{row.label}</th>
-              {cols.map((c, i) => <td key={i} className={`num${i === 0 ? ' is-strong' : ''}`}>{c ? (row.relative && i > 0 ? '—' : row.pick(c)) : '—'}</td>)}
+              {cols.map((c, i) => <td key={i} className={`num${i === 0 ? ' is-strong' : ''}`}>{cell(row, c, i)}</td>)}
             </tr>
           ))}</tbody>
         </table>
       </TableRegion>}
     </article>
   );
+}
+
+/**
+ * Performance for one benchmark. Only the portfolio's relative risk metrics depend on it (computed
+ * server-side via `?benchmark=`), so while a SPY ⇄ QQQ switch reloads, the rest of the tear sheet keeps
+ * the last response for the same account / range / ledger revision and `riskPending` flags the stale
+ * relative metrics instead of showing them.
+ */
+function useBenchPerformance(filter: StockFilter, baseKey: string, benchmark: Bench, ready: boolean) {
+  const perf = useLoader(ready ? `perf:${baseKey}:${benchmark}` : 'perf:wait-benchmark',
+    (signal) => ready ? api.getStockPerformance({ ...filter, benchmark }, signal) : Promise.resolve(null));
+  const [settled, setSettled] = useState<{ baseKey: string; data: StockPerformance } | null>(null);
+  useEffect(() => {
+    if (perf.data) setSettled({ baseKey, data: perf.data });
+  }, [perf.data, baseKey]);
+  const fallback = !perf.data && !perf.error && settled?.baseKey === baseKey ? settled.data : null;
+  return { data: perf.data ?? fallback, riskPending: fallback !== null, error: perf.error, reload: perf.reload };
 }

@@ -449,6 +449,144 @@ try {
   await page.locator(`[id*="${savedMulti.id}"], article, section`).first().waitFor();
   console.log('PASS T06-02: Cmd+K command palette and analytics -> history -> journal trade deep-link');
 
+  // T07-01 (a): Cmd+K 「新建一笔交易」 drops ?edit and edit mode together. Two cases: a loaded edit form, and
+  // an edit whose GET is still in flight (it must be aborted, not applied after the switch).
+  const newTradeFromPalette = async () => {
+    await page.keyboard.press('Control+k');
+    await page.locator('dialog[open]').getByRole('option', { name: /新建一笔交易/ }).click();
+    await page.waitForFunction(() => !new URLSearchParams(window.location.search).has('edit'));
+  };
+  const assertNewTradeMode = async () => {
+    await page.getByRole('heading', { name: '交易录入', exact: true }).waitFor();
+    await page.getByRole('button', { name: '保存交易', exact: true }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: '编辑交易', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '保存修改', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '放弃编辑', exact: true }).count(), 0);
+  };
+  const historicalBefore = await api('GET', `/intraday/trades/${historical.id}`);
+  await open('entry', `?edit=${historical.id}`);
+  await page.getByRole('heading', { name: '编辑交易', exact: true }).waitFor();
+  await page.getByRole('button', { name: '保存修改', exact: true }).waitFor();
+  await newTradeFromPalette();
+  await assertNewTradeMode();
+  await page.getByRole('button', { name: /QUICK/ }).click();
+  await waitValue(page.getByLabel('入场均价', { exact: true }), '');
+  await page.getByLabel('入场均价', { exact: true }).fill('6300');
+  await page.getByLabel('出场均价', { exact: true }).fill('6305');
+  const afterSwitch = await submit(page.getByRole('button', { name: '保存交易', exact: true }), '/intraday/trades', 'POST');
+  assert.notEqual(afterSwitch.data.trades[0].id, historical.id);
+  assert.deepEqual(await api('GET', `/intraday/trades/${historical.id}`), historicalBefore, 'the previously edited trade must stay untouched');
+
+  const tradePattern = `**/api/v1/intraday/trades/${historical.id}`;
+  let releaseTrade, markTradeRequested;
+  const heldTrade = new Promise((resolve) => { releaseTrade = resolve; });
+  const tradeRequested = new Promise((resolve) => { markTradeRequested = resolve; });
+  const holdTrade = async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    markTradeRequested();
+    try {
+      const upstream = await route.fetch();
+      await heldTrade;
+      await route.fulfill({ response: upstream });
+    } catch { /* the page aborted this read; nothing left to answer */ }
+  };
+  await page.route(tradePattern, holdTrade);
+  try {
+    await open('entry', `?edit=${historical.id}`);
+    await tradeRequested;
+    await page.getByText('正在读取待编辑交易…', { exact: true }).waitFor();
+    const aborted = page.waitForEvent('requestfailed', (request) => request.url().endsWith(`/intraday/trades/${historical.id}`));
+    await newTradeFromPalette();
+    await aborted;
+    await assertNewTradeMode();
+  } finally {
+    releaseTrade();
+  }
+  await page.unroute(tradePattern, holdTrade);
+  await assertNewTradeMode();
+  console.log('PASS T07-01a: Cmd+K new trade clears ?edit, aborts the in-flight edit load and saves as a new trade');
+
+  // T07-01 (b): back / forward (popstate) restores the shell date and workbook from the URL.
+  const otherBook = (await api('GET', '/journal/workbooks')).find((w) => w.name === '另一张审查工作表').id;
+  const topBook = page.locator('.topbar select.workbook-control');
+  const topDate = page.locator('.topbar input[type="date"][aria-label="日期"]');
+  const urlParam = (key) => page.evaluate((k) => new URLSearchParams(window.location.search).get(k), key);
+  await open('journal', `?jview=day&date=${dayB}&wb=${otherBook}`);
+  await waitValue(topBook, otherBook);
+  await waitValue(topDate, dayB);
+  await page.locator('#sidebar').getByRole('link', { name: '交易历史' }).click();
+  await page.waitForFunction(() => window.location.hash === '#history');
+  await topBook.selectOption('');
+  const historicalDay = historicalBefore.trading_day;
+  await page.getByRole('button', { name: `展开 MES ${historicalDay} 明细` }).click();
+  await page.getByRole('button', { name: `打开 ${historicalDay.slice(5)} 复盘` }).click();
+  await page.waitForFunction(() => window.location.hash === '#journal');
+  await waitValue(topBook, book);
+  await waitValue(topDate, historicalDay);
+  await page.goBack();
+  await page.waitForFunction(() => window.location.hash === '#history');
+  await waitValue(topBook, '');
+  assert.equal(await urlParam('wb'), null);
+  await page.goBack();
+  await page.waitForFunction(() => window.location.hash === '#journal');
+  await waitValue(topDate, dayB);
+  await waitValue(topBook, otherBook);
+  assert.equal(await page.getByRole('tab', { name: /另一张审查工作表/ }).getAttribute('aria-selected'), 'true');
+  assert.equal(await urlParam('date'), dayB);
+  assert.equal(await urlParam('wb'), otherBook);
+  await page.goForward();
+  await page.goForward();
+  await page.waitForFunction(() => window.location.hash === '#journal');
+  await waitValue(topDate, historicalDay);
+  await waitValue(topBook, book);
+  console.log('PASS T07-01b: popstate (back / forward) restores date and workbook exactly as the URL says');
+
+  // T07-01 (c): changing the sell quantity hides the old dry-run result at once; the held second
+  // response is the only one ever shown for 2 shares.
+  await api('POST', '/stocks/activities', {
+    account_id: account.id, activity_type: 'BUY', symbol: 'AAPL', occurred_at: '2026-06-05T14:00:00Z',
+    qty: '2', price: '380', fee: '0', net_amount: '-760',
+  });
+  await open('stocks-holdings', `?focus=${account.id}:AAPL`);
+  await aaplDossier.waitFor();
+  await aaplDossier.getByRole('button', { name: '减仓', exact: true }).click();
+  const sellRegion = page.getByRole('region', { name: '减仓 AAPL' });
+  const impact = sellRegion.locator('.pf-impact');
+  const sellQty = sellRegion.getByLabel('股数', { exact: true });
+  await sellQty.fill('1');
+  await impact.locator('.pf-impact-lots').filter({ hasText: /^FIFO 扣减：2026-06-02 批 1 股（[^；]*$/ }).waitFor();
+  const dryRunPattern = '**/api/v1/stocks/activities/dry-run';
+  let releaseDryRun, markDryRun;
+  const heldDryRun = new Promise((resolve) => { releaseDryRun = resolve; });
+  const dryRunRequested = new Promise((resolve) => { markDryRun = resolve; });
+  const holdDryRun = async (route) => {
+    markDryRun(route.request().postDataJSON().input.qty);
+    try {
+      const upstream = await route.fetch();
+      await heldDryRun;
+      await route.fulfill({ response: upstream });
+    } catch { /* superseded by a newer input */ }
+  };
+  await page.route(dryRunPattern, holdDryRun);
+  try {
+    await sellQty.fill('2');
+    // Before the debounce even fires, the one-share result is gone.
+    await impact.getByText('正在重算 FIFO 影响…', { exact: true }).waitFor();
+    assert.equal(await impact.locator('.pf-impact-lots, .pf-impact-fact').count(), 0);
+    assert.equal(await dryRunRequested, '2');
+    // While the second response is held, still nothing from the first one.
+    assert.equal(await impact.getByText('正在重算 FIFO 影响…', { exact: true }).count(), 1);
+    assert.equal(await impact.locator('.pf-impact-lots, .pf-impact-fact').count(), 0);
+    assert.equal(await impact.getAttribute('aria-busy'), 'true');
+  } finally {
+    releaseDryRun();
+  }
+  await impact.locator('.pf-impact-lots').filter({ hasText: /2026-06-02 批 1 股.*；2026-06-05 批 1 股/ }).waitFor();
+  await page.unroute(dryRunPattern, holdDryRun);
+  assert.equal(await impact.getByText('正在重算 FIFO 影响…', { exact: true }).count(), 0);
+  assert.equal(await impact.getAttribute('aria-busy'), 'false');
+  console.log('PASS T07-01c: dry-run hides the stale 1-share impact while the 2-share replay is pending, then shows only the new result');
+
   assert.deepEqual(errors, []);
   console.log('PASS P1-06: whole-document scan of text, DOM values and accessibility attributes in both privacy toggle orders');
 } finally {

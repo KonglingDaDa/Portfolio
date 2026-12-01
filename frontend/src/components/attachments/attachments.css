@@ -3,7 +3,7 @@
 .att-editor-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
 .att-editor-title { font-size: .76rem; font-weight: 600; color: var(--muted); }
 .att-editor-title b { color: var(--text); font-weight: 680; }
-.att-editor-hint { font-size: .72rem; color: var(--quiet); flex: 1 1 14rem; }
+.att-editor-hint { font-size: .75rem; color: var(--quiet); flex: 1 1 14rem; }
 .att-add-btn {
   display: inline-flex; align-items: center; gap: .3rem; padding: .22rem .65rem; min-block-size: 1.85rem; border-radius: 999px;
   font-size: .76rem; font-weight: 600; color: var(--accent); background: var(--accent-bg); transition: background-color 140ms ease;

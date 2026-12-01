@@ -61,7 +61,8 @@ export function HoldingDossier({ holding, accounts, accountName, labelSuffix = '
   };
 
   return (
-    <section className="pf-dossier" aria-label={`${h.symbol} 持仓档案${labelSuffix}`}>
+    <section className="pf-dossier" aria-labelledby={`dossier-title-${h.account_id}-${h.symbol}`}>
+      <h2 id={`dossier-title-${h.account_id}-${h.symbol}`} className="pf-sr">{`${h.symbol} 持仓档案${labelSuffix}`}</h2>
       <div className="pf-dossier-bar">
         {open && <div className="pf-quick" role="group" aria-label={`${h.symbol} 快捷操作`}>
           {([['buy', Plus], ['sell', Minus], ['dividend', CircleDollarSign], ['quote', Pencil]] as const).map(([kind, Icon]) => (
@@ -153,10 +154,12 @@ function LotsZone({ holding: h, zen }: { holding: HoldingPosition; zen: boolean 
   const today = dayET();
   const [sellQty, setSellQty] = useState('');
   const qty = normalizeDecimal(sellQty);
-  const simInput: StockActivityInput | null = qty && sign(qty) > 0 && h.latest_price ? {
+  // Built once per (qty, price): a fresh timestamp on every render would change the dry-run key and
+  // restart the preview whenever the dossier re-renders (e.g. while typing in the plan zone).
+  const simInput = useMemo<StockActivityInput | null>(() => qty && sign(qty) > 0 && h.latest_price ? {
     account_id: h.account_id, symbol: h.symbol, activity_type: 'SELL', occurred_at: new Date().toISOString(), qty, price: h.latest_price,
     fee: '0', net_amount: mul(qty, h.latest_price), split_ratio: null, notes_md: '',
-  } : null;
+  } : null, [qty, h.latest_price, h.account_id, h.symbol]);
   const presets = [['25%', '0.25'], ['50%', '0.5'], ['100%', '1']] as const;
   const first = h.lots[0];
   return (

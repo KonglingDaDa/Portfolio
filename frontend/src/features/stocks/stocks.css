@@ -386,12 +386,14 @@ button.pf-chip[aria-pressed="true"] { background: var(--ink); border-color: var(
 .pf-holdings-wrap { max-block-size: none; overflow-y: visible; }
 .pf-table--dense th, .pf-table--dense td, .pf-table--dense tbody th { padding: .38rem .55rem; font-size: .78rem; }
 .pf-holdings { font-size: .8rem; }
-.pf-holdings th, .pf-holdings td, .pf-holdings tbody th { padding: .5rem .5rem; }
-.pf-holdings td small, .pf-ledger td small { display: block; font-size: .7rem; color: var(--quiet); }
-.pf-holdings td.is-pos small, .pf-holdings td.is-neg small { color: inherit; opacity: .85; }
-.pf-holdings .num { font-family: var(--font-mono); font-size: .78rem; }
-.pf-holdings tbody th, .pf-holdings thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; }
-.pf-holdings thead th:first-child { z-index: 2; }
+/* Holdings / ledger cell rules use child combinators so they stop at the outer table and never leak
+   into the nested tables and forms of an expanded dossier or ledger detail row. */
+.pf-holdings > * > tr > :is(th, td) { padding: .5rem .5rem; }
+.pf-hrow > td small, .pf-lrow > td small { display: block; font-size: .75rem; color: var(--quiet); }
+.pf-hrow > td:is(.is-pos, .is-neg) small { color: inherit; opacity: .85; }
+.pf-holdings > * > tr > .num { font-family: var(--font-mono); font-size: .78rem; }
+.pf-holdings > tbody > tr > th, .pf-holdings > thead > tr > th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; }
+.pf-holdings > thead > tr > th:first-child { z-index: 2; }
 th:has(> .pf-th-sort) { padding: 0; }
 .pf-th-sort { display: inline-flex; align-items: center; gap: .3rem; inline-size: 100%; min-block-size: 2.1rem; padding: .5rem; font: inherit; color: inherit; justify-content: inherit; }
 th.num .pf-th-sort { justify-content: flex-end; }
@@ -436,46 +438,59 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 .pf-reveal-inner { min-block-size: 0; overflow: clip; overflow-clip-margin: .3rem; }
 @media (prefers-reduced-motion: reduce) { .pf-reveal { transition: none; } }
 
-.pf-dossier { position: sticky; inset-inline-start: 0; inline-size: min(100%, calc(100cqi - 2.5rem)); display: grid; gap: .8rem; padding: .85rem .9rem 1rem; }
+/* The dossier is one flat surface inside the holdings card: zones are separated by 1px hairlines,
+   never boxed (no card-in-card). Left column zones hug the dossier padding, right column zones
+   carry the vertical divider. */
+.pf-dossier { position: sticky; inset-inline-start: 0; inline-size: min(100%, calc(100cqi - 2.5rem)); display: grid; gap: .8rem; padding: .85rem 1rem .35rem; }
 .pf-dossier-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
 .pf-quick { display: inline-flex; flex-wrap: wrap; gap: .35rem; }
 .pf-quick .pf-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
-.pf-dossier-facts { margin-inline-start: auto; font-size: .76rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
-.pf-dossier-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .75rem; align-items: start; }
-.pf-zone { display: grid; gap: .6rem; align-content: start; min-inline-size: 0; padding: .8rem .9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.pf-dossier-facts { margin-inline-start: auto; font-size: .78rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.pf-dossier-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: stretch; }
+.pf-zone { display: grid; gap: .65rem; align-content: start; min-inline-size: 0; padding: 1rem 1.15rem 1.1rem 0; border-block-start: 1px solid var(--border); }
 .pf-zone--lots { grid-column: span 7; }
 .pf-zone--plan { grid-column: span 5; }
-.pf-zone--chart { grid-column: span 8; }
-.pf-zone--timeline { grid-column: span 4; max-block-size: 24rem; overflow: auto; }
-.pf-dossier-grid.is-closed .pf-zone--plan { grid-column: span 12; }
-@container (width < 54rem) { .pf-dossier-grid > .pf-zone { grid-column: 1 / -1; } }
-.pf-zone-title { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .82rem; font-weight: 650; color: var(--text); }
-.pf-zone-title small { font-size: .7rem; font-weight: 500; color: var(--quiet); }
-.pf-zone .pf-table-wrap { max-block-size: 16rem; }
+.pf-zone--chart { grid-column: span 7; }
+.pf-zone--timeline { grid-column: span 5; }
+.pf-zone:is(.pf-zone--plan, .pf-zone--timeline) { padding-inline: 1.15rem 0; border-inline-start: 1px solid var(--border); }
+.pf-dossier-grid.is-closed .pf-zone--plan { grid-column: span 12; padding-inline: 0; border-inline-start: 0; }
+@container (width < 54rem) { .pf-dossier-grid > .pf-zone { grid-column: 1 / -1; padding-inline: 0; border-inline-start: 0; } }
+.pf-zone-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .5rem; font-size: .84rem; font-weight: 650; color: var(--text); }
+.pf-zone-title svg { align-self: center; color: var(--quiet); }
+.pf-zone-title small { font-size: .75rem; font-weight: 500; color: var(--quiet); }
+.pf-zone .pf-table-wrap { max-block-size: 16rem; border-radius: 0; background: transparent; }
+.pf-zone .pf-table th { background: var(--sunken); }
+.pf-zone .pf-table tbody tr:hover > * { background: var(--raised); }
+.pf-zone .pf-table :is(td, th) small { font-size: .75rem; }
+.pf-zone .pf-badge { font-size: .75rem; }
 .pf-zone tr.is-next > * { background: var(--accent-bg); }
-.pf-dirty { display: inline-flex; align-items: center; gap: .3rem; margin-inline-start: auto; font-size: .7rem; font-weight: 600; color: var(--warning); }
+.pf-dossier .pf-editor--quick { padding: .9rem 0 0; border: 0; border-block-start: 1px solid var(--border); border-radius: 0; background: transparent; }
+.pf-dirty { display: inline-flex; align-items: center; gap: .3rem; margin-inline-start: auto; font-size: .75rem; font-weight: 600; color: var(--warning); }
 .pf-dirty::before { content: ""; inline-size: .45rem; block-size: .45rem; border-radius: 50%; background: currentColor; }
-.pf-sellsim { display: grid; gap: .5rem; padding: .6rem .7rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.pf-sellsim { display: grid; gap: .55rem; padding-block-start: .75rem; border-block-start: 1px dashed var(--border); }
 .pf-sellsim-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; font-size: .78rem; color: var(--muted); }
 .pf-sellsim-head b { font-family: var(--font-mono); color: var(--text); }
 .pf-sellsim-input { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
 .pf-sellsim-input input { inline-size: 6rem; min-block-size: 1.9rem; padding-inline: .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: .8rem; }
 .pf-plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
-.pf-plan-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: .4rem; }
-.pf-plan-facts > div { padding: .45rem .6rem; border-radius: 8px; background: var(--sunken); }
-.pf-plan-facts dt { font-size: .7rem; color: var(--quiet); font-weight: 550; }
+.pf-plan-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: .4rem 0; }
+.pf-plan-facts > div { padding: .1rem .8rem; border-inline-start: 1px solid var(--border); }
+.pf-plan-facts > div:first-child { padding-inline-start: 0; border-inline-start: 0; }
+.pf-plan-facts dt { font-size: .75rem; color: var(--quiet); font-weight: 550; }
 .pf-plan-facts dd { font-family: var(--font-mono); font-size: .9rem; font-weight: 560; margin-block-start: .1rem; }
 .pf-thesis { display: grid; gap: .4rem; }
 .pf-thesis-head { display: flex; align-items: center; justify-content: space-between; font-size: .76rem; font-weight: 600; color: var(--muted); }
 .pf-thesis textarea { min-block-size: 4.5rem; }
 .pf-md { padding: .55rem .7rem; border-radius: var(--radius-sm); background: var(--sunken); max-block-size: 14rem; overflow: auto; }
+.pf-dossier .pf-md { padding: .15rem 0 .15rem .8rem; border-radius: 0; background: transparent; border-inline-start: 2px solid var(--border-strong); }
 .pf-timeline { display: grid; }
+.pf-zone--timeline .pf-timeline { max-block-size: 21rem; overflow: auto; overscroll-behavior: contain; }
 .pf-timeline li + li { border-block-start: 1px dashed var(--border); }
-.pf-timeline button { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; gap: .1rem .5rem; inline-size: 100%; padding: .45rem .25rem; text-align: start; border-radius: 6px; font-size: .76rem; }
-.pf-timeline button:hover { background: var(--sunken); }
-.pf-timeline time { font-family: var(--font-mono); font-size: .7rem; color: var(--quiet); }
+.pf-timeline button { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; gap: .1rem .5rem; inline-size: 100%; padding: .45rem .25rem; text-align: start; border-radius: 6px; font-size: .78rem; }
+.pf-timeline button:hover { background: var(--raised); }
+.pf-timeline time { font-family: var(--font-mono); font-size: .75rem; color: var(--quiet); }
 .pf-timeline-desc { grid-column: 1 / 3; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-timeline .num { grid-row: 1 / 3; grid-column: 3; align-self: center; font-family: var(--font-mono); font-size: .74rem; }
+.pf-timeline .num { grid-row: 1 / 3; grid-column: 3; align-self: center; font-family: var(--font-mono); font-size: .76rem; }
 
 /* Inline editors (entry bar, row editor, quick actions) */
 .pf-editor { display: grid; gap: .7rem; padding: .85rem .95rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
@@ -499,16 +514,16 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 .pf-netline-label { display: inline-flex; align-items: center; gap: .3rem; font-weight: 600; color: var(--muted); }
 .pf-netline input { inline-size: 10rem !important; font-family: var(--font-mono); }
 .pf-impact { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; padding: .5rem .65rem; border-radius: var(--radius-sm); background: var(--accent-bg); font-size: .76rem; color: var(--muted); }
-.pf-impact--compact { background: var(--surface); }
-.pf-impact-tag { display: inline-flex; align-items: center; gap: .3rem; font-family: var(--font-mono); font-size: .7rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
-.pf-impact-fact { display: inline-flex; align-items: center; gap: .3rem; font-family: var(--font-mono); font-size: .74rem; white-space: nowrap; }
+.pf-impact--compact { padding: 0; border-radius: 0; background: transparent; }
+.pf-impact-tag { display: inline-flex; align-items: center; gap: .3rem; font-family: var(--font-mono); font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+.pf-impact-fact { display: inline-flex; align-items: center; gap: .3rem; font-family: var(--font-mono); font-size: .76rem; white-space: nowrap; }
 .pf-impact-fact em { font-family: var(--font-sans); font-style: normal; font-weight: 600; color: var(--quiet); }
 .pf-impact-fact b { font-weight: 600; color: var(--text); }
 .pf-impact-fact b.is-pos { color: var(--positive); }
 .pf-impact-fact b.is-neg { color: var(--negative); }
-.pf-impact-lots { flex-basis: 100%; font-size: .72rem; color: var(--quiet); }
+.pf-impact-lots { flex-basis: 100%; font-size: .75rem; color: var(--quiet); }
 .pf-editor-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
-.pf-kbd-hint { margin-inline-end: auto; font-size: .7rem; }
+.pf-kbd-hint { margin-inline-end: auto; font-size: .75rem; }
 
 /* Activities: cash band, chips, ledger */
 .pf-cashband { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.25fr); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
@@ -532,7 +547,7 @@ th[aria-sort="ascending"] .pf-th-sort i { rotate: 180deg; }
 .pf-ledger .pf-month-row th { position: sticky; inset-block-start: 2.15rem; z-index: 1; display: table-cell; background: var(--raised); color: var(--text); font-size: .76rem; padding: .42rem .7rem; }
 .pf-ledger .pf-month-row th > span:first-child { font-family: var(--font-mono); font-weight: 650; margin-inline-end: .8rem; }
 .pf-ledger .pf-month-row th b { font-family: var(--font-mono); font-weight: 600; }
-.pf-ledger td.num { font-family: var(--font-mono); font-size: .78rem; }
+.pf-lrow > td.num { font-family: var(--font-mono); font-size: .78rem; }
 .pf-when { font-family: var(--font-mono); font-size: .76rem; white-space: nowrap; }
 .pf-notes-cell { max-inline-size: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: .78rem; }
 .pf-row-actions { display: inline-flex; align-items: center; gap: .1rem; }

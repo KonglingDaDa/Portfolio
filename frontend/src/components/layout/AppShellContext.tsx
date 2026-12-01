@@ -117,14 +117,14 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const [workbooks, setWorkbooks] = useState<Workbook[]>([]);
   const [workbookRevision, setWorkbookRevision] = useState(0);
   const [prefsRevision, setPrefsRevision] = useState(0);
-  const [selectedWorkbookId, setSelectedWorkbookId] = useState<string | null>(() => {
-    const wb = new URLSearchParams(window.location.search).get('wb');
-    return wb && wb.trim() !== '' ? wb : null;
-  });
-  const [date, setSelectedDate] = useState(() => {
-    const initial = new URLSearchParams(window.location.search).get('date');
-    return initial && isValidDate(initial) ? initial : todayET();
-  });
+  // `?wb` and `?date` are the single source of truth for the selected workbook and day. Reading them
+  // from the subscribed location (not a useState copy) keeps back / forward (popstate), navigate()
+  // and the setters in lockstep with the URL.
+  const urlParams = new URLSearchParams(search);
+  const wbParam = urlParams.get('wb')?.trim() ?? '';
+  const selectedWorkbookId = wbParam !== '' ? wbParam : null;
+  const dateParam = urlParams.get('date');
+  const date = dateParam && isValidDate(dateParam) ? dateParam : todayET();
   const month = date.slice(0, 7);
   const [focusMode, setFocusMode] = useState(false);
 
@@ -157,7 +157,6 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   }, [prefs.theme]);
 
   const setWorkbookId = useCallback((id: string | null) => {
-    setSelectedWorkbookId(id);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('wb', id);
     else url.searchParams.delete('wb');
@@ -184,7 +183,6 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
 
   const setDate = useCallback((value: string) => {
     if (!isValidDate(value)) return;
-    setSelectedDate(value);
     const url = new URL(window.location.href);
     url.searchParams.set('date', value);
     window.history.replaceState(null, '', url);
@@ -212,9 +210,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     if (!options?.preserveParams) {
       for (const key of EPHEMERAL_PARAMS) url.searchParams.delete(key);
     }
-    let nextDate: string | null = null;
     if (options?.date && isValidDate(options.date)) {
-      nextDate = options.date;
       url.searchParams.set('date', options.date);
       if (targetPage === 'journal' && options.params?.jview === undefined) {
         url.searchParams.set('jview', 'day');
@@ -233,8 +229,6 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     url.hash = targetPage;
 
     const commit = () => {
-      if (nextDate) setSelectedDate(nextDate);
-      if (options?.workbookId !== undefined) setSelectedWorkbookId(options.workbookId);
       window.history.pushState(null, '', url);
       notifyLocationChange();
     };
