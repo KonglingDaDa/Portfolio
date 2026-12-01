@@ -61,5 +61,5 @@ export default function EChartHost({ option, label, size = 'md', onEvents }: ECh
     chartRef.current?.setOption(animated, { notMerge: true });
   }, [option]);
 
-  return <div ref={ref} className={chartClass(size)} role="img" aria-label={label} />;
+  return <div ref={ref} className={chartClass(size)} role="img" aria-label={label} style={{ touchAction: 'pan-y' }} />;
 }

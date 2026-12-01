@@ -76,7 +76,7 @@ export default function TimeChartHost({ series, stretch, zen, label, size = 'lg'
         horzLine: { color: alphaHex(tokens.quiet, 0.6), labelBackgroundColor: tokens.raised, labelVisible: true },
         vertLine: { color: alphaHex(tokens.quiet, 0.6), labelBackgroundColor: tokens.raised },
       },
-      handleScroll: true,
+      handleScroll: { vertTouchDrag: false },
       handleScale: { axisPressedMouseMove: false },
     });
 
@@ -152,7 +152,7 @@ export default function TimeChartHost({ series, stretch, zen, label, size = 'lg'
   return (
     <div className={`pf-tchart pf-tchart--${size}`}>
       {legend && <div className="pf-tlegend" aria-live="off">{legend(hover)}</div>}
-      <div ref={host} className="pf-tchart-host" role="img" aria-label={label} title="拖动平移 · 滚轮缩放 · 双击复位" />
+      <div ref={host} className="pf-tchart-host" role="img" aria-label={label} style={{ touchAction: 'pan-y' }} />
       {footnote && <p className="pf-tchart-foot">{footnote}</p>}
     </div>
   );
