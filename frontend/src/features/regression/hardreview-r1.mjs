@@ -86,7 +86,7 @@ const mockAI = createServer(async (request, response) => {
       if (sseGate) {
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
         const sseChunk = (delta, finish = '') => `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`;
-        response.write(sseChunk({ reasoning_content: `正在推演 ${evidence.trading_day} ${section} 结构与风控链… ` }));
+        response.write(sseChunk({ reasoning_content: `正在推演 ${evidence.trading_day} ${section} 费用 $\n195.00\n继续分析结构与风控链… ` }));
         const fullJson = JSON.stringify(output);
         const half = Math.floor(fullJson.length / 2);
         response.write(sseChunk({ content: fullJson.slice(0, half) }));
@@ -1493,6 +1493,14 @@ try {
     const pe = await streamWin.evaluate((el) => getComputedStyle(el).pointerEvents);
     assert.equal(pe, 'none', 'live stream window must be non-interactive / non-expandable');
 
+    // P1-1 regression: toggling Zen ON mid-stream after cross-newline "$\n195.00\n" must leave zero plaintext amounts in stream window!
+    await setZen(true);
+    await page.waitForFunction(() => {
+      const txt = document.querySelector('[data-testid="ai-live-stream-window"]')?.textContent ?? '';
+      return !txt.includes('195.00');
+    }, null, { timeout: 4000 });
+    await setZen(false);
+
     // Navigate away across pages (#statistics -> #stocks-overview -> #settings) and back via SPA sidebar:
     await page.locator('#sidebar').getByRole('link', { name: '统计总览', exact: true }).click();
     await page.getByTestId('nav-journal-ai-running').waitFor({ state: 'visible' });
@@ -1528,6 +1536,37 @@ try {
 
     // Switch back to Tuesday and verify background-merged purple AI drafts are waiting intact!
     await page.locator('.jr-week button').filter({ hasText: '14' }).first().click();
+    await page.locator('.jr-ai-tag').first().waitFor();
+
+    // P1-2 & P1-3 regression: on a day with an existing saved latest_ai_run (wedDay), starting a background/remote run,
+    // cancelling it (awaiting server cancel confirmation), and immediately re-running must NEVER backfill old run on cancel
+    // and must let the fresh rerun complete cleanly without delayed-cancel collision!
+    await page.locator('.jr-week button').filter({ hasText: '15' }).first().click();
+    await page.getByText(wedDay).first().waitFor();
+    // Clear any unsaved AI draft on wedDay so executive_summary is blank while latest_ai_run exists on server:
+    const cleanWed = await api('GET', `/journal/workbooks/${book}/days/${wedDay}`);
+    assert.ok(cleanWed.latest_ai_run?.id, 'wedDay must have an existing historical latest_ai_run');
+    await open('journal', `?jview=day&date=${wedDay}&workbook=${book}`);
+    assert.equal(await page.locator('.jr-ai-tag').count(), 0, 'fresh reload starts with zero unaccepted AI tags');
+
+    const cancelGate = makeDayGate();
+    sseDayGates.set(wedDay, cancelGate);
+    await page.getByRole('button', { name: 'AI 诊断本日', exact: true }).click();
+    if (await page.getByTestId('prior-day-dependency-dialog').isVisible().catch(() => false)) {
+      await page.getByTestId('confirm-parallel-diagnose').click();
+    }
+    await cancelGate.waitAllStarted();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByText(/已取消 AI 诊断/).waitFor();
+    assert.equal(await page.locator('.jr-ai-tag').count(), 0, 'cancelled diagnosis must never backfill historical latest_ai_run');
+
+    // Immediate rerun right after cancel must succeed cleanly on a new JobID!
+    sseDayGates.delete(wedDay);
+    await page.getByRole('button', { name: 'AI 诊断本日', exact: true }).click();
+    if (await page.getByTestId('prior-day-dependency-dialog').isVisible().catch(() => false)) {
+      await page.getByTestId('confirm-parallel-diagnose').click();
+    }
+    await page.getByText('AI 诊断完成 3/3 章').waitFor();
     await page.locator('.jr-ai-tag').first().waitFor();
   } finally {
     tueGate.release();

@@ -304,14 +304,31 @@ const LEADING_NUMBER = /^[+\-−]?[\d,.]+/u;
 /** Any dollar sign not already part of a masked amount ("$" streamed ahead of its digits). */
 const BARE_DOLLAR = /\$(?!••••)/gu;
 
-/** Display text of one line: markers resolved; in Zen mode every amount, partial or complete, is masked. */
-export function liveLineText(line: LiveLine, zen: boolean) {
+const CURRENCY_PREFIX_TAIL = /(?:⟦(?:$:?)?|(?:US$|USD|$))s*$/iu;
+const CURRENCY_SUFFIX_HEAD = /^s*(?:USD|美元|美金)/iu;
+
+/** Display text of one line: markers resolved; in Zen mode every amount, partial or cross-line, is masked. */
+export function liveLineText(line: LiveLine, zen: boolean, prevRaw = '', nextRaw = '') {
   let text = line.open ? line.text.replace(OPEN_MARKER, zen ? '••••' : '…') : line.text;
   text = plainNumberText(text, zen);
   if (!zen) return text;
-  if (line.continued) text = text.replace(LEADING_NUMBER, '••••');
-  if (line.open) text = text.replace(TRAILING_NUMBER, '••••');
+  if (line.continued || CURRENCY_PREFIX_TAIL.test(prevRaw)) text = text.replace(LEADING_NUMBER, '••••');
+  if (CURRENCY_SUFFIX_HEAD.test(line.text) && TRAILING_NUMBER.test(prevRaw)) text = text.replace(CURRENCY_SUFFIX_HEAD, '$••••');
+  if (line.open || CURRENCY_SUFFIX_HEAD.test(nextRaw)) text = text.replace(TRAILING_NUMBER, '••••');
   return text.replace(BARE_DOLLAR, '$••••');
+}
+
+/** When Zen is enabled mid-run, purge cached plaintext lines and replay server-redacted SSE from seq 0. */
+export function purgeAndReconnectForZen(key: string) {
+  const stream = streams.get(key);
+  if (!stream || stream.finished) return;
+  pauseSocket(stream);
+  stream.lines = [];
+  stream.lastSeq = -1;
+  stream.snapshot = null;
+  pushLine(stream, null, 'SYSTEM', '已切换隐私模式，正在同步脱敏流…');
+  notifyNow(key);
+  if ((listeners.get(key)?.size ?? 0) > 0) resumeSocket(stream);
 }
 
 /* ---------------------------------------------------------------- lifecycle (driven by diagnosisStore) */

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { DiagnoseSection } from '../../contracts/types';
-import { liveLineText, useLiveStream } from './liveStream';
+import { liveLineText, purgeAndReconnectForZen, useLiveStream } from './liveStream';
 import type { LiveKind } from './liveStream';
 
 /*
@@ -20,6 +20,12 @@ export function AILiveStreamWindow({ streamKey, zen }: { streamKey: string; zen:
   const snapshot = useLiveStream(streamKey);
   const viewport = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
+  const prevZen = useRef(zen);
+
+  useEffect(() => {
+    if (!prevZen.current && zen) purgeAndReconnectForZen(streamKey);
+    prevZen.current = zen;
+  }, [zen, streamKey]);
 
   // Keeps the newest line anchored at the bottom; eases toward it so the text glides up instead of jumping.
   useLayoutEffect(() => {
@@ -45,9 +51,11 @@ export function AILiveStreamWindow({ streamKey, zen }: { streamKey: string; zen:
   const lines = snapshot?.lines ?? [];
   return <div className="jr-ls" data-testid="ai-live-stream-window" aria-hidden="true">
     <div ref={viewport} className="jr-ls-viewport">
-      {lines.map((line) => {
+      {lines.map((line, idx) => {
         const hot = line.id === snapshot?.hotId;
-        const text = liveLineText(line, zen);
+        const prevRaw = idx > 0 ? lines[idx - 1]?.text ?? '' : '';
+        const nextRaw = idx + 1 < lines.length ? lines[idx + 1]?.text ?? '' : '';
+        const text = liveLineText(line, zen, prevRaw, nextRaw);
         if (!text && !hot) return null;
         return <p key={line.id} className={`jr-ls-line ${KIND_CLASS[line.kind]}${line.continued ? ' is-cont' : ''}`}>
           <span className="jr-ls-tag">

@@ -496,7 +496,7 @@ function AIControls({ run, elapsed, useSearch, onUseSearch, disabled, onDiagnose
     const done = statuses.filter(([, status]) => status !== 'pending').length;
     return <span className="jr-ai-running" role="status">
       <Loader2 className="jr-spin" size={15} aria-hidden="true" />AI 诊断中 · <b>{elapsed}s</b> · {done}/{statuses.length} 章
-      <button type="button" className="jr-btn jr-btn-ghost" onClick={onCancel}><X size={14} aria-hidden="true" />取消</button>
+      <button type="button" className="jr-btn jr-btn-ghost" disabled={Boolean(run.cancelling)} onClick={onCancel}><X size={14} aria-hidden="true" />{run.cancelling ? '取消中…' : '取消'}</button>
     </span>;
   }
   return <span className="jr-ai-controls">

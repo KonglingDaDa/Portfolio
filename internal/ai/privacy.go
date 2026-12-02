@@ -109,21 +109,36 @@ func (s service) privateInput(ctx context.Context, input string) (string, bool, 
 }
 
 func monetaryField(k string) bool {
+	k = strings.ToLower(k)
 	if strings.HasSuffix(k, "_r") {
 		return false
 	}
-	for _, part := range []string{"pnl", "price", "fee", "amount", "balance", "net_worth", "market_value", "cost_basis", "initial_risk"} {
+	for _, part := range []string{"pnl", "price", "fee", "amount", "balance", "net_worth", "market_value", "cost_basis", "initial_risk", "max_daily_loss", "max_single_loss"} {
 		if strings.Contains(k, part) {
 			return true
 		}
 	}
-	return k == "max_daily_loss" || k == "max_single_loss"
+	return false
+}
+
+func addVerifiedVariants(set map[string]bool, d decimal.Decimal) {
+	for _, candidate := range []decimal.Decimal{
+		d, d.Abs(), d.Neg(),
+		d.Round(2), d.Abs().Round(2), d.Neg().Round(2),
+		d.Round(1), d.Abs().Round(1), d.Neg().Round(1),
+	} {
+		set[candidate.String()] = true
+	}
 }
 
 // verifyNarrativeNumbers checks currency and R claims against typed evidence.
 // It never treats another model response or prose as numeric evidence.
 func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, error) {
-	money, rs := map[string]bool{}, map[string]bool{}
+	money, rs := map[string]bool{}, map[string]bool{
+		// Dimensionless standard Price Action R-unit rule benchmarks (never monetary balances).
+		"0": true, "0.5": true, "-0.5": true, "1": true, "-1": true,
+		"1.5": true, "-1.5": true, "2": true, "-2": true, "2.5": true, "-2.5": true, "3": true, "-3": true,
+	}
 	var ev any
 	if err := json.Unmarshal(evidence, &ev); err != nil {
 		return nil, err
@@ -133,7 +148,11 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 		switch v := x.(type) {
 		case map[string]any:
 			for key, a := range v {
-				collect(a, key)
+				nextKey := key
+				if k == "max_daily_loss" || k == "max_single_loss" {
+					nextKey = k + "." + key
+				}
+				collect(a, nextKey)
 			}
 		case []any:
 			for _, a := range v {
@@ -143,10 +162,10 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 			d, err := decimal.NewFromString(v)
 			if err == nil {
 				if monetaryField(k) {
-					money[d.String()] = true
+					addVerifiedVariants(money, d)
 				}
-				if strings.HasSuffix(k, "_r") {
-					rs[d.String()] = true
+				if strings.HasSuffix(strings.ToLower(k), "_r") {
+					addVerifiedVariants(rs, d)
 				}
 			}
 		}

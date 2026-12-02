@@ -31,10 +31,14 @@ func (r *idleReadCloser) Read(p []byte) (int, error) {
 }
 func (r *idleReadCloser) Close() error { return r.body.Close() }
 
+// Each 2-byte SSE token carries ~350 bytes of JSON envelope on the wire; bound raw
+// wire framing separately from the 1 MiB accumulated completion text budget.
+const streamWireLimit = 64 << 20
+
 func readStreamCompletion(ctx context.Context, body io.Reader) (string, error) {
-	limited := &io.LimitedReader{R: body, N: replyLimit + 1}
+	limited := &io.LimitedReader{R: body, N: streamWireLimit + 1}
 	scanner := bufio.NewScanner(limited)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	scanner.Buffer(make([]byte, 64<<10), replyLimit)
 	var content, reasoning, refusal strings.Builder
 	finish := ""
 	terminal := false
@@ -97,6 +101,9 @@ func readStreamCompletion(ctx context.Context, body io.Reader) (string, error) {
 		content.WriteString(choice.Delta.Content)
 		reasoning.WriteString(choice.Delta.Reasoning)
 		refusal.WriteString(choice.Delta.Refusal)
+		if content.Len()+reasoning.Len()+refusal.Len() > replyLimit {
+			return "", upstream("AI stream response exceeds size limit")
+		}
 		if choice.FinishReason != "" {
 			finish = choice.FinishReason
 		}

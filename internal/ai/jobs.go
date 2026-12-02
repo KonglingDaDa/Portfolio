@@ -52,7 +52,7 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 	}
 	if job == nil || !job.metadata.Active {
 		ctx, cancel := context.WithTimeout(context.Background(), gatewayTimeout)
-		job = &diagnosisJob{metadata: c.DayDiagnosisJob{WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}, ctx: ctx, cancel: cancel, sections: make(map[c.DiagnoseSection]*diagnosisResult)}
+		job = &diagnosisJob{metadata: c.DayDiagnosisJob{JobID: "job_" + strings.TrimPrefix(newRunID(), "ai_"), WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}, ctx: ctx, cancel: cancel, sections: make(map[c.DiagnoseSection]*diagnosisResult)}
 		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
 		job.done = make(chan struct{})
 		r.jobs[key] = job
@@ -139,10 +139,18 @@ func (r *jobRegistry) stopLocked(job *diagnosisJob, err error) bool {
 	r.prune(job.metadata.UpdatedAt)
 	return true
 }
-func (r *jobRegistry) cancelDay(workbook, day string) bool {
+func (r *jobRegistry) cancelDay(workbook, day string, jobID *string) (bool, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.stopLocked(r.jobs[jobKey(workbook, day)], context.Canceled)
+	job := r.jobs[jobKey(workbook, day)]
+	if job == nil || !job.metadata.Active {
+		return false, ""
+	}
+	if jobID != nil && *jobID != "" && job.metadata.JobID != *jobID {
+		return false, job.metadata.JobID
+	}
+	id := job.metadata.JobID
+	return r.stopLocked(job, context.Canceled), id
 }
 func (r *jobRegistry) prune(now time.Time) {
 	inactive := make([]string, 0)
@@ -199,5 +207,6 @@ func (s service) cancelDiagnosisDay(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "Invalid trading_day; expected YYYY-MM-DD")
 		return
 	}
-	c.WriteJSON(w, http.StatusOK, c.CancelDayDiagnosisResponse{Cancelled: s.jobs.cancelDay(in.WorkbookID, in.TradingDay)})
+	cancelled, jobID := s.jobs.cancelDay(in.WorkbookID, in.TradingDay, in.JobID)
+	c.WriteJSON(w, http.StatusOK, c.CancelDayDiagnosisResponse{Cancelled: cancelled, JobID: jobID})
 }

@@ -22,6 +22,8 @@ export type SectionStatus = 'pending' | 'done' | 'error' | 'cancelled';
 export interface AIRun {
   /** Null for a run adopted from the server after a reload: this tab holds no request to abort. */
   controller: AbortController | null;
+  jobId: string | null;
+  cancelling?: boolean;
   started: number;
   sections: Partial<Record<DiagnoseSection, SectionStatus>>;
   /** True when the run is tracked by polling the server job list (F5 reconnect). */
@@ -254,11 +256,13 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
   if (hasOtherLocalRun) {
     // Browsers cap HTTP/1.1 to 6 sockets per origin. Firing parallel days via detached ?async=1
     // keeps sockets free for navigation and live SSE while Go runs all chapters concurrently.
-    const run: AIRun = { controller: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
+    const run: AIRun = { controller: null, jobId: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
     patchEntry(key, { run, lastNotice: null, undo });
     void Promise.all(sections.map((section) =>
       api.startDayDiagnosisAsync({ workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) })
-    )).then(() => {
+    )).then((responses) => {
+      const id = responses.find((r) => r.job_id)?.job_id ?? null;
+      if (id) patchEntry(key, (entry) => entry.run === run ? { run: { ...entry.run, jobId: id } } : null);
       schedulePoll();
     }, (reason: unknown) => {
       patchEntry(key, (entry) => entry.run === run ? { run: null, lastNotice: { tone: 'error', text: describeError(reason, 'AI 诊断') }, undo: null } : null);
@@ -266,7 +270,7 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
     return true;
   }
   const controller = new AbortController();
-  const run: AIRun = { controller, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
+  const run: AIRun = { controller, jobId: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
   patchEntry(key, { run, lastNotice: null, undo });
   const mark = (section: DiagnoseSection, status: SectionStatus) => patchEntry(key, (entry) =>
     entry.run?.controller === controller ? { run: { ...entry.run, sections: { ...entry.run.sections, [section]: status } } } : null);
@@ -278,17 +282,21 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
       await landOutput(workbookId, day, output, output.run_id);
       mark(section, 'done');
     } catch (reason) {
-      mark(section, isAbort(reason) ? 'cancelled' : 'error');
+      const wasCancelling = Boolean(entries.get(key)?.run?.cancelling);
+      const is499 = reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499;
+      mark(section, isAbort(reason) || wasCancelling || is499 ? 'cancelled' : 'error');
       throw reason;
     }
   })).then((results) => {
     const seconds = Math.round((Date.now() - run.started) / 1000);
+    const userCancelled = Boolean(entries.get(key)?.run?.cancelling);
+    const isCancelReason = (reason: unknown) => userCancelled || isAbort(reason) || (reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499);
     const failed = results.flatMap((result, index) => {
       const section = sections[index];
-      return result.status === 'rejected' && !isAbort(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
+      return result.status === 'rejected' && !isCancelReason(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
     });
     const done = results.filter((result) => result.status === 'fulfilled').length;
-    const cancelled = results.some((result) => result.status === 'rejected' && isAbort(result.reason));
+    const cancelled = results.some((result) => result.status === 'rejected' && isCancelReason(result.reason));
     patchEntry(key, (entry) => entry.run?.controller === controller
       ? { run: null, lastNotice: completionNotice(sections.length, done, seconds, failed, cancelled), undo: done === 0 ? null : entry.undo }
       : null);
@@ -296,22 +304,27 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
   return true;
 }
 
-/** Cancels only this day's run; every other day keeps going. */
+/** Cancels only this day's run, awaiting server confirmation before clearing run state so a quick rerun never collides. */
 export function cancelDiagnosis(workbookId: string, day: string) {
   const key = dayKey(workbookId, day);
   const run = entries.get(key)?.run;
-  if (!run) return;
-  if (run.controller) {
-    run.controller.abort();
-    api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day }).catch(() => {});
-    return;
-  }
-  // Adopted run: the server job is the only handle, so a failed cancel must be visible.
-  patchEntry(key, (entry) => entry.run === run
-    ? { run: { ...run, sections: Object.fromEntries(Object.entries(run.sections).map(([section, status]) => [section, status === 'pending' ? 'cancelled' : status])) } }
-    : null);
-  api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day }).catch((reason: unknown) => {
-    patchEntry(key, { lastNotice: { tone: 'error', text: describeError(reason, '取消后台 AI 诊断') } });
+  if (!run || run.cancelling) return;
+  patchEntry(key, (entry) => entry.run === run ? { run: { ...entry.run, cancelling: true } } : null);
+  api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day, ...(run.jobId ? { job_id: run.jobId } : {}) }).then(() => {
+    if (run.controller) {
+      run.controller.abort();
+      return;
+    }
+    const seconds = Math.max(0, Math.round((Date.now() - run.started) / 1000));
+    const done = Object.values(run.sections).filter((s) => s === 'done').length;
+    const total = Object.keys(run.sections).length || DIAGNOSE_SECTIONS.length;
+    patchEntry(key, (entry) => entry.run?.started === run.started
+      ? { run: null, lastNotice: completionNotice(total, done, seconds, [], true), undo: done === 0 ? null : entry.undo }
+      : null);
+  }, (reason: unknown) => {
+    patchEntry(key, (entry) => entry.run?.started === run.started
+      ? { run: { ...entry.run, cancelling: false }, lastNotice: { tone: 'error', text: describeError(reason, '取消后台 AI 诊断') } }
+      : null);
   });
 }
 
@@ -333,7 +346,7 @@ function adoptJobs(jobs: readonly DayDiagnosisJob[]) {
     const key = dayKey(job.workbook_id, job.trading_day);
     if (entries.get(key)?.run || finalizing.has(key)) continue;
     const started = Date.parse(job.started_at);
-    patchEntry(key, { run: { controller: null, started: Number.isFinite(started) ? started : Date.now(), sections: sectionsOf(job), remote: true }, lastNotice: null, undo: null });
+    patchEntry(key, { run: { controller: null, jobId: job.job_id || null, started: Number.isFinite(started) ? started : Date.now(), sections: sectionsOf(job), remote: true }, lastNotice: null, undo: null });
   }
   schedulePoll();
 }
@@ -364,8 +377,8 @@ function syncRemote(jobs: readonly DayDiagnosisJob[]) {
   for (const entry of [...entries.values()]) {
     const run = entry.run;
     if (!run?.remote) continue;
-    const job = jobs.find((candidate) => dayKey(candidate.workbook_id, candidate.trading_day) === entry.key);
-    if (job?.active) patchEntry(entry.key, (current) => current.run === run ? { run: { ...run, sections: sectionsOf(job) } } : null);
+    const job = jobs.find((candidate) => dayKey(candidate.workbook_id, candidate.trading_day) === entry.key && (!run.jobId || candidate.job_id === run.jobId));
+    if (job?.active) patchEntry(entry.key, (current) => current.run === run ? { run: { ...run, jobId: job.job_id || run.jobId, sections: sectionsOf(job) } } : null);
     else void finalizeRemote(entry.key, run, job ?? null);
   }
   adoptJobs(jobs);
@@ -386,18 +399,23 @@ async function finalizeRemote(key: string, run: AIRun, job: DayDiagnosisJob | nu
   const ended = job ? Date.parse(job.updated_at) : Date.now();
   const seconds = Math.max(0, Math.round(((Number.isFinite(ended) ? ended : Date.now()) - run.started) / 1000));
   let notice = completionNotice(statuses.length, done, seconds, failed, cancelled);
+  const doneRunIds = new Set((job?.sections ?? []).filter((s) => s.state === 'DONE' && s.run_id).map((s) => s.run_id as string));
   try {
-    const review = await api.getDailyReview(workbookId, day);
-    const latest = review.latest_ai_run;
-    if (latest?.output) {
-      addOutput(key, latest.output);
-      await landOutput(workbookId, day, latest.output, latest.id, review);
+    if (done > 0 && (job === null || doneRunIds.size > 0)) {
+      const review = await api.getDailyReview(workbookId, day);
+      const latest = review.latest_ai_run;
+      if (latest?.output && !latest.stale && (doneRunIds.size === 0 || doneRunIds.has(latest.id))) {
+        addOutput(key, latest.output);
+        await landOutput(workbookId, day, latest.output, latest.id, review);
+      }
     }
   } catch (reason) {
     notice = { tone: 'error', text: `${notice.text} ${describeError(reason, '读取后台诊断结果')}` };
   } finally {
     finalizing.delete(key);
-    patchEntry(key, (entry) => entry.run === run || entry.run?.remote ? { run: null, lastNotice: notice } : { lastNotice: notice });
+    patchEntry(key, (entry) => entry.run?.started === run.started
+      ? { run: null, lastNotice: notice, undo: done === 0 ? null : entry.undo }
+      : null);
   }
 }
 

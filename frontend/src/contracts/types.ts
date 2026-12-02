@@ -267,10 +267,12 @@ export interface CalendarWeek {
 export interface CancelDayDiagnosisRequest {
   workbook_id: string;
   trading_day: string;
+  job_id?: string;
 }
 
 export interface CancelDayDiagnosisResponse {
   cancelled: boolean;
+  job_id?: string;
 }
 
 export interface ConcentrationWarning {
@@ -371,6 +373,7 @@ export interface DailyScratchpad {
 }
 
 export interface DayDiagnosisJob {
+  job_id: string;
   workbook_id: string;
   trading_day: string;
   active: boolean;

@@ -93,7 +93,8 @@ func TestSSECompletionValidation(t *testing.T) {
 		{"top_error", "data: {\"error\":{\"message\":\"private-key-secret\"}}\n\n", "stream error"},
 		{"invalid_frame", "data: not-json\n\n", "invalid stream frame"},
 		{"missing_termination", streamFrame("partial", "", "", ""), "before completion"},
-		{"too_large", ":" + strings.Repeat("x", replyLimit) + "\n", "size limit"},
+		{"too_large_line", ":" + strings.Repeat("x", replyLimit) + "\n", "size limit"},
+		{"too_large_accumulated", strings.Repeat(streamFrame(strings.Repeat("a", 8192), "", "", ""), 130) + "data: [DONE]\n\n", "size limit"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := readStreamCompletion(context.Background(), strings.NewReader(tt.stream))
@@ -986,5 +987,39 @@ func TestDiagnosisStreamLivePrivacyToggleAndReplay(t *testing.T) {
 	}
 	if !strings.Contains(text.String(), streamMoneyMask) {
 		t.Fatal("no redaction marker")
+	}
+}
+
+func TestJobIDGenerationSafeCancelAndRedLineNarrative(t *testing.T) {
+	registry := newJobRegistry()
+	in := c.DiagnoseDayRequest{WorkbookID: "wb", TradingDay: "2026-06-05"}
+	first, _, _ := registry.start(in, c.DiagnoseSectionOverviewConclusion)
+	staleID := first.metadata.JobID
+	if staleID == "" {
+		t.Fatal("missing JobID")
+	}
+	cancelled, gotID := registry.cancelDay("wb", "2026-06-05", &staleID)
+	if !cancelled || gotID != staleID || first.metadata.Active {
+		t.Fatalf("expected matching JobID cancel: cancelled=%v id=%q", cancelled, gotID)
+	}
+	second, _, _ := registry.start(in, c.DiagnoseSectionOverviewConclusion)
+	if second.metadata.JobID == staleID {
+		t.Fatal("reused stale JobID")
+	}
+	// A delayed cancel carrying the old JobID must never kill the newer generation.
+	cancelled, _ = registry.cancelDay("wb", "2026-06-05", &staleID)
+	if cancelled || !second.metadata.Active {
+		t.Fatal("stale JobID cancelled active newer job")
+	}
+	registry.stop(second, context.Canceled)
+
+	// Nested red_lines thresholds + unsigned magnitude of negative PnL must verify cleanly.
+	checked, err := verifyNarrativeNumbers(
+		[]byte(`{"danger_note":"单笔亏损 $93.25 未触及日亏红线 $500，符合 1R 纪律"}`),
+		[]byte(`{"net_pnl":"-93.25","red_lines":{"max_daily_loss":{"enabled":true,"threshold":"500"}}}`),
+		false,
+	)
+	if err != nil || !strings.Contains(string(checked), "⟦$:+93.25⟧") || !strings.Contains(string(checked), "⟦$:+500.00⟧") {
+		t.Fatalf("red-line/unsigned PnL verification failed: %s %v", checked, err)
 	}
 }

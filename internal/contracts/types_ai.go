@@ -60,6 +60,7 @@ type DayDiagnosisSectionStatus struct {
 }
 
 type DayDiagnosisJob struct {
+	JobID      string                          `json:"job_id"`
 	WorkbookID string                          `json:"workbook_id"`
 	TradingDay string                          `json:"trading_day"`
 	Active     bool                            `json:"active"`
@@ -69,12 +70,14 @@ type DayDiagnosisJob struct {
 }
 
 type CancelDayDiagnosisRequest struct {
-	WorkbookID string `json:"workbook_id"`
-	TradingDay string `json:"trading_day"`
+	WorkbookID string  `json:"workbook_id"`
+	TradingDay string  `json:"trading_day"`
+	JobID      *string `json:"job_id,omitempty"`
 }
 
 type CancelDayDiagnosisResponse struct {
-	Cancelled bool `json:"cancelled"`
+	Cancelled bool   `json:"cancelled"`
+	JobID     string `json:"job_id,omitempty"`
 }
 
 type AIStreamKind string

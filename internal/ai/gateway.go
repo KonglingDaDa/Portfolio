@@ -224,8 +224,8 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 			}
 			return "", upstream("AI provider returned HTTP 400")
 		}
-		defer res.Body.Close()
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			res.Body.Close()
 			// Provider bodies and transport URLs can include secrets or ledger content.
 			switch res.StatusCode {
 			case http.StatusUnauthorized, http.StatusForbidden:
@@ -238,10 +238,33 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 				return "", upstream(fmt.Sprintf("AI provider returned HTTP %d", res.StatusCode))
 			}
 		}
+		var content string
 		if strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
-			return readStreamCompletion(ctx, res.Body)
+			content, err = readStreamCompletion(ctx, res.Body)
+		} else {
+			content, err = readCompletion(ctx, res.Body)
 		}
-		return readCompletion(ctx, res.Body)
+		res.Body.Close()
+		if err != nil && attempt == 0 && defaultMaxTokens == 0 {
+			if strings.Contains(err.Error(), "思考链耗尽") {
+				if body.MaxTokens > 0 && body.MaxTokens < 32768 {
+					body.MaxTokens = 32768
+					observeStream(ctx, c.AIStreamKindTool, "思考链较深，自动扩容输出配额至 32768 Token 重试…\n")
+					continue
+				}
+				if body.MaxCompletionTokens > 0 && body.MaxCompletionTokens < 32768 {
+					body.MaxCompletionTokens = 32768
+					observeStream(ctx, c.AIStreamKindTool, "思考链较深，自动扩容输出配额至 32768 Token 重试…\n")
+					continue
+				}
+			}
+			if strings.Contains(err.Error(), "模型未返回正文") {
+				body.ResponseFormat = nil
+				observeStream(ctx, c.AIStreamKindTool, "推理采样结束未吐正文，自动切换兼容解码重试…\n")
+				continue
+			}
+		}
+		return content, err
 	}
 	return "", upstream("AI 请求失败")
 }
