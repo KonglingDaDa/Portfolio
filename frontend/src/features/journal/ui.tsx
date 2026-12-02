@@ -42,6 +42,8 @@ interface DialogProps {
   onClose: () => void;
   labelledBy: string;
   className?: string;
+  /** Optional `data-testid` on the native <dialog>. */
+  testId?: string;
   children: ReactNode;
 }
 
@@ -51,7 +53,7 @@ const supportsClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' 
  * Native modal <dialog>: top layer, inert page, Esc and focus return are provided by the browser.
  * `closedby="any"` adds light dismiss; a pointer-position fallback covers browsers without it.
  */
-export function Modal({ open, onClose, labelledBy, className = '', children }: DialogProps) {
+export function Modal({ open, onClose, labelledBy, className = '', testId, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -86,7 +88,7 @@ export function Modal({ open, onClose, labelledBy, className = '', children }: D
     };
   }, []);
 
-  return <dialog ref={ref} className={`jr-dialog ${className}`} aria-labelledby={labelledBy} {...({ closedby: 'any' } as Record<string, string>)}>
+  return <dialog ref={ref} className={`jr-dialog ${className}`} aria-labelledby={labelledBy} data-testid={testId} {...({ closedby: 'any' } as Record<string, string>)}>
     {open && children}
   </dialog>;
 }

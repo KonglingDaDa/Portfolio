@@ -1,0 +1,465 @@
+import { useRef, useSyncExternalStore } from 'react';
+import { api } from '../../contracts/api';
+import type {
+  DailyReview, DailyReviewInput, DayDiagnosisJob, DiagnoseDayResponse, DiagnoseSection, DiagnosisJobState, TradeAIDraft,
+} from '../../contracts/types';
+import { contentHash, mergeAI, pendingKeys, stableStringify } from './aiMerge';
+import { describeError, isAbort } from './labels';
+
+/*
+ * Journal AI diagnosis store: one module-level singleton for the whole SPA lifetime.
+ *
+ * It is the single source of truth for every day's review draft (`draftCache`), dismissed AI suggestions,
+ * the week strip's pending-AI dots and the per-day diagnosis runs. A run is keyed by `${workbookId}:${day}`,
+ * owns its own AbortController and is never tied to a mounted component: leaving the journal (or the day)
+ * keeps the requests running, and every chapter that lands is merged into that day's draft even when no
+ * DayView shows it. Components read it through `useSyncExternalStore`.
+ */
+
+export type SectionStatus = 'pending' | 'done' | 'error' | 'cancelled';
+
+export interface AIRun {
+  /** Null for a run adopted from the server after a reload: this tab holds no request to abort. */
+  controller: AbortController | null;
+  started: number;
+  sections: Partial<Record<DiagnoseSection, SectionStatus>>;
+  /** True when the run is tracked by polling the server job list (F5 reconnect). */
+  remote: boolean;
+}
+
+export type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string; stale?: boolean };
+
+export interface DraftState {
+  key: string;
+  dirty: boolean;
+  value: DailyReviewInput;
+  /** Server revision this draft was branched from; sent as expected_revision so a stale draft can never overwrite a newer save. */
+  baseRevision: number;
+}
+
+export interface DayDiagnosisEntry {
+  key: string;
+  workbookId: string;
+  day: string;
+  run: AIRun | null;
+  /** Chapter outputs that landed in this session (newest last, unique by run_id). */
+  outputs: readonly DiagnoseDayResponse[];
+  /** Completion notice produced while the day was not on screen; consumed once by DayView. */
+  lastNotice: DayNotice | null;
+  /** Draft snapshot taken right before the diagnosis, for "undo AI fill". */
+  undo: DailyReviewInput | null;
+}
+
+export interface PriorDependency {
+  day: string;
+  running: boolean;
+  /** Unsaved edits or unconfirmed violet AI drafts. */
+  unsaved: boolean;
+}
+
+export const DIAGNOSE_SECTIONS: readonly DiagnoseSection[] = ['OVERVIEW_CONCLUSION', 'EXECUTION_DISCIPLINE', 'KEY_TRADES'];
+export const SECTION_LABEL: Record<DiagnoseSection, string> = { ALL: '全部', OVERVIEW_CONCLUSION: '总览 · 结论', EXECUTION_DISCIPLINE: '执行 · 纪律', KEY_TRADES: '关键交易' };
+/** Prior days further back than this are not considered a dependency of a diagnosis. */
+const PRIOR_WINDOW_DAYS = 30;
+const POLL_MS = 1500;
+/** Consecutive failed job-list polls before adopted runs are given up with a visible error. */
+const POLL_GIVE_UP = 5;
+
+export const dayKey = (workbookId: string, day: string) => `${workbookId}:${day}`;
+export const tradeDraftId = (draft: TradeAIDraft) => `trade:${draft.trade_id}:${contentHash(draft)}`;
+/** Key-order independent: the server sorts map keys, local edits do not. */
+export const sameInput = (a: DailyReviewInput, b: DailyReviewInput) => stableStringify(a) === stableStringify(b);
+
+export const inputOf = (review: DailyReview): DailyReviewInput => ({
+  overview: review.overview, reference: review.reference, execution: review.execution, scratchpad: review.scratchpad,
+  conclusion: {
+    ...review.conclusion,
+    worked_items: review.conclusion.worked_items ?? [], didnt_items: review.conclusion.didnt_items ?? [], reflection_prompts: review.conclusion.reflection_prompts ?? [],
+  },
+  ai_provenance: review.ai_provenance ?? {},
+});
+
+/* ---------------------------------------------------------------- state */
+
+const drafts = new Map<string, DraftState>();
+const baselines = new Map<string, { value: DailyReviewInput; revision: number }>();
+const dismissedCache = new Map<string, Set<string>>();
+const aiPendingDays = new Map<string, boolean>();
+const entries = new Map<string, DayDiagnosisEntry>();
+/** Days currently rendered by a DayView; those compute their own exact pending-AI flag. */
+const mountedDays = new Set<string>();
+/** Serialises background merges per day so concurrent chapters never fetch the baseline twice or drop an update. */
+const mergeQueue = new Map<string, Promise<void>>();
+const finalizing = new Set<string>();
+
+const listeners = new Set<() => void>();
+let version = 0;
+
+function emit() {
+  version += 1;
+  for (const listener of [...listeners]) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+const splitKey = (key: string) => {
+  const at = key.lastIndexOf(':');
+  return { workbookId: key.slice(0, at), day: key.slice(at + 1) };
+};
+
+/* ---------------------------------------------------------------- drafts */
+
+export const getDraft = (key: string) => drafts.get(key) ?? null;
+
+export function putDraft(key: string, draft: DraftState | null) {
+  if (draft) drafts.set(key, draft); else drafts.delete(key);
+  emit();
+}
+
+/** Raw functional update; returning the same object is a no-op. */
+export function editDraft(key: string, change: (current: DraftState | null) => DraftState | null) {
+  const current = drafts.get(key) ?? null;
+  const next = change(current);
+  if (next === current) return;
+  putDraft(key, next);
+}
+
+/** The server state this day's dirty flag is measured against (DayView's loaded review). */
+export function setBaseline(key: string, review: DailyReview) {
+  baselines.set(key, { value: inputOf(review), revision: review.revision });
+}
+
+/** A clean draft follows the server; a dirty one keeps the revision it was first branched from. */
+export function updateDraft(key: string, change: (value: DailyReviewInput) => DailyReviewInput) {
+  editDraft(key, (current) => {
+    if (!current) return current;
+    const value = change(current.value);
+    const baseline = baselines.get(key);
+    const dirty = !baseline || !sameInput(value, baseline.value);
+    return { key, value, dirty, baseRevision: dirty ? current.baseRevision : baseline?.revision ?? current.baseRevision };
+  });
+}
+
+/** On leaving a day, a clean draft is dropped so the next visit starts from the server again. */
+export function releaseDraft(key: string) {
+  const current = drafts.get(key);
+  if (current && !current.dirty) {
+    drafts.delete(key);
+    baselines.delete(key);
+    emit();
+  }
+}
+
+export const getDismissed = (key: string) => dismissedCache.get(key);
+export function setDismissed(key: string, value: Set<string>) { dismissedCache.set(key, value); }
+
+export function setAIPending(key: string, flag: boolean) {
+  if ((aiPendingDays.get(key) ?? false) === flag) return;
+  aiPendingDays.set(key, flag);
+  emit();
+}
+
+export function mountDay(key: string) { mountedDays.add(key); }
+export function unmountDay(key: string) { mountedDays.delete(key); }
+
+/** Off-screen approximation of the violet dot: pending draft fields or any not-dismissed trade draft. */
+function refreshPendingOffscreen(key: string) {
+  if (mountedDays.has(key)) return;
+  const draft = drafts.get(key);
+  const dismissed = dismissedCache.get(key);
+  const tradeDrafts = (entries.get(key)?.outputs ?? []).some((output) => (output.trade_drafts ?? []).some((entry) => !dismissed?.has(tradeDraftId(entry))));
+  setAIPending(key, Boolean(draft && pendingKeys(draft.value).length > 0) || tradeDrafts);
+}
+
+/**
+ * Merges one AI output into the day's draft whether or not the day is on screen. Without a draft the
+ * latest server review becomes the baseline first, so `baseRevision` and handwritten content are kept.
+ */
+function landOutput(workbookId: string, day: string, output: DiagnoseDayResponse, runId: string, known?: DailyReview): Promise<void> {
+  const key = dayKey(workbookId, day);
+  const previous = mergeQueue.get(key) ?? Promise.resolve();
+  const task = previous.then(async () => {
+    if (!drafts.has(key)) {
+      const review = known ?? await api.getDailyReview(workbookId, day);
+      if (review.workbook_id !== workbookId || review.trading_day !== day) throw new Error('读取结果不属于当前工作表和日期。');
+      // A DayView may have loaded the day meanwhile; its draft wins over this fresh baseline.
+      if (!drafts.has(key)) {
+        setBaseline(key, review);
+        drafts.set(key, { key, dirty: false, value: inputOf(review), baseRevision: review.revision });
+      }
+    }
+    updateDraft(key, (value) => mergeAI(value, output, runId));
+    refreshPendingOffscreen(key);
+  });
+  const settled = task.then(() => undefined, () => undefined);
+  mergeQueue.set(key, settled);
+  void settled.then(() => { if (mergeQueue.get(key) === settled) mergeQueue.delete(key); });
+  return task;
+}
+
+/* ---------------------------------------------------------------- entries */
+
+export const getEntry = (key: string) => entries.get(key) ?? null;
+
+function patchEntry(key: string, patch: Partial<DayDiagnosisEntry> | ((entry: DayDiagnosisEntry) => Partial<DayDiagnosisEntry> | null)) {
+  const { workbookId, day } = splitKey(key);
+  const current = entries.get(key) ?? { key, workbookId, day, run: null, outputs: [], lastNotice: null, undo: null };
+  const change = typeof patch === 'function' ? patch(current) : patch;
+  if (!change) return;
+  entries.set(key, { ...current, ...change });
+  emit();
+}
+
+function addOutput(key: string, output: DiagnoseDayResponse) {
+  patchEntry(key, (entry) => ({ outputs: [...entry.outputs.filter((item) => item.run_id !== output.run_id), output] }));
+}
+
+export function setUndo(key: string, undo: DailyReviewInput | null) {
+  if ((entries.get(key)?.undo ?? null) === undo) return;
+  patchEntry(key, { undo });
+}
+
+/** Clears a delivered completion notice (only if it is still the one that was shown). */
+export function consumeNotice(key: string, notice: DayNotice) {
+  patchEntry(key, (entry) => entry.lastNotice === notice ? { lastNotice: null } : null);
+}
+
+function completionNotice(total: number, done: number, seconds: number, failed: string[], cancelled: boolean): DayNotice {
+  if (done === 0) {
+    return cancelled && failed.length === 0
+      ? { tone: 'info', text: `已取消 AI 诊断（用时 ${seconds}s）。` }
+      : { tone: 'error', text: failed.join('；') || `AI 诊断未产出任何章节（用时 ${seconds}s）。` };
+  }
+  return {
+    tone: failed.length ? 'error' : 'info',
+    text: `AI 诊断完成 ${done}/${total} 章（用时 ${seconds}s）：空白字段已填入紫色「AI 草稿」，已有手写内容的字段只在下方给出对比建议，尚未保存。${cancelled ? '部分章节已取消。' : ''}${failed.length ? ` 失败：${failed.join('；')}` : ''}`,
+  };
+}
+
+/** Chapters run in parallel; each result merges as it lands. Returns false when this day already runs. */
+export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, useSearch, undo }: {
+  workbookId: string; day: string; sections?: readonly DiagnoseSection[]; useSearch: boolean; undo: DailyReviewInput | null;
+}): boolean {
+  const key = dayKey(workbookId, day);
+  if (entries.get(key)?.run) return false;
+  const controller = new AbortController();
+  const run: AIRun = { controller, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
+  patchEntry(key, { run, lastNotice: null, undo });
+  const mark = (section: DiagnoseSection, status: SectionStatus) => patchEntry(key, (entry) =>
+    entry.run?.controller === controller ? { run: { ...entry.run, sections: { ...entry.run.sections, [section]: status } } } : null);
+
+  void Promise.allSettled(sections.map(async (section) => {
+    try {
+      const output = await api.diagnoseDay({ workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) }, controller.signal);
+      addOutput(key, output);
+      await landOutput(workbookId, day, output, output.run_id);
+      mark(section, 'done');
+    } catch (reason) {
+      mark(section, isAbort(reason) ? 'cancelled' : 'error');
+      throw reason;
+    }
+  })).then((results) => {
+    const seconds = Math.round((Date.now() - run.started) / 1000);
+    const failed = results.flatMap((result, index) => {
+      const section = sections[index];
+      return result.status === 'rejected' && !isAbort(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
+    });
+    const done = results.filter((result) => result.status === 'fulfilled').length;
+    const cancelled = results.some((result) => result.status === 'rejected' && isAbort(result.reason));
+    patchEntry(key, (entry) => entry.run?.controller === controller
+      ? { run: null, lastNotice: completionNotice(sections.length, done, seconds, failed, cancelled), undo: done === 0 ? null : entry.undo }
+      : null);
+  });
+  return true;
+}
+
+/** Cancels only this day's run; every other day keeps going. */
+export function cancelDiagnosis(workbookId: string, day: string) {
+  const key = dayKey(workbookId, day);
+  const run = entries.get(key)?.run;
+  if (!run) return;
+  if (run.controller) {
+    run.controller.abort();
+    api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day }).catch(() => {});
+    return;
+  }
+  // Adopted run: the server job is the only handle, so a failed cancel must be visible.
+  patchEntry(key, (entry) => entry.run === run
+    ? { run: { ...run, sections: Object.fromEntries(Object.entries(run.sections).map(([section, status]) => [section, status === 'pending' ? 'cancelled' : status])) } }
+    : null);
+  api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day }).catch((reason: unknown) => {
+    patchEntry(key, { lastNotice: { tone: 'error', text: describeError(reason, '取消后台 AI 诊断') } });
+  });
+}
+
+/* ---------------------------------------------------------------- F5 reconnect */
+
+const JOB_STATUS: Record<DiagnosisJobState, SectionStatus> = { PENDING: 'pending', DONE: 'done', ERROR: 'error', CANCELLED: 'cancelled' };
+
+function sectionsOf(job: DayDiagnosisJob): AIRun['sections'] {
+  return Object.fromEntries(job.sections.map((entry) => [entry.section, JOB_STATUS[entry.state] ?? 'pending']));
+}
+
+let resumeInFlight: Promise<void> | null = null;
+let pollTimer: number | null = null;
+let pollFailures = 0;
+
+function adoptJobs(jobs: readonly DayDiagnosisJob[]) {
+  for (const job of jobs) {
+    if (!job.active) continue;
+    const key = dayKey(job.workbook_id, job.trading_day);
+    if (entries.get(key)?.run || finalizing.has(key)) continue;
+    const started = Date.parse(job.started_at);
+    patchEntry(key, { run: { controller: null, started: Number.isFinite(started) ? started : Date.now(), sections: sectionsOf(job), remote: true }, lastNotice: null, undo: null });
+  }
+  schedulePoll();
+}
+
+const hasRemoteRuns = () => [...entries.values()].some((entry) => entry.run?.remote);
+
+function schedulePoll() {
+  if (pollTimer !== null || !hasRemoteRuns()) return;
+  pollTimer = window.setTimeout(() => {
+    pollTimer = null;
+    api.listDayDiagnosisJobs().then((jobs) => {
+      pollFailures = 0;
+      syncRemote(jobs);
+    }, (reason: unknown) => {
+      pollFailures += 1;
+      console.error('[journal] 轮询后台 AI 诊断作业失败', reason);
+      if (pollFailures >= POLL_GIVE_UP) {
+        pollFailures = 0;
+        for (const entry of [...entries.values()]) {
+          if (entry.run?.remote) patchEntry(entry.key, { run: null, lastNotice: { tone: 'error', text: describeError(reason, '追踪后台 AI 诊断进度') } });
+        }
+      }
+    }).finally(schedulePoll);
+  }, POLL_MS);
+}
+
+function syncRemote(jobs: readonly DayDiagnosisJob[]) {
+  for (const entry of [...entries.values()]) {
+    const run = entry.run;
+    if (!run?.remote) continue;
+    const job = jobs.find((candidate) => dayKey(candidate.workbook_id, candidate.trading_day) === entry.key);
+    if (job?.active) patchEntry(entry.key, (current) => current.run === run ? { run: { ...run, sections: sectionsOf(job) } } : null);
+    else void finalizeRemote(entry.key, run, job ?? null);
+  }
+  adoptJobs(jobs);
+}
+
+/** A server job finished: merge the persisted latest_ai_run into the draft, then end the run with a notice. */
+async function finalizeRemote(key: string, run: AIRun, job: DayDiagnosisJob | null) {
+  if (finalizing.has(key)) return;
+  finalizing.add(key);
+  const { workbookId, day } = splitKey(key);
+  const sections = job ? sectionsOf(job) : run.sections;
+  const statuses = Object.entries(sections) as [DiagnoseSection, SectionStatus][];
+  const done = statuses.filter(([, status]) => status === 'done').length;
+  const failed = job
+    ? job.sections.filter((entry) => entry.state === 'ERROR').map((entry) => `${SECTION_LABEL[entry.section]}：${entry.error_message || entry.error_code || 'AI 诊断失败'}`)
+    : [];
+  const cancelled = statuses.some(([, status]) => status === 'cancelled');
+  const ended = job ? Date.parse(job.updated_at) : Date.now();
+  const seconds = Math.max(0, Math.round(((Number.isFinite(ended) ? ended : Date.now()) - run.started) / 1000));
+  let notice = completionNotice(statuses.length, done, seconds, failed, cancelled);
+  try {
+    const review = await api.getDailyReview(workbookId, day);
+    const latest = review.latest_ai_run;
+    if (latest?.output) {
+      addOutput(key, latest.output);
+      await landOutput(workbookId, day, latest.output, latest.id, review);
+    }
+  } catch (reason) {
+    notice = { tone: 'error', text: `${notice.text} ${describeError(reason, '读取后台诊断结果')}` };
+  } finally {
+    finalizing.delete(key);
+    patchEntry(key, (entry) => entry.run === run || entry.run?.remote ? { run: null, lastNotice: notice } : { lastNotice: notice });
+  }
+}
+
+/**
+ * Re-attaches to server diagnosis jobs that are still active but have no request in this tab
+ * (e.g. after F5), then polls every 1.5 s until they finish. Safe to call repeatedly.
+ */
+export function resumeRemoteDiagnoses(): Promise<void> {
+  if (resumeInFlight) return resumeInFlight;
+  resumeInFlight = api.listDayDiagnosisJobs().then(adoptJobs, (reason: unknown) => {
+    console.error('[journal] 读取后台 AI 诊断作业失败，跳过刷新重连', reason);
+  }).finally(() => { resumeInFlight = null; });
+  return resumeInFlight;
+}
+
+/* ---------------------------------------------------------------- prior-day dependency */
+
+const dayNumber = (day: string) => Date.parse(`${day}T00:00:00Z`) / 86_400_000;
+
+/**
+ * Earlier days of the same workbook (within 30 days) whose lessons are not in the database yet:
+ * still being diagnosed, or holding unsaved edits / unconfirmed AI drafts. Newest first.
+ */
+export function priorDependencies(workbookId: string, day: string): PriorDependency[] {
+  const found = new Map<string, PriorDependency>();
+  const consider = (key: string, kind: 'running' | 'unsaved') => {
+    const parts = splitKey(key);
+    if (parts.workbookId !== workbookId || !(parts.day < day) || dayNumber(day) - dayNumber(parts.day) > PRIOR_WINDOW_DAYS) return;
+    const current = found.get(parts.day) ?? { day: parts.day, running: false, unsaved: false };
+    found.set(parts.day, kind === 'running' ? { ...current, running: true } : { ...current, unsaved: true });
+  };
+  for (const entry of entries.values()) if (entry.run) consider(entry.key, 'running');
+  for (const draft of drafts.values()) if (draft.dirty) consider(draft.key, 'unsaved');
+  for (const [key, flag] of aiPendingDays) if (flag) consider(key, 'unsaved');
+  return [...found.values()].sort((a, b) => b.day.localeCompare(a.day));
+}
+
+/* ---------------------------------------------------------------- hooks */
+
+export function useDraft(key: string) {
+  return useSyncExternalStore(subscribe, () => drafts.get(key) ?? null);
+}
+
+export function useDiagnosisEntry(key: string) {
+  return useSyncExternalStore(subscribe, () => entries.get(key) ?? null);
+}
+
+export function useActiveDiagnosisCount() {
+  return useSyncExternalStore(subscribe, () => {
+    let count = 0;
+    for (const entry of entries.values()) if (entry.run) count += 1;
+    return count;
+  });
+}
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((value) => b.has(value));
+
+/** A day set derived per store version; keeps the previous Set identity while its contents are unchanged. */
+function useDaySet(workbookId: string, collect: (prefix: string, add: (day: string) => void) => void): ReadonlySet<string> {
+  const cache = useRef<{ version: number; workbookId: string; value: ReadonlySet<string> } | null>(null);
+  return useSyncExternalStore(subscribe, () => {
+    const cached = cache.current;
+    if (cached && cached.version === version && cached.workbookId === workbookId) return cached.value;
+    const prefix = `${workbookId}:`;
+    const next = new Set<string>();
+    collect(prefix, (day) => next.add(day));
+    const value = cached && cached.workbookId === workbookId && sameSet(cached.value, next) ? cached.value : next;
+    cache.current = { version, workbookId, value };
+    return value;
+  });
+}
+
+/** Days of the workbook with a diagnosis in flight (week strip's animated dot). */
+export function useDiagnosingDays(workbookId: string) {
+  return useDaySet(workbookId, (prefix, add) => {
+    for (const entry of entries.values()) if (entry.run && entry.key.startsWith(prefix)) add(entry.day);
+  });
+}
+
+/** Days of the workbook with unconfirmed AI drafts (week strip's violet dot). */
+export function useAIPendingDays(workbookId: string) {
+  return useDaySet(workbookId, (prefix, add) => {
+    for (const [key, flag] of aiPendingDays) if (flag && key.startsWith(prefix)) add(key.slice(prefix.length));
+  });
+}

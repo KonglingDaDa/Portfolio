@@ -4,7 +4,7 @@ import { InfoTip } from '../../components/ui/InfoTip';
 import { ChevronDown, Gauge, Globe2, KeyRound, PlugZap, Plus, Save, Sparkles, Waypoints, X } from 'lucide-react';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { api } from '../../contracts/api';
-import type { AIConfig, AIConfigInput, AIConnectionResult, AISearchConfigInput, AISubEndpointConfig, AISubEndpointConfigInput } from '../../contracts/types';
+import type { AIConfig, AIConfigInput, AIConnectionResult, AISearchConfigInput, AISubEndpointConfig, AISubEndpointConfigInput, ReasoningEffort } from '../../contracts/types';
 import { errorText } from '../stocks/lib/format';
 import { useLoader } from '../stocks/lib/hooks';
 import { Notice, Segmented, Skeleton } from '../stocks/ui';
@@ -13,14 +13,32 @@ type Tone = 'ok' | 'error' | 'warn';
 interface Message { tone: Tone; text: string }
 type Target = 'MAIN' | 'JEV' | 'EMBEDDING' | 'SEARCH';
 
-const tokenPresets = [4096, 8192, 16384] as const;
+const tokenPresets = [4096, 8192, 16384, 32768] as const;
 const DEFAULT_MAX_TOKENS = 8192;
+const MIN_TOKENS = 512;
 const MAX_TOKENS_LIMIT = 131072;
+const DEFAULT_EFFORT: ReasoningEffort = 'low';
+const reasoningEfforts = [
+  { value: 'low', label: '精炼快速（推荐）', title: '保留思维链，约 10–20 秒出齐三章' },
+  { value: 'high', label: '深度长思考', title: '思考更充分，单次诊断可能超过 2 分钟' },
+  { value: 'none', label: '关闭思考', title: '不输出思维链，最快但推理深度最浅' },
+] as const satisfies readonly { value: ReasoningEffort; label: string; title: string }[];
 const searchProviders = [
+  { value: 'DEEPSEEK', label: 'DeepSeek 搜索' },
   { value: 'EXA', label: 'Exa' },
   { value: 'TAVILY', label: 'Tavily' },
   { value: 'PERPLEXITY', label: 'Perplexity' },
 ] as const;
+type SearchProvider = typeof searchProviders[number]['value'];
+const SEARCH_DEFAULT_URL: Record<SearchProvider, string> = {
+  DEEPSEEK: 'https://api.deepseek.com',
+  EXA: 'https://api.exa.ai',
+  TAVILY: 'https://api.tavily.com',
+  PERPLEXITY: 'https://api.perplexity.ai',
+};
+const knownSearchURLs = new Set(Object.values(SEARCH_DEFAULT_URL));
+/** The saved main endpoint is DeepSeek's official API and has a key the search module can reuse. */
+const mainHasDeepSeekKey = (config: AIConfig) => config.has_api_key && /(^|\.|\/\/)deepseek\.com(?=[/:]|$)/i.test(config.base_url.trim());
 
 export function AIPrefsPanel() {
   const loaded = useLoader('ai-config', (signal) => api.getAIConfig(signal));
@@ -96,23 +114,25 @@ function MainModelCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIC
   const [model, setModel] = useState(config.model);
   const [apiKey, setAPIKey] = useState('');
   const [maxTokens, setMaxTokens] = useState(String(config.max_tokens || DEFAULT_MAX_TOKENS));
+  const [effort, setEffort] = useState<ReasoningEffort>(config.reasoning_effort || DEFAULT_EFFORT);
   const [busy, setBusy] = useState<'save' | 'clear' | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const tester = useTester('MAIN');
 
   const tokens = Number(maxTokens);
-  const tokensValid = Number.isInteger(tokens) && tokens >= 256 && tokens <= MAX_TOKENS_LIMIT;
+  const tokensValid = Number.isInteger(tokens) && tokens >= MIN_TOKENS && tokens <= MAX_TOKENS_LIMIT;
   const savedTokens = config.max_tokens || DEFAULT_MAX_TOKENS;
-  const dirty = baseURL.trim() !== config.base_url || model.trim() !== config.model || apiKey !== '' || (tokensValid && tokens !== savedTokens);
+  const savedEffort = config.reasoning_effort || DEFAULT_EFFORT;
+  const dirty = baseURL.trim() !== config.base_url || model.trim() !== config.model || apiKey !== '' || (tokensValid && tokens !== savedTokens) || effort !== savedEffort;
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!tokensValid) { setMessage({ tone: 'error', text: `最大输出 Token 需为 256–${MAX_TOKENS_LIMIT} 的整数。` }); return; }
+    if (!tokensValid) { setMessage({ tone: 'error', text: `最大输出 Token 需为 ${MIN_TOKENS}–${MAX_TOKENS_LIMIT} 的整数。` }); return; }
     setBusy('save'); setMessage(null); tester.reset();
     try {
-      const saved = await api.updateAIConfig({ base_url: baseURL.trim(), model: model.trim(), max_tokens: tokens, ...(apiKey ? { api_key: apiKey } : {}) });
+      const saved = await api.updateAIConfig({ base_url: baseURL.trim(), model: model.trim(), max_tokens: tokens, reasoning_effort: effort, ...(apiKey ? { api_key: apiKey } : {}) });
       onSaved(saved);
-      setBaseURL(saved.base_url); setModel(saved.model); setMaxTokens(String(saved.max_tokens || DEFAULT_MAX_TOKENS)); setAPIKey('');
+      setBaseURL(saved.base_url); setModel(saved.model); setMaxTokens(String(saved.max_tokens || DEFAULT_MAX_TOKENS)); setEffort(saved.reasoning_effort || DEFAULT_EFFORT); setAPIKey('');
       setMessage({ tone: 'ok', text: 'AI 接口配置已保存；密钥仅保存在本机，界面只显示掩码。' });
     } catch (e) {
       setMessage({ tone: 'error', text: errorText(e) });
@@ -155,7 +175,12 @@ function MainModelCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIC
                 {tokenPresets.map((n) => <button key={n} type="button" className="st-pill" aria-pressed={tokens === n} onClick={() => setMaxTokens(String(n))}>{n}</button>)}
               </div>
             </div>
-            <small id="ai-max-tokens-hint">默认 {DEFAULT_MAX_TOKENS}。DeepSeek 推理模型（deepseek-v4-pro / reasoner）的思考链与正文共用此额度，过小会导致正文为空；常规模型 4096 即可。</small>
+            <small id="ai-max-tokens-hint">默认 {DEFAULT_MAX_TOKENS}，范围 {MIN_TOKENS}–{MAX_TOKENS_LIMIT}。DeepSeek 推理模型（deepseek-v4-pro / reasoner）的思考链与正文共用此额度，过小会导致正文为空；常规模型 4096 即可。</small>
+          </div>
+          <div className="pf-field pf-field--wide">
+            <span id="ai-effort-label">思考强度（Reasoning Effort）</span>
+            <Segmented label="思考强度" value={effort} onChange={setEffort} options={reasoningEfforts} />
+            <small className="st-effort-hint">DeepSeek V4 Pro 默认跑 high 长思考易耗时超 2 分钟；日常复盘推荐「精炼快速（low）」，保留思维链且约 10–20 秒出齐三章。</small>
           </div>
         </div>
         {tester.result && <ConnectionResult result={tester.result} fallbackModel={model} />}
@@ -176,16 +201,21 @@ function MainModelCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIC
 }
 
 /** Collapsible module shell: status chip + enable switch in the summary row. */
-function ModuleShell({ icon, title, sub, children, open, onToggle }: {
+function ModuleShell({ icon, title, sub, children, open, onToggle, reusedKey = false }: {
   icon: ReactNode; title: string; sub: AISubEndpointConfig; children: ReactNode; open: boolean; onToggle: (open: boolean) => void;
+  /** The module runs on the main model's key (DeepSeek search), so it is ready without its own key. */
+  reusedKey?: boolean;
 }) {
-  const state = !sub.enabled ? { cls: '', text: '未启用' } : sub.configured ? { cls: ' pf-badge--accent', text: '已启用' } : { cls: ' pf-badge--warn', text: '已启用 · 待补全' };
+  const ready = sub.configured || reusedKey;
+  const state = !sub.enabled ? { cls: '', text: '未启用' } : ready ? { cls: ' pf-badge--accent', text: '已启用' } : { cls: ' pf-badge--warn', text: '已启用 · 待补全' };
   return (
     <details className="pf-card st-module" open={open} onToggle={(e) => onToggle(e.currentTarget.open)}>
       <summary>
         <span className="st-module-title">{icon}{title}</span>
         <span className={`pf-badge${state.cls}`}>{state.text}</span>
-        {sub.has_api_key && <span className="st-key-preview">{sub.api_key_preview ?? '••••'}</span>}
+        {sub.has_api_key
+          ? <span className="st-key-preview">{sub.api_key_preview ?? '••••'}</span>
+          : reusedKey && <span className="st-key-reuse-chip"><KeyRound size={12} aria-hidden="true" />复用主模型密钥</span>}
         <ChevronDown size={16} aria-hidden="true" className="st-module-chev" />
       </summary>
       <div className="st-module-body">{children}</div>
@@ -287,6 +317,18 @@ function SearchCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIConf
   const [message, setMessage] = useState<Message | null>(null);
   const tester = useTester('SEARCH');
   const dirty = enabled !== sub.enabled || provider !== (sub.provider || 'EXA') || baseURL.trim() !== sub.base_url || apiKey !== '' || !sameList(domains, sub.allow_domains);
+  // DeepSeek search falls back to the main model's DeepSeek key when no dedicated key is saved.
+  const canReuseMainKey = !sub.has_api_key && (sub.reuses_main_key || mainHasDeepSeekKey(config));
+  const savedReuses = sub.provider === 'DEEPSEEK' && canReuseMainKey;
+  const showReuseHint = provider === 'DEEPSEEK' && canReuseMainKey && apiKey === '';
+
+  /** Switching provider moves an empty or official default Base URL to the new provider's official address. */
+  function changeProvider(next: string) {
+    setProvider(next);
+    const current = baseURL.trim().replace(/\/+$/, '');
+    const target = SEARCH_DEFAULT_URL[next as SearchProvider];
+    if (target && (current === '' || knownSearchURLs.has(current))) setBaseURL(target);
+  }
 
   function addDomain() {
     const parts = domainDraft.split(/[\s,，;；]+/).filter(Boolean);
@@ -319,7 +361,7 @@ function SearchCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIConf
   }
 
   return (
-    <ModuleShell icon={<Globe2 size={16} aria-hidden="true" />} title="受控白名单联网搜索" sub={sub} open={open} onToggle={setOpen}>
+    <ModuleShell icon={<Globe2 size={16} aria-hidden="true" />} title="受控白名单联网搜索" sub={sub} open={open} onToggle={setOpen} reusedKey={savedReuses}>
       <p className="st-module-intro">只在白名单域名内检索公开资料（宏观数据、公司公告、原书勘误等），经防 SSRF 独立客户端抓取并按美东收盘时间锁定历史上限；搜索结果从不携带账本金额。</p>
       <form className="pf-form" onSubmit={save} autoComplete="off">
         <label className="pf-check">
@@ -328,12 +370,15 @@ function SearchCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIConf
         </label>
         <div className="pf-form-grid st-ai-grid">
           <div className="pf-field"><span>搜索服务商</span>
-            <Segmented label="搜索服务商" value={provider} onChange={setProvider} options={searchProviders} />
+            <Segmented label="搜索服务商" value={provider} onChange={changeProvider} options={searchProviders} />
           </div>
           <label className="pf-field"><span>Base URL <em className="st-optional">可选</em></span>
             <input type="url" value={baseURL} spellCheck={false} placeholder="留空使用服务商官方地址" onChange={(e) => setBaseURL(e.target.value)} />
           </label>
           <KeyField id="ai-search-key" value={apiKey} onChange={setAPIKey} hasKey={sub.has_api_key} preview={sub.api_key_preview} />
+          {showReuseHint && <p className="st-key-reuse pf-field--wide" role="status">
+            <KeyRound size={14} aria-hidden="true" />自动复用上方主模型的 DeepSeek API Key（官方 /v1/tools/search 接口，亦可单独填密钥覆盖）
+          </p>}
           <div className="pf-field pf-field--wide">
             <label htmlFor="ai-search-domain">白名单域名（allow_domains）</label>
             <div className="st-domain-list" role="list" aria-label="已添加的白名单域名">
@@ -359,7 +404,7 @@ function SearchCard({ config, onSaved }: { config: AIConfig; onSaved: (c: AIConf
             <KeyRound size={14} aria-hidden="true" />{busy === 'clear' ? '清除中…' : '清除密钥'}
           </button>}
           <button type="button" className="pf-btn" disabled={busy !== null || tester.busy || dirty || !sub.enabled}
-            title={dirty ? '请先保存修改再测试' : !sub.enabled ? '启用并保存后可测试' : undefined} onClick={() => void tester.run()}>
+            title={dirty ? '请先保存修改再测试' : !sub.enabled ? '启用并保存后可测试' : savedReuses ? '将使用主模型的 DeepSeek API Key 测试' : undefined} onClick={() => void tester.run()}>
             <PlugZap size={14} aria-hidden="true" />{tester.busy ? '测试中…' : '测试连通性'}
           </button>
           <button type="submit" className="pf-btn pf-btn--primary" disabled={busy !== null || !dirty}><Save size={14} aria-hidden="true" />{busy === 'save' ? '保存中…' : '保存模块'}</button>

@@ -9,15 +9,22 @@ import type {
 import { AIField, ReadEditText } from './aiDraft';
 import type { AIBinding } from './aiDraft';
 import {
-  acceptAll, acceptKey, applySuggestion, canFill, contentHash, deriveSuggestions, discardKey, draftState, mergeAI, pendingKeys, pruneProvenance,
-  sectionOfKey, stableStringify,
+  acceptAll, acceptKey, applySuggestion, canFill, deriveSuggestions, discardKey, draftState, mergeAI, pendingKeys, pruneProvenance,
+  sectionOfKey,
 } from './aiMerge';
+import {
+  cancelDiagnosis, consumeNotice, dayKey, DIAGNOSE_SECTIONS, editDraft, getDismissed, getDraft, getEntry, inputOf, mountDay, priorDependencies,
+  putDraft, releaseDraft, sameInput as same, SECTION_LABEL, setAIPending, setBaseline, setDismissed, setUndo, startDiagnosis, tradeDraftId,
+  unmountDay, updateDraft as updateStoredDraft, useAIPendingDays, useDiagnosingDays, useDiagnosisEntry, useDraft,
+} from './diagnosisStore';
+import type { AIRun, DayNotice, PriorDependency, SectionStatus } from './diagnosisStore';
 import { dayTitle, etClock, money, numText, pctText, rText, subtractDecimals, toneClass } from './format';
 import { attachmentItems, draftsOf } from './JournalGallery';
 import type { GalleryItem } from './JournalGallery';
 import { describeError, GRADES, isAbort, RED_LINE_META, SECTIONS } from './labels';
 import type { SectionID } from './labels';
 import { ReferenceCharts, TradeTimeline } from './KeyTrades';
+import { PriorDayDependencyDialog } from './PriorDayDependencyDialog';
 import { BehaviorSection, ExecutionSection, OverviewSection, PnLSequence, ReviewSection, ScratchpadSection } from './Sections';
 import { TradeDrawer } from './TradeDrawer';
 import { GradeSeal, KindBadge, Notice } from './ui';
@@ -37,37 +44,7 @@ interface Props {
   openDrawer: boolean;
 }
 
-const inputOf = (review: DailyReview): DailyReviewInput => ({
-  overview: review.overview, reference: review.reference, execution: review.execution, scratchpad: review.scratchpad,
-  conclusion: {
-    ...review.conclusion,
-    worked_items: review.conclusion.worked_items ?? [], didnt_items: review.conclusion.didnt_items ?? [], reflection_prompts: review.conclusion.reflection_prompts ?? [],
-  },
-  ai_provenance: review.ai_provenance ?? {},
-});
-/** Key-order independent: the server sorts map keys, local edits do not. */
-const same = (a: DailyReviewInput, b: DailyReviewInput) => stableStringify(a) === stableStringify(b);
-
-interface DraftState {
-  key: string;
-  dirty: boolean;
-  value: DailyReviewInput;
-  /** Server revision this draft was branched from; sent as expected_revision so a stale draft can never overwrite a newer save. */
-  baseRevision: number;
-}
-
-/** Unsaved drafts survive switching days/sheets during the session. */
-const draftCache = new Map<string, DraftState>();
-/** Dismissed AI suggestions / trade drafts survive switching days during the session. */
-const dismissedCache = new Map<string, Set<string>>();
-/** Days (workbook:day) seen this session with unconfirmed AI drafts — the week strip's violet dot. */
-const aiPendingDays = new Map<string, boolean>();
-
-const DIAGNOSE_SECTIONS: readonly DiagnoseSection[] = ['OVERVIEW_CONCLUSION', 'EXECUTION_DISCIPLINE', 'KEY_TRADES'];
-const SECTION_LABEL: Record<DiagnoseSection, string> = { ALL: '全部', OVERVIEW_CONCLUSION: '总览 · 结论', EXECUTION_DISCIPLINE: '执行 · 纪律', KEY_TRADES: '关键交易' };
-type SectionStatus = 'pending' | 'done' | 'error' | 'cancelled';
-interface AIRun { controller: AbortController; started: number; sections: Partial<Record<DiagnoseSection, SectionStatus>> }
-const tradeDraftId = (draft: TradeAIDraft) => `trade:${draft.trade_id}:${contentHash(draft)}`;
+const NO_OUTPUTS: readonly DiagnoseDayResponse[] = [];
 
 function reducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
 
@@ -91,8 +68,6 @@ function dayGalleryOf(date: string, reference: ReferenceReview, trades: TradeDet
   });
   return items;
 }
-
-type DayNotice = { tone: 'ok' | 'error' | 'info'; text: string; stale?: boolean };
 
 /**
  * Keyboard day switching for the day review: [ / ] previous / next weekday, Shift+[ / Shift+] ({ / })
@@ -139,38 +114,49 @@ function useDayNavigation(workbookId: string, date: string, onPickDate: (day: st
 
 /** Mode 2: one trading day, six chapters. */
 export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGallery, focusTradeId, openDrawer }: Props) {
-  const key = `${workbook.id}:${date}`;
+  const key = dayKey(workbook.id, date);
   const lifetime = useEditorLifetime();
-  const [review, setReview] = useState<DailyReview | null>(null);
-  const [draftState_, setDraft] = useState<DraftState | null>(null);
-  const currentDraft = useRef<DraftState | null>(null);
-  const ownedDraft = draftState_?.key === key ? draftState_ : null;
-  const draft = ownedDraft?.value ?? null;
+  const [review, setReviewState] = useState<DailyReview | null>(null);
+  // The draft lives in the diagnosis store so AI chapters can land in it even while this view is unmounted.
+  const ownedDraft = useDraft(key);
+  const draft = review ? ownedDraft?.value ?? null : null;
   const dirty = ownedDraft?.dirty ?? false;
+  const entry = useDiagnosisEntry(key);
+  const aiRun = entry?.run ?? null;
+  const outputs = entry?.outputs ?? NO_OUTPUTS;
+  const undo = entry?.undo ?? null;
+  const lastNotice = entry?.lastNotice ?? null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<DayNotice | null>(null);
   const [saving, setSaving] = useState(false);
-  const [undo, setUndo] = useState<DailyReviewInput | null>(null);
   const [revision, setRevision] = useState(0);
   const [calendarTick, setCalendarTick] = useState(0);
   const [drawerId, setDrawerId] = useState<string | null>(null);
   const [focusTrade, setFocusTrade] = useState<string | null>(null);
-  const [aiRun, setAiRun] = useState<AIRun | null>(null);
-  const aiRunRef = useRef<AIRun | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [useSearch, setUseSearch] = useState(false);
-  const [outputs, setOutputs] = useState<DiagnoseDayResponse[]>([]);
-  const [dismissed, setDismissed] = useState<Set<string>>(() => dismissedCache.get(key) ?? new Set());
+  const [dismissed, setDismissedState] = useState<Set<string>>(() => getDismissed(key) ?? new Set());
   const [returnTo, setReturnTo] = useState<string | null>(null);
-  const baseline = useRef<DailyReviewInput | null>(null);
-  baseline.current = review ? inputOf(review) : null;
-  const reviewRef = useRef<DailyReview | null>(null);
-  reviewRef.current = review;
+  const [priorDeps, setPriorDeps] = useState<PriorDependency[] | null>(null);
+
+  /** Every loaded review is also the store's baseline for this day's dirty flag. */
+  const setReview = useCallback((next: DailyReview) => {
+    setBaseline(key, next);
+    setReviewState(next);
+  }, [key]);
+
+  useEffect(() => {
+    mountDay(key);
+    return () => { unmountDay(key); releaseDraft(key); };
+  }, [key]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setError(null); setNotice(null); setUndo(null); setFocusTrade(null);
+    setLoading(true); setError(null); setNotice(null); setFocusTrade(null);
+    // A stale undo snapshot must not resurface; keep it only while a run or its completion notice is pending.
+    const known = getEntry(key);
+    if (!known?.run && !known?.lastNotice) setUndo(key, null);
     api.getDailyReview(workbook.id, date, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       if (result.workbook_id !== workbook.id || result.trading_day !== date) {
@@ -180,28 +166,29 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       }
       setReview(result);
       const value = inputOf(result);
-      const cached = draftCache.get(key);
+      const cached = getDraft(key);
       if (cached?.key === key && cached.dirty && !same(cached.value, value)) {
-        setDraft(cached);
         setNotice(result.revision === cached.baseRevision
           ? { tone: 'info', text: '已恢复本日未保存的草稿。' }
           : { tone: 'error', stale: true, text: `已恢复本日未保存的草稿，但服务端已有新版本（草稿基于第 ${cached.baseRevision} 版，最新第 ${result.revision} 版）。直接保存将触发冲突保护，不会覆盖新版本；可重载最新内容，或确认保留你的修改。` });
-      } else setDraft({ key, dirty: false, value, baseRevision: result.revision });
+      } else putDraft(key, { key, dirty: false, value, baseRevision: result.revision });
       setLoading(false);
     }, (reason: unknown) => {
       if (controller.signal.aborted || isAbort(reason)) return;
       setError(describeError(reason, '读取单日复盘')); setLoading(false);
     });
     return () => controller.abort();
-  }, [workbook.id, date, key, revision]);
+  }, [workbook.id, date, key, revision, setReview]);
 
-  useLayoutEffect(() => {
-    currentDraft.current = ownedDraft;
-    if (!ownedDraft || ownedDraft.key !== key) return;
-    if (ownedDraft.dirty) draftCache.set(key, ownedDraft); else draftCache.delete(key);
-  }, [ownedDraft, key]);
+  // A diagnosis that finished (here or in the background) reports once the day is on screen.
+  const ready = review !== null;
+  useEffect(() => {
+    if (!ready || !lastNotice) return;
+    setNotice((current) => current?.stale ? current : lastNotice);
+    consumeNotice(key, lastNotice);
+  }, [ready, lastNotice, key]);
 
-  useEffect(() => { dismissedCache.set(key, dismissed); }, [key, dismissed]);
+  useEffect(() => { setDismissed(key, dismissed); }, [key, dismissed]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -210,22 +197,16 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     return () => window.removeEventListener('beforeunload', guard);
   }, [dirty]);
 
+  const runStarted = aiRun?.started ?? null;
   useEffect(() => {
-    if (!aiRun) return;
-    const tick = () => setElapsed(Math.floor((Date.now() - aiRun.started) / 1000));
+    if (runStarted === null) return;
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - runStarted) / 1000)));
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [aiRun]);
+  }, [runStarted]);
 
-  /** A clean draft follows the server; a dirty one keeps the revision it was first branched from. */
-  const makeDraft = useCallback((value: DailyReviewInput, base: number): DraftState => {
-    const dirty = !baseline.current || !same(value, baseline.current);
-    return { key, value, dirty, baseRevision: dirty ? base : reviewRef.current?.revision ?? base };
-  }, [key]);
-  const updateDraft = useCallback((change: (value: DailyReviewInput) => DailyReviewInput) => {
-    setDraft((current) => current?.key === key ? makeDraft(change(current.value), current.baseRevision) : current);
-  }, [key, makeDraft]);
+  const updateDraft = useCallback((change: (value: DailyReviewInput) => DailyReviewInput) => updateStoredDraft(key, change), [key]);
 
   function patch<K extends keyof DailyReviewInput>(field: K, value: DailyReviewInput[K]) {
     updateDraft((current) => ({ ...current, [field]: value }));
@@ -243,7 +224,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       if (signal.aborted || result.workbook_id !== workbook.id || result.trading_day !== date) return;
       setReview(result);
       const next = inputOf(result);
-      setDraft((current) => {
+      editDraft(key, (current) => {
         if (current?.key !== key) return current;
         if (!current.dirty || same(current.value, next)) return { key, value: next, dirty: false, baseRevision: result.revision };
         return { ...current, dirty: true };
@@ -251,7 +232,14 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     } catch (reason) {
       if (!signal.aborted && !isAbort(reason)) setNotice({ tone: 'error', text: describeError(reason, '刷新本日复盘') });
     }
-  }, [lifetime, workbook.id, date, key]);
+  }, [lifetime, workbook.id, date, key, setReview]);
+
+  // An adopted (post-reload) server run carries latest_ai_run: re-read the day once it ends.
+  const remoteRun = useRef(false);
+  useEffect(() => {
+    if (aiRun?.remote) { remoteRun.current = true; return; }
+    if (!aiRun && remoteRun.current) { remoteRun.current = false; void refreshReview(); }
+  }, [aiRun, refreshReview]);
 
   /**
    * Conflict resolution after a 409 or a stale restored draft. `discard` loads the latest server version;
@@ -266,22 +254,22 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       if (signal.aborted || result.workbook_id !== workbook.id || result.trading_day !== date) return;
       setReview(result);
       const next = inputOf(result);
-      setDraft((current) => {
+      editDraft(key, (current) => {
         if (current?.key !== key) return current;
         if (mode === 'discard' || same(current.value, next)) return { key, value: next, dirty: false, baseRevision: result.revision };
         return { key, value: current.value, dirty: true, baseRevision: result.revision };
       });
-      setUndo(null);
+      setUndo(key, null);
       setNotice(mode === 'discard'
         ? { tone: 'info', text: `已载入第 ${result.revision} 版，本地未保存修改已放弃。` }
         : { tone: 'info', text: `已基于最新第 ${result.revision} 版保留你的修改；保存后将以你的内容为准。` });
     } catch (reason) {
       if (!signal.aborted && !isAbort(reason)) setNotice({ tone: 'error', text: describeError(reason, '载入最新版本') });
     }
-  }, [lifetime, workbook.id, date, key]);
+  }, [lifetime, workbook.id, date, key, setReview]);
 
   async function save() {
-    const submitted = currentDraft.current;
+    const submitted = getDraft(key);
     const signal = lifetime.current;
     if (saving || !signal || signal.aborted || submitted?.key !== key || !submitted.dirty) return;
     setSaving(true); setNotice(null);
@@ -291,20 +279,23 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
       if (saved.workbook_id !== workbook.id || saved.trading_day !== date) throw new Error('保存结果不属于当前工作表和日期。');
       if (signal.aborted) {
         // A save may finish after navigation. Never delete a newer draft for that day; one edited on top
-        // of the submitted draft now descends from the saved revision.
-        const cached = draftCache.get(key);
-        if (cached === submitted) draftCache.delete(key);
-        else if (cached && cached.baseRevision === submitted.baseRevision) draftCache.set(key, { ...cached, baseRevision: saved.revision });
+        // of the submitted draft (by hand or by a background AI chapter) now descends from the saved revision.
+        const cached = getDraft(key);
+        if (cached === submitted) putDraft(key, null);
+        else if (cached && cached.baseRevision === submitted.baseRevision) {
+          setBaseline(key, saved);
+          putDraft(key, { ...cached, baseRevision: saved.revision });
+        }
         return;
       }
       const next = inputOf(saved);
       setReview(saved);
-      setDraft((current) => {
+      editDraft(key, (current) => {
         if (current?.key !== key) return current;
         const value = current === submitted ? next : current.value;
         return { key, value, dirty: !same(value, next), baseRevision: saved.revision };
       });
-      setUndo(null);
+      setUndo(key, null);
       setCalendarTick((v) => v + 1);
       setNotice({ tone: 'ok', text: `${date} 复盘已保存。` });
     } catch (reason) {
@@ -316,50 +307,24 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     }
   }
 
-  /** Chapters run in parallel; each result merges as it lands. Saving stays available throughout. */
-  async function diagnose(sections: readonly DiagnoseSection[] = DIAGNOSE_SECTIONS) {
+  /**
+   * Starts this day's run in the store: chapters run in parallel and merge as they land, independent of
+   * this view's lifetime and of every other day's run. Saving stays available throughout.
+   */
+  function diagnose(sections: readonly DiagnoseSection[] = DIAGNOSE_SECTIONS) {
     const life = lifetime.current;
-    const start = currentDraft.current;
-    if (aiRunRef.current || !life || life.aborted || start?.key !== key) return;
-    // Not tied to the page lifetime: leaving the day lets the server finish and keep latest_ai_run.
-    const controller = new AbortController();
-    const run: AIRun = { controller, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])) };
-    aiRunRef.current = run;
-    setAiRun(run); setElapsed(0); setNotice(null); setUndo(start.value);
-    const mark = (section: DiagnoseSection, status: SectionStatus) =>
-      setAiRun((current) => current && current.controller === controller ? { ...current, sections: { ...current.sections, [section]: status } } : current);
-    const results = await Promise.allSettled(sections.map(async (section) => {
-      try {
-        const output = await api.diagnoseDay({ workbook_id: workbook.id, trading_day: date, section, ...(useSearch ? { use_external_search: true } : {}) }, controller.signal);
-        if (life.aborted) return;
-        setOutputs((list) => [...list.filter((entry) => entry.run_id !== output.run_id), output]);
-        updateDraft((value) => mergeAI(value, output, output.run_id));
-        mark(section, 'done');
-      } catch (reason) {
-        mark(section, isAbort(reason) ? 'cancelled' : 'error');
-        throw reason;
-      }
-    }));
-    if (life.aborted) return;
-    aiRunRef.current = null;
-    setAiRun(null);
-    const seconds = Math.round((Date.now() - run.started) / 1000);
-    const failed = results.flatMap((result, index) => {
-      const section = sections[index];
-      return result.status === 'rejected' && !isAbort(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
-    });
-    const done = results.filter((result) => result.status === 'fulfilled').length;
-    const cancelled = results.some((result) => result.status === 'rejected' && isAbort(result.reason));
-    if (done === 0) {
-      setUndo(null);
-      setNotice(cancelled && failed.length === 0 ? { tone: 'info', text: `已取消 AI 诊断（用时 ${seconds}s）。` } : { tone: 'error', text: failed.join('；') });
-      return;
-    }
-    setNotice({ tone: failed.length ? 'error' : 'info', text: `AI 诊断完成 ${done}/${sections.length} 章（用时 ${seconds}s）：空白字段已填入紫色「AI 草稿」，已有手写内容的字段只在下方给出对比建议，尚未保存。${cancelled ? '部分章节已取消。' : ''}${failed.length ? ` 失败：${failed.join('；')}` : ''}` });
+    const start = getDraft(key);
+    if (getEntry(key)?.run || !life || life.aborted || !review || start?.key !== key) return;
+    setNotice(null);
+    startDiagnosis({ workbookId: workbook.id, day: date, sections, useSearch, undo: start.value });
   }
 
-  function cancelDiagnose() {
-    aiRunRef.current?.controller.abort();
+  /** Whole-day diagnosis: first check earlier days whose lessons are not saved yet. */
+  function requestDiagnose() {
+    if (getEntry(key)?.run) return;
+    const dependencies = priorDependencies(workbook.id, date);
+    if (dependencies.length > 0) setPriorDeps(dependencies);
+    else diagnose();
   }
 
   const openTradeInTimeline = useCallback((id: string) => {
@@ -402,31 +367,33 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
   const latestRun = review?.latest_ai_run ?? null;
   const allOutputs = useMemo(() => {
     const list: DiagnoseDayResponse[] = latestRun?.output ? [latestRun.output] : [];
-    for (const output of outputs) if (!list.some((entry) => entry.run_id === output.run_id)) list.push(output);
+    for (const output of outputs) if (!list.some((item) => item.run_id === output.run_id)) list.push(output);
     return list;
   }, [latestRun, outputs]);
   const suggestions = useMemo(() => (draft ? deriveSuggestions(draft, allOutputs, dismissed) : new Map()), [draft, allOutputs, dismissed]);
   const pending = useMemo(() => (draft ? pendingKeys(draft) : []), [draft]);
   const tradeDrafts = useMemo(() => {
     const map = new Map<string, TradeAIDraft>();
-    for (const output of allOutputs) for (const entry of output.trade_drafts ?? []) map.set(entry.trade_id, entry);
-    for (const [id, entry] of map) {
+    for (const output of allOutputs) for (const item of output.trade_drafts ?? []) map.set(item.trade_id, item);
+    for (const [id, item] of map) {
       const trade = review?.trades.find((candidate) => candidate.id === id);
-      if (!trade || dismissed.has(tradeDraftId(entry)) || draftRows(entry, trade).length === 0) map.delete(id);
+      if (!trade || dismissed.has(tradeDraftId(item)) || draftRows(item, trade).length === 0) map.delete(id);
     }
     return map;
   }, [allOutputs, review, dismissed]);
   const fillable = Boolean(draft && latestRun?.output && !aiRun && canFill(draft, latestRun.output));
   const runIdForApply = allOutputs.at(-1)?.run_id ?? 'manual';
 
-  useEffect(() => { aiPendingDays.set(key, pending.length > 0 || tradeDrafts.size > 0); }, [key, pending.length, tradeDrafts.size]);
+  const hasPendingAI = pending.length > 0 || tradeDrafts.size > 0;
+  useEffect(() => { if (ready) setAIPending(key, hasPendingAI); }, [ready, key, hasPendingAI]);
+  const storedAIDays = useAIPendingDays(workbook.id);
   const aiDays = useMemo(() => {
-    const prefix = `${workbook.id}:`;
-    const days = new Set<string>();
-    for (const [entry, flag] of aiPendingDays) if (flag && entry.startsWith(prefix)) days.add(entry.slice(prefix.length));
-    if (pending.length > 0 || tradeDrafts.size > 0) days.add(date); else days.delete(date);
+    if (!ready || storedAIDays.has(date) === hasPendingAI) return storedAIDays;
+    const days = new Set(storedAIDays);
+    if (hasPendingAI) days.add(date); else days.delete(date);
     return days;
-  }, [workbook.id, date, pending.length, tradeDrafts.size]);
+  }, [ready, storedAIDays, date, hasPendingAI]);
+  const diagnosingDays = useDiagnosingDays(workbook.id);
 
   const ai: AIBinding = {
     zen,
@@ -435,21 +402,21 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     suggestion: (fieldKey) => suggestions.get(fieldKey),
     accept: (fieldKey) => updateDraft((value) => acceptKey(value, fieldKey)),
     discard: (fieldKey) => updateDraft((value) => discardKey(value, fieldKey)),
-    rewrite: (fieldKey) => void diagnose([sectionOfKey(fieldKey)]),
+    rewrite: (fieldKey) => diagnose([sectionOfKey(fieldKey)]),
     apply: (suggestion, mode) => updateDraft((value) => applySuggestion(value, suggestion, mode, runIdForApply)),
-    dismiss: (suggestion) => setDismissed((set) => new Set(set).add(suggestion.id)),
+    dismiss: (suggestion) => setDismissedState((set) => new Set(set).add(suggestion.id)),
   };
 
   async function saveTradeReview(trade: TradeDetail, change: TradeReviewPatch) {
     const updated = await patchReview(trade, change);
-    setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === updated.id ? updated : entry) } : current);
+    setReviewState((current) => current ? { ...current, trades: current.trades.map((item) => item.id === updated.id ? updated : item) } : current);
     setCalendarTick((v) => v + 1);
     void refreshReview();
   }
 
   return <div className="jr-day">
     <WeekStrip workbookId={workbook.id} date={date} onPick={onPickDate} onJump={(direction) => void jumpToTradeDay(direction)} jumping={jumping}
-      zen={zen} unit={unit} revision={revision + calendarTick} aiDays={aiDays} />
+      zen={zen} unit={unit} revision={revision + calendarTick} aiDays={aiDays} diagnosingDays={diagnosingDays} />
     {loading && !review && <p className="jr-muted jr-inline"><Loader2 className="jr-spin" size={16} aria-hidden="true" />正在读取 {date} 复盘…</p>}
     {error && <Notice tone="error">{error} <button type="button" className="jr-link" onClick={() => setRevision((v) => v + 1)}>重试</button></Notice>}
     {review && draft && <>
@@ -458,14 +425,14 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         onComment={(grade_comment) => patch('overview', { ...draft.overview, grade_comment })}
         onSave={() => void save()} onFocusTrade={openTradeInTimeline}
         aiControls={<AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
-          onDiagnose={() => void diagnose()} onCancel={cancelDiagnose} />} />
+          onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />} />
       <AIStatusBar run={aiRun} pending={pending.length} suggestions={suggestions.size} tradeDrafts={tradeDrafts.size} latest={latestRun} fillable={fillable}
         onAcceptAll={() => updateDraft(acceptAll)}
-        onFill={() => { const output = latestRun?.output; if (output) { setUndo(draft); updateDraft((value) => mergeAI(value, output, latestRun.id)); } }}
-        onRerun={() => void diagnose()} />
+        onFill={() => { const output = latestRun?.output; if (output) { setUndo(key, draft); updateDraft((value) => mergeAI(value, output, latestRun.id)); } }}
+        onRerun={requestDiagnose} />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
         {notice.text}
-        {undo && notice.tone !== 'error' && <> <button type="button" className="jr-link" onClick={() => { setDraft((current) => current?.key === key ? makeDraft(undo, current.baseRevision) : current); setUndo(null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
+        {undo && notice.tone !== 'error' && <> <button type="button" className="jr-link" onClick={() => { updateDraft(() => undo); setUndo(key, null); setNotice(null); }}><Undo2 size={13} aria-hidden="true" />撤销 AI 填充</button></>}
         {notice.stale && <>
           {' '}<button type="button" className="jr-link" onClick={() => void resolveStale('discard')}>重载最新内容（放弃本地修改）</button>
           {' '}<button type="button" className="jr-link" onClick={() => void resolveStale('keep')}>保留我的修改（保存时覆盖新版本）</button>
@@ -480,7 +447,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
               <h3 className="jr-h3 jr-gap">当日逐笔交易时间线</h3>
               <TradeTimeline trades={review.trades} zen={zen} redLines={review.discipline.red_lines} focusId={focusTrade} onOpenTrade={setDrawerId}
                 drafts={tradeDrafts} onSaveReview={saveTradeReview} bestTradeId={review.performance.best_trade_id}
-                onDismissDraft={(entry) => setDismissed((set) => new Set(set).add(tradeDraftId(entry)))}
+                onDismissDraft={(item) => setDismissedState((set) => new Set(set).add(tradeDraftId(item)))}
                 onOpenAttachment={(tradeId, index) => {
                   const attachment = review.trades.find((trade) => trade.id === tradeId)?.attachments[index];
                   if (attachment) openGalleryAt(`${tradeId}:${attachment.attachment_id}`);
@@ -506,9 +473,12 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         <button type="button" className="jr-backpill-x" aria-label="关闭返回提示" onClick={() => setReturnTo(null)}><X size={14} aria-hidden="true" /></button>
       </div>}
     </>}
+    <PriorDayDependencyDialog date={date} dependencies={priorDeps} onClose={() => setPriorDeps(null)}
+      onParallel={() => { setPriorDeps(null); diagnose(); }}
+      onJump={(day) => { setPriorDeps(null); onPickDate(day); }} />
     {drawerId && <TradeDrawer key={drawerId} tradeId={drawerId} zen={zen} onClose={() => setDrawerId(null)}
       onSaved={(trade: TradeDetail) => {
-        setReview((current) => current ? { ...current, trades: current.trades.map((entry) => entry.id === trade.id ? trade : entry) } : current);
+        setReviewState((current) => current ? { ...current, trades: current.trades.map((item) => item.id === trade.id ? trade : item) } : current);
         setCalendarTick((v) => v + 1);
         void refreshReview();
       }}

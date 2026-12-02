@@ -275,6 +275,28 @@ input:is([type="date"], [type="month"], [type="datetime-local"], [type="time"]):
 .main-navigation a[aria-current="page"] { color: var(--on-ink); background: var(--ink); font-weight: 650; }
 .main-navigation a[aria-current="page"] svg { color: var(--on-ink); }
 .nav-foot { flex: none; min-block-size: 0; }
+/* Journal AI diagnosis running badge: sits over the link (outside it, so the link's accessible name is unchanged). */
+.main-navigation li.nav-has-badge { position: relative; }
+.main-navigation li.nav-has-badge > a { padding-inline-end: 6.2rem; }
+.nav-ai-pill {
+  position: absolute; inset-block-start: 50%; inset-inline-end: .5rem; translate: 0 -50%; pointer-events: none;
+  display: inline-flex; align-items: center; gap: .32rem; padding: .12rem .5rem; border-radius: 999px;
+  font-size: .7rem; font-weight: 650; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums;
+  color: var(--violet); background: var(--violet-bg); box-shadow: 0 0 0 1px color-mix(in oklab, var(--violet) 22%, transparent);
+}
+.nav-ai-pill i { inline-size: .4rem; block-size: .4rem; border-radius: 50%; background: currentColor; }
+.main-navigation a[aria-current="page"] + .nav-ai-pill { box-shadow: 0 0 0 1px color-mix(in oklab, var(--violet) 45%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-ai-pill i { animation: nav-ai-breathe 1.8s ease-in-out infinite; }
+}
+@keyframes nav-ai-breathe {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 45%, transparent); }
+  50% { opacity: .55; box-shadow: 0 0 0 .22rem transparent; }
+}
+@media (forced-colors: active) {
+  .nav-ai-pill { border: 1px solid CanvasText; }
+  .nav-ai-pill i { forced-color-adjust: none; background: Highlight; }
+}
 .nav-bottom { border-block-start: 1px solid var(--border); padding-block-start: .7rem; }
 
 /* KPI band: figures sit straight on the canvas, split by hairlines — no boxes (shared with the stock overview). */
