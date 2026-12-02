@@ -94,6 +94,14 @@ const mountedDays = new Set<string>();
 /** Serialises background merges per day so concurrent chapters never fetch the baseline twice or drop an update. */
 const mergeQueue = new Map<string, Promise<void>>();
 const finalizing = new Set<string>();
+const cancelPromises = new WeakMap<AIRun, Promise<boolean>>();
+
+function makeJobId(): string {
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().replace(/-/g, '')
+    : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+  return `job_${rand}`;
+}
 
 const listeners = new Set<() => void>();
 let version = 0;
@@ -252,32 +260,38 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
 }): boolean {
   const key = dayKey(workbookId, day);
   if (entries.get(key)?.run) return false;
+  const jobId = makeJobId();
   const hasOtherLocalRun = [...entries.values()].some((e) => e.run && !e.run.remote);
   if (hasOtherLocalRun) {
     // Browsers cap HTTP/1.1 to 6 sockets per origin. Firing parallel days via detached ?async=1
     // keeps sockets free for navigation and live SSE while Go runs all chapters concurrently.
-    const run: AIRun = { controller: null, jobId: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
+    const run: AIRun = { controller: null, jobId, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
     patchEntry(key, { run, lastNotice: null, undo });
     void Promise.all(sections.map((section) =>
-      api.startDayDiagnosisAsync({ workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) })
-    )).then((responses) => {
-      const id = responses.find((r) => r.job_id)?.job_id ?? null;
-      if (id) patchEntry(key, (entry) => entry.run === run ? { run: { ...entry.run, jobId: id } } : null);
+      api.startDayDiagnosisAsync({ job_id: jobId, workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) })
+    )).then(() => {
       schedulePoll();
-    }, (reason: unknown) => {
-      patchEntry(key, (entry) => entry.run === run ? { run: null, lastNotice: { tone: 'error', text: describeError(reason, 'AI 诊断') }, undo: null } : null);
+    }, async (reason: unknown) => {
+      const pendingCancel = cancelPromises.get(run);
+      const cancelOk = pendingCancel ? await pendingCancel : false;
+      const is499 = reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499;
+      if (cancelOk || is499) {
+        patchEntry(key, (entry) => entry.run?.jobId === jobId ? { run: null, lastNotice: completionNotice(sections.length, 0, 0, [], true), undo: null } : null);
+        return;
+      }
+      patchEntry(key, (entry) => entry.run?.jobId === jobId ? { run: null, lastNotice: { tone: 'error', text: describeError(reason, 'AI 诊断') }, undo: null } : null);
     });
     return true;
   }
   const controller = new AbortController();
-  const run: AIRun = { controller, jobId: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
+  const run: AIRun = { controller, jobId, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
   patchEntry(key, { run, lastNotice: null, undo });
   const mark = (section: DiagnoseSection, status: SectionStatus) => patchEntry(key, (entry) =>
     entry.run?.controller === controller ? { run: { ...entry.run, sections: { ...entry.run.sections, [section]: status } } } : null);
 
   void Promise.allSettled(sections.map(async (section) => {
     try {
-      const output = await api.diagnoseDay({ workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) }, controller.signal);
+      const output = await api.diagnoseDay({ job_id: jobId, workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) }, controller.signal);
       addOutput(key, output);
       await landOutput(workbookId, day, output, output.run_id);
       mark(section, 'done');
@@ -287,10 +301,12 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
       mark(section, isAbort(reason) || wasCancelling || is499 ? 'cancelled' : 'error');
       throw reason;
     }
-  })).then((results) => {
+  })).then(async (results) => {
+    // Never clear run while a cancel HTTP request for this run is still in flight!
+    const pendingCancel = cancelPromises.get(run);
+    const cancelConfirmed = pendingCancel ? await pendingCancel : false;
     const seconds = Math.round((Date.now() - run.started) / 1000);
-    const userCancelled = Boolean(entries.get(key)?.run?.cancelling);
-    const isCancelReason = (reason: unknown) => userCancelled || isAbort(reason) || (reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499);
+    const isCancelReason = (reason: unknown) => cancelConfirmed || isAbort(reason) || (reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499);
     const failed = results.flatMap((result, index) => {
       const section = sections[index];
       return result.status === 'rejected' && !isCancelReason(result.reason) && section ? [`${SECTION_LABEL[section]}：${describeError(result.reason, 'AI 诊断')}`] : [];
@@ -310,10 +326,10 @@ export function cancelDiagnosis(workbookId: string, day: string) {
   const run = entries.get(key)?.run;
   if (!run || run.cancelling) return;
   patchEntry(key, (entry) => entry.run === run ? { run: { ...entry.run, cancelling: true } } : null);
-  api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day, ...(run.jobId ? { job_id: run.jobId } : {}) }).then(() => {
+  const p = api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day, ...(run.jobId ? { job_id: run.jobId } : {}) }).then(() => {
     if (run.controller) {
       run.controller.abort();
-      return;
+      return true;
     }
     const seconds = Math.max(0, Math.round((Date.now() - run.started) / 1000));
     const done = Object.values(run.sections).filter((s) => s === 'done').length;
@@ -321,11 +337,14 @@ export function cancelDiagnosis(workbookId: string, day: string) {
     patchEntry(key, (entry) => entry.run?.started === run.started
       ? { run: null, lastNotice: completionNotice(total, done, seconds, [], true), undo: done === 0 ? null : entry.undo }
       : null);
+    return true;
   }, (reason: unknown) => {
     patchEntry(key, (entry) => entry.run?.started === run.started
       ? { run: { ...entry.run, cancelling: false }, lastNotice: { tone: 'error', text: describeError(reason, '取消后台 AI 诊断') } }
       : null);
+    return false;
   });
+  cancelPromises.set(run, p);
 }
 
 /* ---------------------------------------------------------------- F5 reconnect */

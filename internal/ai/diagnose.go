@@ -185,6 +185,10 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "无效诊断章节")
 		return
 	}
+	if in.JobID != nil && strings.TrimSpace(*in.JobID) != "" && !validJobID(strings.TrimSpace(*in.JobID)) {
+		badRequest(w, "Invalid job_id")
+		return
+	}
 	job, result, execute := s.jobs.start(*in, section)
 	if execute {
 		go func() {
@@ -204,6 +208,10 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	if r.URL.Query().Get("async") == "1" {
+		if job == nil && result.err != nil {
+			aiError(w, r, result.err)
+			return
+		}
 		c.WriteJSON(w, http.StatusAccepted, c.CancelDayDiagnosisResponse{Cancelled: false, JobID: job.metadata.JobID})
 		return
 	}

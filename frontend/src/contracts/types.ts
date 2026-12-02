@@ -406,6 +406,7 @@ export interface DayPerformance {
 export type Decimal = string;
 
 export interface DiagnoseDayRequest {
+  job_id?: string;
   section?: DiagnoseSection;
   use_external_search?: boolean;
   workbook_id: string;

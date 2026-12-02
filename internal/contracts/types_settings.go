@@ -185,6 +185,7 @@ type TranslateResponse struct {
 }
 
 type DiagnoseDayRequest struct {
+	JobID             *string          `json:"job_id,omitempty"`
 	Section           *DiagnoseSection `json:"section,omitempty"`
 	UseExternalSearch *bool            `json:"use_external_search,omitempty"`
 	WorkbookID        string           `json:"workbook_id"`
