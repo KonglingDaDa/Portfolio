@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -103,90 +104,106 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "无效诊断章节")
 		return
 	}
-	p, err := s.resolve(r.Context())
-	if err != nil {
-		aiError(w, r, err)
+	job, result, execute := s.jobs.start(*in, section)
+	if execute {
+		go func() {
+			started := time.Now()
+			slog.Info("AI diagnosis started", "workbook_id", in.WorkbookID, "trading_day", in.TradingDay, "section", section, "status", "PENDING")
+			out, err := s.runDayDiagnosis(job.ctx, *in, section)
+			s.jobs.finish(job, result, out, err)
+			err = result.err // Report the registry's terminal state, including cancellation races.
+			if err != nil {
+				status, code, _ := safeJobError(err)
+				slog.Warn("AI diagnosis failed", "workbook_id", in.WorkbookID, "trading_day", in.TradingDay, "section", section, "latency_ms", time.Since(started).Milliseconds(), "status", status, "error_code", code)
+			} else {
+				slog.Info("AI diagnosis completed", "workbook_id", in.WorkbookID, "trading_day", in.TradingDay, "section", section, "latency_ms", time.Since(started).Milliseconds(), "status", "DONE")
+			}
+		}()
+	}
+	select {
+	case <-r.Context().Done():
+		return
+	case <-result.done:
+	}
+	if r.Context().Err() != nil {
 		return
 	}
-	input, ids, err := s.diagnosisInput(r.Context(), *in)
+	if result.err != nil {
+		aiError(w, r, result.err)
+		return
+	}
+	c.WriteJSON(w, http.StatusOK, result.response)
+}
+
+func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest, section c.DiagnoseSection) (out c.DiagnoseDayResponse, resultErr error) {
+	p, err := s.resolve(jobCtx)
+	if err != nil {
+		return out, err
+	}
+	input, ids, err := s.diagnosisInput(jobCtx, in)
 	switch {
 	case errors.Is(err, errMissingWorkbook), errors.Is(err, errEmptyDay):
-		c.WriteError(w, http.StatusNotFound, c.CodeNotFound, err.Error())
-		return
+		return out, &gatewayError{http.StatusNotFound, c.CodeNotFound, err.Error()}
 	case errors.Is(err, errDayTooLarge):
-		badRequest(w, err.Error())
-		return
+		return out, &gatewayError{http.StatusBadRequest, c.CodeInvalidRequest, err.Error()}
 	case err != nil:
-		c.InternalError(w, r, err)
-		return
+		return out, err
 	}
-	input, hits, sources, err := s.enrichDay(r.Context(), *in, input, p)
+	input, hits, sources, err := s.enrichDay(jobCtx, in, input, p)
 	if err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
 	initialHash := dayInputHash(input)
 	if s.dayHasher != nil {
-		initialHash, err = s.dayHasher(r.Context(), s.database, in.WorkbookID, in.TradingDay)
+		initialHash, err = s.dayHasher(jobCtx, s.database, in.WorkbookID, in.TradingDay)
 		if err != nil {
-			aiError(w, r, err)
-			return
+			return out, err
 		}
 	}
-	zen, err := s.zenMode(r.Context())
+	zen, err := s.zenMode(jobCtx)
 	if err != nil {
-		c.InternalError(w, r, err)
-		return
+		return out, err
 	}
 	var taggingInput struct {
 		Trades []map[string]any `json:"trades"`
 	}
 	if err = json.Unmarshal(input, &taggingInput); err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
-	judgment, jevUsed, degraded := s.tradeTagJudgments(r.Context(), taggingInput.Trades)
+	judgment, jevUsed, degraded := s.tradeTagJudgments(jobCtx, taggingInput.Trades)
 	if jevUsed {
 		var enriched map[string]any
 		if err = json.Unmarshal(input, &enriched); err != nil {
-			aiError(w, r, err)
-			return
+			return out, err
 		}
 		enriched["jev_judgments"] = judgment
 		input, err = json.Marshal(enriched)
 		if err != nil {
-			aiError(w, r, err)
-			return
+			return out, err
 		}
 	}
 	prompt := diagnosisPrompt
 	if s.prompt != nil {
-		prompt, err = s.prompt(r.Context(), PromptContext{Scope: string(section), DefaultPrompt: diagnosisPrompt, Evidence: input})
+		prompt, err = s.prompt(jobCtx, PromptContext{Scope: string(section), DefaultPrompt: diagnosisPrompt, Evidence: input})
 		if err != nil {
-			aiError(w, r, err)
-			return
+			return out, err
 		}
 	}
-	content, err := s.complete(r.Context(), p, prompt, string(input), true, 0)
+	content, err := s.complete(jobCtx, p, prompt, string(input), true, 0)
 	if err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
-	nowZen, err := s.zenMode(r.Context())
+	nowZen, err := s.zenMode(jobCtx)
 	if err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
 	zen = zen || nowZen
 	checked, err := verifyNarrativeNumbers([]byte(content), input, zen)
 	if err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
-	var out c.DiagnoseDayResponse
 	if err := decodeStrict(checked, &out); err != nil || !validDiagnosisSection(out, ids, section) {
-		aiError(w, r, upstream("AI diagnosis did not match the expected JSON fields or trade IDs"))
-		return
+		return out, upstream("AI diagnosis did not match the expected JSON fields or trade IDs")
 	}
 	if !hasPrimaryMarketEvidence(input) {
 		// Without primary reference commentary or external sources, suppress invented bar phases.
@@ -202,13 +219,11 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		out.RetrievalMode = "HISTORY_CONTEXT"
 	}
 	out.ExternalSources = sources
-	if err = s.validateDrafts(r.Context(), out.TradeDrafts, ids); err != nil {
-		aiError(w, r, err)
-		return
+	if err = s.validateDrafts(jobCtx, out.TradeDrafts, ids); err != nil {
+		return out, err
 	}
 	if err = guardDraftRevisions(out.TradeDrafts, input); err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
 	var enriched struct {
 		HistoryMetadata struct {
@@ -218,8 +233,7 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		} `json:"history_metadata"`
 	}
 	if err = json.Unmarshal(input, &enriched); err != nil {
-		aiError(w, r, err)
-		return
+		return out, err
 	}
 	if enriched.HistoryMetadata.RetrievalMode != "" {
 		out.RetrievalMode = enriched.HistoryMetadata.RetrievalMode
@@ -229,15 +243,13 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		out.JevDegradedReason = strings.TrimSpace(out.JevDegradedReason + " " + enriched.HistoryMetadata.JevDegradedReason)
 	}
 	out.EvidenceHash = initialHash
-	if err = s.validatePatterns(r.Context(), out.SuggestedPatternIDs); err != nil {
-		aiError(w, r, err)
-		return
+	if err = s.validatePatterns(jobCtx, out.SuggestedPatternIDs); err != nil {
+		return out, err
 	}
-	if err = s.saveDayRun(r.Context(), *in, section, p.Model, input, &out); err != nil {
-		aiError(w, r, err)
-		return
+	if err = s.saveDayRun(jobCtx, in, section, p.Model, input, &out); err != nil {
+		return out, err
 	}
-	c.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 func validDiagnosis(out c.DiagnoseDayResponse, ids map[string]bool) bool {

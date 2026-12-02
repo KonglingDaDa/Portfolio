@@ -1,0 +1,566 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	c "portfolio/internal/contracts"
+)
+
+func streamFrame(content, reasoning, refusal, finish string) string {
+	raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": content, "reasoning_content": reasoning, "refusal": refusal}, "finish_reason": finish}}})
+	return "data: " + string(raw) + "\n\n"
+}
+func TestDeepSeekSSEAndReasoningCompatibility(t *testing.T) {
+	for _, unsupported := range []string{"", "reasoning_effort", "stream", "response_format", "reasoning_effort stream response_format"} {
+		t.Run(unsupported, func(t *testing.T) {
+			s := isolatedAI(t)
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req chatRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+				}
+				n := calls.Add(1)
+				if n == 1 {
+					if !req.Stream || req.ReasoningEffort != "low" || req.MaxTokens != 8192 {
+						t.Errorf("incorrect request options %+v", req)
+					}
+					if r.Header.Get("Accept") != "text/event-stream, application/json" {
+						t.Error("stream not accepted")
+					}
+					if unsupported != "" {
+						w.WriteHeader(400)
+						fmt.Fprintf(w, `{"error":"unsupported %s"}`, unsupported)
+						return
+					}
+				} else {
+					if strings.Contains(unsupported, "reasoning_effort") && req.ReasoningEffort != "" {
+						t.Error("effort not cleared")
+					}
+					if strings.Contains(unsupported, "stream") && req.Stream {
+						t.Error("stream not cleared")
+					}
+					if strings.Contains(unsupported, "response_format") && req.ResponseFormat != nil {
+						t.Error("format not cleared")
+					}
+				}
+				if !req.Stream {
+					completion(w, `{"ok":true}`)
+					return
+				}
+				w.Header().Set("Content-Type", "Text/Event-Stream; charset=utf-8")
+				io.WriteString(w, ": keepalive\n\n"+streamFrame("", "private reasoning", "", ""))
+				w.(http.Flusher).Flush()
+				io.WriteString(w, streamFrame("```json\n{\"ok\":", "", "", "")+streamFrame("true}\n```", "", "", "stop")+"data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			p := configMain(t, s, server.URL+"/v1", "deepseek-v4-pro")
+			got, err := s.complete(context.Background(), p, "JSON", "{}", true, 0)
+			wantCalls := int32(1)
+			if unsupported != "" {
+				wantCalls = 2
+			}
+			if err != nil || got != `{"ok":true}` || calls.Load() != wantCalls {
+				t.Fatalf("result %q err %v calls %d", got, err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestSSECompletionValidation(t *testing.T) {
+	for _, tt := range []struct{ name, stream, want string }{
+		{"reasoning_length", streamFrame("", "thinking", "", "length"), "思考链耗尽"},
+		{"content_length", streamFrame("partial", "", "", "length"), "输出被截断"},
+		{"filter", streamFrame("", "", "", "content_filter"), "拒绝"},
+		{"refusal", streamFrame("", "", "denied", "stop"), "拒绝"},
+		{"reasoning_only", streamFrame("", "thinking", "", "stop"), "未返回正文"},
+		{"unclosed_fence", streamFrame("```json\n{}", "", "", "stop"), "未闭合"},
+		{"invalid_json_fence", streamFrame("```json\n{\n```", "", "", "stop"), "不完整"},
+		{"unknown_finish", streamFrame("OK", "", "", "private-unknown-finish"), "结束原因无效"},
+		{"top_error", "data: {\"error\":{\"message\":\"private-key-secret\"}}\n\n", "stream error"},
+		{"invalid_frame", "data: not-json\n\n", "invalid stream frame"},
+		{"missing_termination", streamFrame("partial", "", "", ""), "before completion"},
+		{"too_large", ":" + strings.Repeat("x", replyLimit) + "\n", "size limit"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := readStreamCompletion(strings.NewReader(tt.stream))
+			if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "private-") {
+				t.Fatalf("unexpected error %v", err)
+			}
+		})
+	}
+}
+
+func TestStreamIdleTimeoutAndReset(t *testing.T) {
+	t.Run("timeout_HTTP_504", func(t *testing.T) {
+		s := isolatedAI(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, streamFrame("", "thinking", "", ""))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+		// A shorter instance budget exercises the production idle reader without
+		// modifying package globals or sleeping for the production 60 second budget.
+		transport := gatewayClient.Transport
+		s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			res, err := transport.RoundTrip(r)
+			if err == nil {
+				res.Body = &idleReadCloser{body: res.Body, timeout: 30 * time.Millisecond}
+			}
+			return res, err
+		})}
+		p := configMain(t, s, server.URL+"/v1", "deepseek-v4-pro")
+		_, err := s.complete(context.Background(), p, "JSON", "{}", true, 0)
+		w := httptest.NewRecorder()
+		aiError(w, httptest.NewRequest("POST", "/", nil), err)
+		if w.Code != 504 {
+			t.Fatalf("expected idle timeout, status %d: %v", w.Code, err)
+		}
+		assertCode(t, w.Body.Bytes(), c.CodeTimeout)
+	})
+	t.Run("each_chunk_resets", func(t *testing.T) {
+		reader, writer := io.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer writer.Close()
+			for i := 0; i < 5; i++ {
+				if _, err := io.WriteString(writer, ": heartbeat\n\n"); err != nil {
+					return
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+			io.WriteString(writer, streamFrame("OK", "", "", "stop")+"data: [DONE]\n\n")
+		}()
+		idle := &idleReadCloser{body: reader, timeout: 60 * time.Millisecond}
+		got, err := readStreamCompletion(idle)
+		idle.Close()
+		<-done
+		if err != nil || got != "OK" {
+			t.Fatalf("healthy stream interrupted: %q %v", got, err)
+		}
+	})
+	if gatewayClient.Timeout != 0 || gatewayTimeout != 300*time.Second || streamIdleTimeout != 60*time.Second || cap(upstreamSlots) != 12 {
+		t.Fatal("production timeout/concurrency contract changed")
+	}
+	if gatewayClient.Transport.(*http.Transport).ResponseHeaderTimeout != 60*time.Second {
+		t.Fatal("header timeout missing")
+	}
+}
+
+func TestReasoningEffortConfigAndModelFamilies(t *testing.T) {
+	s := isolatedAI(t)
+	mux := http.NewServeMux()
+	RegisterSettingsRoutes(mux, s.database, s.stateDir)
+	configMain(t, s, "https://api.deepseek.com/v1", "deepseek-v4-pro")
+	const path = c.APIPrefix + "/settings/ai"
+	got := decodeResponse[c.AIConfig](t, exchange(t, mux, "PUT", path, `{"reasoning_effort":"HIGH","max_tokens":131072}`, 200))
+	if got.ReasoningEffort != c.ReasoningEffortHigh || got.MaxTokens != 131072 || got.Model != "deepseek-v4-pro" {
+		t.Fatalf("partial update lost config %+v", got)
+	}
+	exchange(t, mux, "PUT", path, `{"reasoning_effort":"medium"}`, 400)
+	exchange(t, mux, "PUT", path, `{"max_tokens":131073}`, 400)
+	exchange(t, mux, "PUT", path, `{"max_tokens":511}`, 400)
+	for _, tt := range []struct{ model, effort, want string }{
+		{"deepseek-v4-pro", "", "low"}, {"deepseek-chat", "none", "none"}, {"deepseek-flash", "high", "high"}, {"o3", "low", "low"}, {"gpt-5", "high", "high"}, {"o4-mini", "none", ""}, {"mock", "low", ""},
+	} {
+		t.Run(tt.model+tt.effort, func(t *testing.T) {
+			s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				var req chatRequest
+				json.NewDecoder(r.Body).Decode(&req)
+				if req.ReasoningEffort != tt.want {
+					t.Errorf("effort %q want %q", req.ReasoningEffort, tt.want)
+				}
+				if req.MaxTokens != 512 && req.MaxCompletionTokens != 512 {
+					t.Error("connection test budget not retained")
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}`))}, nil
+			})}
+			p := provider{storedConfig: storedConfig{BaseURL: "https://example.com/v1", Model: tt.model, ReasoningEffort: tt.effort}}
+			if _, err := s.complete(context.Background(), p, "test", "test", false, 512); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func awaitDone(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for operation")
+	}
+}
+func TestDayJobSurvivesHTTPDisconnect(t *testing.T) {
+	s := isolatedAI(t)
+	addEvidenceTrade(t, s)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		completion(w, `{"executive_summary":"总结","edge_note":"优势","danger_note":"风险","execution_notes":[],"lessons":[]}`)
+	}))
+	defer upstream.Close()
+	defer releaseOnce.Do(func() { close(release) })
+	configMain(t, s, upstream.URL+"/v1", "deepseek-v4-pro")
+	mux := http.NewServeMux()
+	var registry *jobRegistry
+	RegisterRoutesWithOptions(mux, s.database, s.stateDir, func(actual *service) { registry = actual.jobs })
+	requestCancelled := make(chan struct{})
+	handlerDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			go func() { <-r.Context().Done(); close(requestCancelled) }()
+			defer close(handlerDone)
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", server.URL+c.APIPrefix+"/ai/diagnose-day", strings.NewReader(`{"workbook_id":"wb_default_live","trading_day":"2026-06-01"}`))
+	req.Header.Set("Content-Type", "application/json")
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		res, err := http.DefaultClient.Do(req)
+		if err == nil {
+			res.Body.Close()
+		}
+	}()
+	awaitDone(t, entered)
+	registry.mu.Lock()
+	job := registry.jobs[jobKey("wb_default_live", "2026-06-01")]
+	result := job.sections[c.DiagnoseSectionAll]
+	registry.mu.Unlock()
+	before := decodeResponse[c.List[c.DayDiagnosisJob]](t, exchange(t, mux, "GET", c.APIPrefix+"/ai/diagnose-day/jobs", "", 200))
+	if len(before) != 1 || !before[0].Active || before[0].Sections[0].State != c.DiagnosisJobPending {
+		t.Fatalf("bad pending status %+v", before)
+	}
+	cancel()
+	awaitDone(t, clientDone)
+	awaitDone(t, requestCancelled)
+	awaitDone(t, handlerDone)
+	if job.ctx.Err() != nil {
+		t.Fatal("job inherited HTTP cancellation")
+	}
+	releaseOnce.Do(func() { close(release) })
+	awaitDone(t, result.done)
+	after := decodeResponse[c.List[c.DayDiagnosisJob]](t, exchange(t, mux, "GET", c.APIPrefix+"/ai/diagnose-day/jobs", "", 200))
+	if len(after) != 1 || after[0].Active || after[0].Sections[0].State != c.DiagnosisJobDone || after[0].Sections[0].RunID == "" {
+		t.Fatalf("bad done status %+v", after)
+	}
+	var count int
+	if err := s.database.QueryRow("SELECT count(*) FROM ai_runs WHERE id=?", after[0].Sections[0].RunID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("background result not persisted %d %v", count, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal("duplicate upstream execution")
+	}
+}
+
+func TestParallelDaysCancelIsolation(t *testing.T) {
+	s := isolatedAI(t)
+	for _, day := range []string{"2026-06-02", "2026-06-03"} {
+		if _, err := s.database.Exec("INSERT INTO daily_reviews(workbook_id,trading_day) VALUES ('wb_default_live',?)", day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entered := make(chan string, 6)
+	release := make(chan struct{})
+	var once sync.Once
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		var evidence struct {
+			TradingDay string `json:"trading_day"`
+			Section    string `json:"section"`
+		}
+		json.Unmarshal([]byte(req.Messages[1].Content), &evidence)
+		entered <- evidence.TradingDay + "/" + evidence.Section
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		completion(w, `{"executive_summary":"总结","edge_note":"优势","danger_note":"风险","execution_notes":[],"lessons":[],"trade_drafts":[]}`)
+	}))
+	defer upstream.Close()
+	defer once.Do(func() { close(release) })
+	configMain(t, s, upstream.URL+"/v1", "deepseek-v4-pro")
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, s.database, s.stateDir)
+	type outcome struct {
+		day  string
+		code int
+		body string
+	}
+	completed := make(chan outcome, 6)
+	for _, day := range []string{"2026-06-02", "2026-06-03"} {
+		for _, section := range []c.DiagnoseSection{c.DiagnoseSectionOverviewConclusion, c.DiagnoseSectionExecutionDiscipline, c.DiagnoseSectionKeyTrades} {
+			go func(day string, section c.DiagnoseSection) {
+				req := httptest.NewRequest("POST", c.APIPrefix+"/ai/diagnose-day", strings.NewReader(fmt.Sprintf(`{"workbook_id":"wb_default_live","trading_day":%q,"section":%q}`, day, section)))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				completed <- outcome{day, w.Code, w.Body.String()}
+			}(day, section)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("six sections did not run concurrently")
+		}
+	}
+	cancelled := decodeResponse[c.CancelDayDiagnosisResponse](t, exchange(t, mux, "POST", c.APIPrefix+"/ai/diagnose-day/cancel", `{"workbook_id":"wb_default_live","trading_day":"2026-06-02"}`, 200))
+	if !cancelled.Cancelled {
+		t.Fatal("active date not cancelled")
+	}
+	states := decodeResponse[c.List[c.DayDiagnosisJob]](t, exchange(t, mux, "GET", c.APIPrefix+"/ai/diagnose-day/jobs", "", 200))
+	for _, state := range states {
+		want := c.DiagnosisJobPending
+		if state.TradingDay == "2026-06-02" {
+			want = c.DiagnosisJobCancelled
+		}
+		if state.Active != (want == c.DiagnosisJobPending) || len(state.Sections) != 3 {
+			t.Fatalf("state %+v", state)
+		}
+		for _, section := range state.Sections {
+			if section.State != want {
+				t.Fatalf("cross-date cancellation %+v", state)
+			}
+		}
+	}
+	once.Do(func() { close(release) })
+	for i := 0; i < 6; i++ {
+		select {
+		case out := <-completed:
+			want := 200
+			if out.day == "2026-06-02" {
+				want = 499
+			}
+			if out.code != want {
+				t.Errorf("%s status %d want %d: %s", out.day, out.code, want, out.body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("jobs did not finish")
+		}
+	}
+	var count int
+	if err := s.database.QueryRow("SELECT count(*) FROM ai_runs").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("expected only Wednesday results: %d %v", count, err)
+	}
+	again := decodeResponse[c.CancelDayDiagnosisResponse](t, exchange(t, mux, "POST", c.APIPrefix+"/ai/diagnose-day/cancel", `{"workbook_id":"wb_default_live","trading_day":"2026-06-02"}`, 200))
+	if again.Cancelled {
+		t.Fatal("cancel was not idempotent")
+	}
+}
+
+func TestJobRegistryDedupExpiryAndRetention(t *testing.T) {
+	registry := newJobRegistry()
+	in := c.DiagnoseDayRequest{WorkbookID: "workbook", TradingDay: "2026-06-02"}
+	job, result, execute := registry.start(in, c.DiagnoseSectionKeyTrades)
+	same, duplicate, executeAgain := registry.start(in, c.DiagnoseSectionKeyTrades)
+	if !execute || executeAgain || same != job || duplicate != result {
+		t.Fatal("pending request was not deduplicated")
+	}
+	_, sibling, _ := registry.start(in, c.DiagnoseSectionOverviewConclusion)
+	registry.finish(job, result, c.DiagnoseDayResponse{RunID: "run"}, nil)
+	if !registry.list()[0].Active {
+		t.Fatal("completed section stopped sibling")
+	}
+	registry.finish(job, sibling, c.DiagnoseDayResponse{}, errors.New("private SQL ledger details"))
+	state := registry.list()[0]
+	if state.Active || state.Sections[0].Section != c.DiagnoseSectionOverviewConclusion || state.Sections[0].ErrorMessage != "诊断失败，请重试" {
+		t.Fatalf("ordering/safe error failed %+v", state)
+	}
+	next, pending, _ := registry.start(in, c.DiagnoseSectionAll)
+	if next == job {
+		t.Fatal("finished job was reused")
+	}
+	registry.stop(next, context.DeadlineExceeded)
+	awaitDone(t, pending.done)
+	if pending.status.State != c.DiagnosisJobCancelled || pending.status.ErrorCode != string(c.CodeTimeout) {
+		t.Fatal("expired job not cancelled")
+	}
+	// A stale completion must never change a newer generation.
+	latest, latestResult, _ := registry.start(in, c.DiagnoseSectionAll)
+	registry.finish(next, pending, c.DiagnoseDayResponse{RunID: "stale"}, nil)
+	if registry.list()[0].Sections[0].State != c.DiagnosisJobPending {
+		t.Fatal("stale result overwrote current job")
+	}
+	registry.finish(latest, latestResult, c.DiagnoseDayResponse{}, nil)
+	for i := 0; i < 70; i++ {
+		in.WorkbookID = fmt.Sprint(i)
+		j, r, _ := registry.start(in, c.DiagnoseSectionAll)
+		registry.finish(j, r, c.DiagnoseDayResponse{}, nil)
+	}
+	if len(registry.list()) != 64 {
+		t.Fatal("inactive retention exceeded")
+	}
+	registry.mu.Lock()
+	for _, j := range registry.jobs {
+		j.metadata.UpdatedAt = time.Now().Add(-31 * time.Minute)
+	}
+	registry.mu.Unlock()
+	if len(registry.list()) != 0 {
+		t.Fatal("old jobs not pruned")
+	}
+}
+
+func TestDeepSeekSearchKeyReuseBatchesAndTimeLock(t *testing.T) {
+	s := isolatedAI(t)
+	p := configMain(t, s, "https://api.deepseek.com/v1", "deepseek-v4-pro")
+	name := "DEEPSEEK"
+	enabled := true
+	var err error
+	p, err = s.saveConfigInput(context.Background(), c.AIConfigInput{BaseURL: p.BaseURL, Model: p.Model, Search: &c.AISearchConfigInput{Provider: &name, AISubEndpointConfigInput: c.AISubEndpointConfigInput{Enabled: &enabled}}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := p.public(s.stateDir)
+	if !public.Search.ReusesMainKey || !public.Search.Configured || !public.Search.HasAPIKey || public.Search.BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("reuse public config %+v", public.Search)
+	}
+	key, reuses, err := p.resolveSearchKey(s.stateDir)
+	if err != nil || !reuses || key != "fixture-only-main-key" {
+		t.Fatal("main key not resolved")
+	}
+	for _, base := range []string{"https://api.deepseek.com", "https://api.deepseek.com/v1"} {
+		var calls atomic.Int32
+		var queriesMu sync.Mutex
+		var queries []string
+		s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			if r.URL.String() != "https://api.deepseek.com/v1/tools/search" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer fixture-only-main-key" {
+				t.Error("incorrect search endpoint or key")
+			}
+			var req struct {
+				Query       string `json:"query"`
+				Count       int    `json:"count"`
+				NeedContent bool   `json:"need_content"`
+			}
+			json.NewDecoder(r.Body).Decode(&req)
+			queriesMu.Lock()
+			queries = append(queries, req.Query)
+			queriesMu.Unlock()
+			if utf8.RuneCountInString(req.Query) > 128 || utf8.RuneCountInString(req.Query) < 1 || req.Count != 20 || !req.NeedContent || !strings.Contains(req.Query, "before:2026-06-02") {
+				t.Errorf("bad search request %+v", req)
+			}
+			body := `{"results":[{"url":"https://reuters.com/good","title":"Good","date":"2026-06-01T19:59:59Z","content":"full","summary":"summary","text":"text","snippet":"snippet"},{"url":"https://reuters.com/summary","date":"2026-06-01T20:00:00Z","summary":"summary"},{"url":"https://reuters.com/future","date":"2026-06-01T20:00:01Z"},{"url":"https://reuters.com.evil.example/spoof","date":"2026-06-01T19:00:00Z"},{"url":"https://reuters.com/unknown"},{"url":"https://reuters.com/dateonly","date":"2026-06-01"}]}`
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		p.Search.BaseURL = base
+		out, err := s.search(context.Background(), p.Search, strings.Repeat("市场", 80), "2026-06-01", p)
+		if err != nil || len(out) != 2 || out[0].Content != "full" || out[1].Content != "summary" || calls.Load() < 2 || calls.Load() > 4 {
+			t.Fatalf("search results %v calls %d err %v", out, calls.Load(), err)
+		}
+		all := strings.Join(queries, " ")
+		for _, domain := range p.Search.AllowDomains {
+			if !strings.Contains(all, "site:"+domain) {
+				t.Errorf("domain dropped: %s", domain)
+			}
+		}
+	}
+	// An independent key overrides automatic reuse; an unrelated main host never reuses.
+	sealed, err := sealPurposeKey(s.stateDir, "SEARCH", p.Search.BaseURL, "fixture-search-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Search.SealedKey = sealed
+	if key, reused, err := p.resolveSearchKey(s.stateDir); err != nil || reused || key != "fixture-search-key" {
+		t.Fatal("dedicated key ignored")
+	}
+	p.Search.SealedKey = ""
+	p.BaseURL = "https://api.deepseek.com.evil.example"
+	if key, reused, err := p.resolveSearchKey(s.stateDir); err != nil || reused || key != "" {
+		t.Fatal("main key leaked to unrelated provider")
+	}
+	if p.public(s.stateDir).Search.Configured {
+		t.Fatal("keyless DeepSeek marked configured")
+	}
+}
+
+func TestDeepSeekSearchConnectionUsesResolvedKeyOverHTTP(t *testing.T) {
+	s := isolatedAI(t)
+	var expectedKey atomic.Value
+	expectedKey.Store("fixture-only-main-key")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v1/tools/search" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+expectedKey.Load().(string) {
+			t.Error("wrong search path or resolved key")
+		}
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["need_content"] != true {
+			t.Error("invalid search JSON")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"results":[]}`)
+	}))
+	defer server.Close()
+	p := configMain(t, s, "https://api.deepseek.com/v1", "deepseek-v4-pro")
+	providerName, base := "DEEPSEEK", server.URL+"/v1"
+	domains := []string{"reuters.com"}
+	in := c.AIConfigInput{BaseURL: p.BaseURL, Model: p.Model, Search: &c.AISearchConfigInput{Provider: &providerName, AllowDomains: &domains, AISubEndpointConfigInput: c.AISubEndpointConfigInput{BaseURL: &base}}}
+	if _, err := s.saveConfigInput(context.Background(), in, "", false); err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, http.HandlerFunc(s.testConfig), "POST", "/", `{"target":"SEARCH"}`, 200)
+	dedicatedKey := "fixture-dedicated-search-key"
+	expectedKey.Store(dedicatedKey)
+	in.Search.APIKey = &dedicatedKey
+	if _, err := s.saveConfigInput(context.Background(), in, "", false); err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, http.HandlerFunc(s.testConfig), "POST", "/", `{"target":"SEARCH"}`, 200)
+	if calls.Load() != 2 {
+		t.Fatalf("expected two search HTTP requests, got %d", calls.Load())
+	}
+	if got := (provider{storedConfig: storedConfig{BaseURL: "https://custom.deepseek.com", Search: endpointConfig{Provider: "DEEPSEEK", BaseURL: base}}, envKey: "fixture-env-key"}).public(s.stateDir); !got.Search.ReusesMainKey || !got.Search.Configured {
+		t.Fatal("environment main key not reused")
+	}
+}
+
+func TestDeepSeekQueriesRejectUnrepresentableDomains(t *testing.T) {
+	cutoff, _ := TradingDayCutoff("2026-06-01")
+	if _, err := deepSeekQueries("", cutoff, defaultDomains); err == nil {
+		t.Fatal("empty query accepted")
+	}
+	domains := make([]string, 64)
+	for i := range domains {
+		domains[i] = fmt.Sprintf("long-domain-number-%d.example.com", i)
+	}
+	if _, err := deepSeekQueries("query", cutoff, domains); err == nil {
+		t.Fatal("domains silently discarded beyond four batches")
+	}
+	if _, err := deepSeekQueries("query", cutoff, []string{strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + ".com"}); err == nil {
+		t.Fatal("oversized operator accepted")
+	}
+}

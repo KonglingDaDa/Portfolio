@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -17,21 +18,23 @@ import (
 	c "portfolio/internal/contracts"
 )
 
-const gatewayTimeout = 120 * time.Second
+const gatewayTimeout = 300 * time.Second
+const streamIdleTimeout = 60 * time.Second
 
-var upstreamSlots = make(chan struct{}, 4)
+var upstreamSlots = make(chan struct{}, 12)
 
 const replyLimit = 1 << 20
 
 var gatewayClient = &http.Client{
-	Timeout: gatewayTimeout,
+	Timeout: 0,
 	// A redirected request must never carry a saved credential to another URL.
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	Transport: &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2:   true,
-		TLSHandshakeTimeout: 5 * time.Second,
-		MaxIdleConns:        16, IdleConnTimeout: 60 * time.Second,
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		MaxIdleConns:          16, IdleConnTimeout: 60 * time.Second,
 	},
 }
 
@@ -50,6 +53,16 @@ func upstream(message string) error {
 	return &gatewayError{http.StatusBadGateway, c.CodeUpstream, message}
 }
 func aiError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		status, code, message := safeJobError(err)
+		c.WriteError(w, status, code, message)
+		return
+	}
+	var invalid *configInputError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.message)
+		return
+	}
 	var failure *gatewayError
 	if errors.As(err, &failure) {
 		c.WriteError(w, failure.status, failure.code, failure.message)
@@ -75,6 +88,8 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 type chatRequest struct {
+	Stream              bool              `json:"stream,omitempty"`
+	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
 	Model               string            `json:"model"`
 	Messages            []chatMessage     `json:"messages"`
 	ResponseFormat      map[string]string `json:"response_format,omitempty"`
@@ -93,7 +108,14 @@ func (s service) resolve(ctx context.Context) (provider, error) {
 	return p, nil
 }
 
-func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (string, error) {
+func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (result string, resultErr error) {
+	started := time.Now()
+	defer func() {
+		if resultErr != nil {
+			status, code, _ := safeJobError(resultErr)
+			slog.Warn("AI completion failed", "model", p.Model, "latency_ms", time.Since(started).Milliseconds(), "status", status, "error_code", code)
+		}
+	}()
 	base, err := validateProviderURL(p.BaseURL)
 	if err != nil {
 		return "", unavailable(err.Error())
@@ -122,17 +144,27 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 	if maxTokens == 0 {
 		maxTokens = 8192
 	}
-	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PORTFOLIO_AI_MAX_TOKENS"))); err == nil && n >= 512 && n <= 32768 {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PORTFOLIO_AI_MAX_TOKENS"))); err == nil && n >= 512 && n <= 131072 {
 		maxTokens = n
 	}
 	if defaultMaxTokens == 512 {
 		maxTokens = 512
 	}
-	body := chatRequest{Model: p.Model, Messages: []chatMessage{{"system", system}, {"user", input}}, MaxTokens: maxTokens}
+	body := chatRequest{Stream: true, Model: p.Model, Messages: []chatMessage{{"system", system}, {"user", input}}, MaxTokens: maxTokens}
 	model := strings.ToLower(p.Model)
+	effort := p.ReasoningEffort
+	if effort == "" {
+		effort = "low"
+	}
+	if strings.HasPrefix(model, "deepseek-") {
+		body.ReasoningEffort = effort
+	}
 	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
 		if strings.HasPrefix(model, prefix) {
 			body.MaxCompletionTokens, body.MaxTokens = maxTokens, 0
+			if effort == "low" || effort == "high" {
+				body.ReasoningEffort = effort
+			}
 			break
 		}
 	}
@@ -155,7 +187,7 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 		if err != nil {
 			return "", unavailable("Invalid AI endpoint URL")
 		}
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", "text/event-stream, application/json")
 		req.Header.Set("Content-Type", "application/json")
 		if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -164,13 +196,31 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 		if err != nil {
 			return "", gatewayTransportError(err)
 		}
-		if res.StatusCode == http.StatusBadRequest && body.ResponseFormat != nil && attempt == 0 {
+		res.Body = &idleReadCloser{body: res.Body, timeout: streamIdleTimeout}
+		if res.StatusCode == http.StatusBadRequest && attempt == 0 {
 			data, readErr := io.ReadAll(io.LimitReader(res.Body, 8193))
 			res.Body.Close()
 			lower := strings.ToLower(string(data))
-			if readErr == nil && len(data) <= 8192 && (strings.Contains(lower, "json_object") || strings.Contains(lower, "response_format")) && (strings.Contains(lower, "support") || strings.Contains(lower, "invalid") || strings.Contains(lower, "unknown")) {
-				body.ResponseFormat = nil
-				continue
+			if readErr != nil {
+				return "", gatewayTransportError(readErr)
+			}
+			if len(data) <= 8192 {
+				retry := false
+				if body.ResponseFormat != nil && (strings.Contains(lower, "json_object") || strings.Contains(lower, "response_format")) {
+					body.ResponseFormat = nil
+					retry = true
+				}
+				if body.ReasoningEffort != "" && strings.Contains(lower, "reasoning_effort") {
+					body.ReasoningEffort = ""
+					retry = true
+				}
+				if body.Stream && strings.Contains(lower, "stream") {
+					body.Stream = false
+					retry = true
+				}
+				if retry {
+					continue
+				}
 			}
 			return "", upstream("AI provider returned HTTP 400")
 		}
@@ -188,12 +238,18 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 				return "", upstream(fmt.Sprintf("AI provider returned HTTP %d", res.StatusCode))
 			}
 		}
+		if strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
+			return readStreamCompletion(res.Body)
+		}
 		return readCompletion(res.Body)
 	}
 	return "", upstream("AI 请求失败")
 }
 
 func gatewayTransportError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return &gatewayError{http.StatusGatewayTimeout, c.CodeTimeout, "AI request timed out"}
@@ -220,19 +276,23 @@ func readCompletion(body io.Reader) (string, error) {
 		return "", upstream("AI provider returned an invalid completion response")
 	}
 	choice := envelope.Choices[0]
-	if choice.FinishReason == "length" {
-		if choice.Message.ReasoningContent != "" {
+	return completionContent(choice.Message.Content, choice.Message.ReasoningContent, choice.Message.Refusal, choice.FinishReason)
+}
+
+func completionContent(content, reasoning, refusal, finish string) (string, error) {
+	if finish == "length" {
+		if reasoning != "" {
 			return "", upstream("模型思考链耗尽输出配额，请在设置中调大最大输出 Token")
 		}
 		return "", upstream("模型输出被截断，请在设置中调大最大输出 Token")
 	}
-	if choice.FinishReason == "content_filter" || choice.Message.Refusal != "" {
+	if finish == "content_filter" || refusal != "" {
 		return "", upstream("模型拒绝或过滤了本次请求")
 	}
-	if choice.FinishReason != "" && choice.FinishReason != "stop" {
-		return "", upstream("模型未返回完整正文，结束原因：" + choice.FinishReason)
+	if finish != "" && finish != "stop" {
+		return "", upstream("模型未返回完整正文，结束原因无效")
 	}
-	content := strings.TrimSpace(choice.Message.Content)
+	content = strings.TrimSpace(content)
 	if content == "" {
 		return "", upstream("模型未返回正文；思考内容不会作为诊断结果")
 	}
@@ -281,7 +341,7 @@ func (s service) testConfig(w http.ResponseWriter, r *http.Request) {
 			_, err = s.embed(r.Context(), p.Embedding, []string{"connection test"})
 		case "SEARCH":
 			p.Model = p.Search.Provider
-			_, err = s.search(r.Context(), p.Search, "Federal Reserve", time.Now().Format(time.DateOnly))
+			_, err = s.search(r.Context(), p.Search, "Federal Reserve", time.Now().Format(time.DateOnly), p)
 		default:
 			badRequest(w, "Target 必须为 MAIN / JEV / EMBEDDING / SEARCH")
 			return

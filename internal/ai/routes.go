@@ -46,10 +46,11 @@ type service struct {
 	macro       MacroEventsFunc
 	prompt      PromptFunc
 	dayHasher   DayEvidenceHasher
+	jobs        *jobRegistry
 }
 
 func newService(database *sql.DB, stateDir string) service {
-	return service{database: database, stateDir: stateDir, client: gatewayClient, fetchClient: newReferenceClient()}
+	return service{database: database, stateDir: stateDir, client: gatewayClient, fetchClient: newReferenceClient(), jobs: newJobRegistry()}
 }
 func RegisterRoutes(mux *http.ServeMux, database *sql.DB, stateDir string) {
 	RegisterRoutesWithOptions(mux, database, stateDir)
@@ -59,6 +60,8 @@ func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, stateDir st
 	for _, opt := range opts {
 		opt(&a)
 	}
+	mux.HandleFunc("GET "+c.APIPrefix+"/ai/diagnose-day/jobs", a.listDiagnosisJobs)
+	mux.HandleFunc("POST "+c.APIPrefix+"/ai/diagnose-day/cancel", a.cancelDiagnosisDay)
 	for path, handler := range map[string]http.HandlerFunc{
 		"translate": a.translate, "diagnose-day": a.diagnoseDay, "diagnose-trade": a.diagnoseTrade,
 		"batch-suggest-trades": a.batchSuggestTrades, "suggest-csv-mapping": a.suggestCSVMapping,

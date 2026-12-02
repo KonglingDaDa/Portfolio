@@ -486,7 +486,7 @@ func TestGatewayConcurrencyIsBounded(t *testing.T) {
 	s := isolatedAI(t)
 	var active, maxActive atomic.Int32
 	release := make(chan struct{})
-	entered := make(chan struct{}, 8)
+	entered := make(chan struct{}, 16)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := active.Add(1)
 		for old := maxActive.Load(); n > old && !maxActive.CompareAndSwap(old, n); old = maxActive.Load() {
@@ -498,11 +498,11 @@ func TestGatewayConcurrencyIsBounded(t *testing.T) {
 	}))
 	defer server.Close()
 	p := configMain(t, s, server.URL+"/v1", "deepseek-v4-pro")
-	done := make(chan error, 8)
-	for i := 0; i < 8; i++ {
+	done := make(chan error, 16)
+	for i := 0; i < 16; i++ {
 		go func() { _, err := s.complete(context.Background(), p, "JSON", `{}`, true, 0); done <- err }()
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 12; i++ {
 		select {
 		case <-entered:
 		case <-time.After(3 * time.Second):
@@ -513,16 +513,16 @@ func TestGatewayConcurrencyIsBounded(t *testing.T) {
 	select {
 	case <-entered:
 		close(release)
-		t.Fatal("more than four upstream requests")
+		t.Fatal("more than twelve upstream requests")
 	case <-time.After(25 * time.Millisecond):
 	}
 	close(release)
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 16; i++ {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if maxActive.Load() > 4 {
+	if maxActive.Load() != 12 {
 		t.Fatal("concurrency exceeded")
 	}
 }
