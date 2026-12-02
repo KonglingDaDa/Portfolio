@@ -149,8 +149,13 @@
 fieldset.ix-field { border: 0; margin: 0; padding: 0; }
 .ix-field > legend { padding: 0; margin-block-end: .35rem; font-size: .76rem; font-weight: 600; color: var(--muted); }
 .ix-hint { font-size: .74rem; color: var(--quiet); }
-.ix-check { display: flex; align-items: center; gap: .5rem; font-size: .82rem; color: var(--text); }
-.ix-check input { inline-size: 1rem; block-size: 1rem; }
+/* Checkbox row primitive: <label class="ix-check"><input type="checkbox"><span>text</span></label>. The box never
+   shrinks and the text wraps beside it, top-aligned to its first line. Bare checkboxes (table selection) must use
+   their own class: sizing this class as a 1rem box collapsed every row and spilled the text over its neighbours. */
+.ix-check { display: flex; align-items: flex-start; gap: .5rem; min-inline-size: 0; font-size: .82rem; line-height: 1.45; color: var(--text); cursor: pointer; }
+.ix-check > input { flex: none; inline-size: 1rem; block-size: 1rem; margin: .1rem 0 0; accent-color: var(--accent); cursor: inherit; }
+.ix-check > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .ix-check { align-items: center; min-block-size: 44px; } .ix-check > input { margin-block-start: 0; } }
 
 /* Tables: flat inside cards (header tint + hairline rows); no box around the box. */
 .ix-table-wrap { overflow: auto; max-inline-size: 100%; border-radius: var(--radius-sm); }

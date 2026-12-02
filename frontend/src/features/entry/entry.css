@@ -89,7 +89,7 @@
 .ix-chips-danger .ix-chip[aria-pressed="true"] { color: var(--negative); background: var(--ix-neg-bg); border-color: transparent; }
 .ix-chip small { color: inherit; opacity: .8; font-size: .72rem; }
 .ix-inline-add { display: flex; gap: .35rem; margin-block-start: .35rem; }
-.ix-checklist { border: 0; border-radius: var(--radius-sm); padding: .7rem .85rem .75rem; display: grid; gap: .4rem; background: var(--sunken); }
+.ix-checklist { border: 0; border-radius: var(--radius-sm); padding: .7rem .85rem .75rem; display: grid; gap: .4rem; min-inline-size: 0; background: var(--sunken); }
 .ix-checklist legend { float: left; inline-size: 100%; font-size: .76rem; font-weight: 600; color: var(--muted); margin-block-end: .2rem; }
 .ix-checklist legend em { font-style: normal; color: var(--accent); }
 

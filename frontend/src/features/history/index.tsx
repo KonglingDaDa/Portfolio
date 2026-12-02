@@ -213,9 +213,9 @@ export function HistoryPage() {
   const allSelected = rows.length > 0 && rows.every((t) => selected.has(t.id));
 
   const columns = useMemo(() => [
-    col.display({ id: 'select', header: () => <input type="checkbox" className="ix-check" aria-label="勾选已加载的全部交易" checked={allSelected}
+    col.display({ id: 'select', header: () => <input type="checkbox" className="ix-row-check" aria-label="勾选已加载的全部交易" checked={allSelected}
       onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((t) => t.id)))} />,
-    cell: ({ row }) => <input type="checkbox" className="ix-check" aria-label={`勾选 ${row.original.symbol} ${row.original.trading_day}`} checked={selected.has(row.id)}
+    cell: ({ row }) => <input type="checkbox" className="ix-row-check" aria-label={`勾选 ${row.original.symbol} ${row.original.trading_day}`} checked={selected.has(row.id)}
       onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(row.id)} /> }),
     col.display({ id: 'expand', header: () => <span className="ix-visually-hidden">展开</span>, cell: ({ row }) => (
       <button type="button" className="ix-expand" aria-expanded={expanded === row.id} aria-label={`${expanded === row.id ? '收起' : '展开'} ${row.original.symbol} ${row.original.trading_day} 明细`}

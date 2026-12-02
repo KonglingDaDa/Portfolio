@@ -427,7 +427,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
             <fieldset className="ix-checklist">
               <legend>入场前纪律自检 <em>{draft.checklist.filter(Boolean).length}/{preEntryChecklist.length}</em></legend>
               {preEntryChecklist.map((item, i) => <label key={item} className="ix-check">
-                <input type="checkbox" checked={draft.checklist[i] ?? false} onChange={(e) => set('checklist', draft.checklist.map((v, j) => (j === i ? e.target.checked : v)))} />{item}</label>)}
+                <input type="checkbox" checked={draft.checklist[i] ?? false} onChange={(e) => set('checklist', draft.checklist.map((v, j) => (j === i ? e.target.checked : v)))} /><span>{item}</span></label>)}
             </fieldset>
           </section>
 

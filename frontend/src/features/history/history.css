@@ -68,7 +68,8 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 .ix-batchbar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; font-size: .8rem; }
 .ix-batchbar-count b { font-variant-numeric: tabular-nums; color: var(--accent); }
 .ix-batchbar > .ix-chip { margin-inline-start: auto; }
-.ix-check { inline-size: 1rem; block-size: 1rem; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+/* Bare row-selection checkbox in the history table (no label row; see .ix-check in intraday.css for that). */
+.ix-row-check { inline-size: 1rem; block-size: 1rem; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
 .ix-ai-drawer { inline-size: min(46rem, 100vw); }
 .ix-ai-drawer h2 { display: inline-flex; align-items: center; gap: .4rem; }
 .ix-ai-progress { display: flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--violet); }
