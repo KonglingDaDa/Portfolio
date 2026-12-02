@@ -34,6 +34,7 @@ interface LiveStream {
   key: string;
   url: string;
   controller: AbortController;
+  openedAt: number;
   lines: LiveLine[];
   nextId: number;
   hotId: number;
@@ -204,7 +205,17 @@ function finish(stream: LiveStream) {
 
 /** Dispatches one complete SSE message; returns false once the stream is done. */
 function dispatch(stream: LiveStream, name: string, data: string): boolean {
-  if (name === 'done') { finish(stream); return false; }
+  if (name === 'done') {
+    // GET /stream is opened in the same tick as POST /diagnose-day and may arrive 1ms before the job registers.
+    if (stream.lastSeq < 0 && Date.now() - stream.openedAt < 2500) {
+      stream.retryTimer = window.setTimeout(() => {
+        if (streams.get(stream.key) === stream && !stream.controller.signal.aborted) run(stream);
+      }, 60);
+      return false;
+    }
+    finish(stream);
+    return false;
+  }
   if (name !== 'message' || !data) return true;
   const event = parseEvent(data);
   if (!event || event.seq <= stream.lastSeq) return true;
@@ -262,7 +273,7 @@ async function connect(stream: LiveStream) {
 function run(stream: LiveStream) {
   stream.retryTimer = null;
   connect(stream).then(() => {
-    if (!stream.finished && !stream.controller.signal.aborted) retry(stream, '流式通道已断开');
+    if (!stream.finished && stream.retryTimer === null && !stream.controller.signal.aborted) retry(stream, '流式通道已断开');
   }, (reason: unknown) => {
     if (stream.controller.signal.aborted) return;
     retry(stream, `实时流暂不可用（${reason instanceof Error ? reason.message : String(reason)}）`);
@@ -308,7 +319,7 @@ export function liveLineText(line: LiveLine, zen: boolean) {
 export function openLiveStream(key: string, workbookId: string, day: string) {
   if (streams.has(key)) return;
   const stream: LiveStream = {
-    key, url: dayDiagnosisStreamURL(workbookId, day), controller: new AbortController(), lines: [], nextId: 0, hotId: 0,
+    key, url: dayDiagnosisStreamURL(workbookId, day), controller: new AbortController(), openedAt: Date.now(), lines: [], nextId: 0, hotId: 0,
     lastSeq: -1, finished: false, failures: 0, troubled: false, retryTimer: null, snapshot: null, dirty: true,
   };
   streams.set(key, stream);
