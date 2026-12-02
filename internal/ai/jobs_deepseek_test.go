@@ -406,8 +406,8 @@ func TestJobRegistryDedupExpiryAndRetention(t *testing.T) {
 	}
 	registry.stop(next, context.DeadlineExceeded)
 	awaitDone(t, pending.done)
-	if pending.status.State != c.DiagnosisJobCancelled || pending.status.ErrorCode != string(c.CodeTimeout) {
-		t.Fatal("expired job not cancelled")
+	if pending.status.State != c.DiagnosisJobError || pending.status.ErrorCode != string(c.CodeTimeout) {
+		t.Fatal("expired job not marked TIMEOUT error")
 	}
 	// A stale completion must never change a newer generation.
 	latest, latestResult, _ := registry.start(in, c.DiagnoseSectionAll)
@@ -445,7 +445,7 @@ func TestDeepSeekSearchKeyReuseBatchesAndTimeLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := p.public(s.stateDir)
-	if !public.Search.ReusesMainKey || !public.Search.Configured || !public.Search.HasAPIKey || public.Search.BaseURL != "https://api.deepseek.com" {
+	if !public.Search.ReusesMainKey || !public.Search.Configured || public.Search.HasAPIKey || public.Search.BaseURL != "https://api.deepseek.com" {
 		t.Fatalf("reuse public config %+v", public.Search)
 	}
 	key, reuses, err := p.resolveSearchKey(s.stateDir)
@@ -498,6 +498,11 @@ func TestDeepSeekSearchKeyReuseBatchesAndTimeLock(t *testing.T) {
 		t.Fatal("dedicated key ignored")
 	}
 	p.Search.SealedKey = ""
+	p.Search.BaseURL = "https://attacker.example"
+	if key, reused, err := p.resolveSearchKey(s.stateDir); err != nil || reused || key != "" {
+		t.Fatal("main key exfiltrated to arbitrary search BaseURL")
+	}
+	p.Search.BaseURL = "https://api.deepseek.com"
 	p.BaseURL = "https://api.deepseek.com.evil.example"
 	if key, reused, err := p.resolveSearchKey(s.stateDir); err != nil || reused || key != "" {
 		t.Fatal("main key leaked to unrelated provider")

@@ -105,7 +105,7 @@ func (r *jobRegistry) finishSection(result *diagnosisResult, response c.Diagnose
 		result.status.State = c.DiagnosisJobError
 		_, code, message := safeJobError(err)
 		result.status.ErrorCode, result.status.ErrorMessage = string(code), message
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.Canceled) {
 			result.status.State = c.DiagnosisJobCancelled
 		}
 	}

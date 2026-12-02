@@ -136,10 +136,6 @@ func (p provider) public(stateDir string) c.AIConfig {
 	_, searchURLErr := validateProviderURL(p.Search.BaseURL)
 	public.Search.ReusesMainKey = reusesMain
 	public.Search.Configured = searchURLErr == nil && keyErr == nil && (p.Search.Provider != "DEEPSEEK" || searchKey != "")
-	if reusesMain && keyErr == nil {
-		public.Search.HasAPIKey = true
-		public.Search.APIKeyPreview = "••••"
-	}
 	if hasKey {
 		public.APIKeyPreview = "••••"
 		// Never echo any part of short keys.
@@ -152,18 +148,37 @@ func (p provider) public(stateDir string) c.AIConfig {
 
 var searchBaseURLs = map[string]string{"DEEPSEEK": "https://api.deepseek.com", "EXA": "https://api.exa.ai", "TAVILY": "https://api.tavily.com", "PERPLEXITY": "https://api.perplexity.ai"}
 
+func isDeepSeekOrLoopback(raw string) (host string, deepseek, loopback, ok bool) {
+	u, err := validateProviderURL(raw)
+	if err != nil {
+		return "", false, false, false
+	}
+	h := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(h)
+	lb := strings.EqualFold(h, "localhost") || (ip != nil && ip.IsLoopback())
+	ds := h == "api.deepseek.com" || strings.HasSuffix(h, ".deepseek.com")
+	return strings.ToLower(u.Scheme + "://" + u.Host), ds, lb, true
+}
+
 func (p provider) resolveSearchKey(stateDir string) (string, bool, error) {
 	if p.Search.SealedKey != "" {
 		key, err := p.Search.provider("SEARCH").apiKey(stateDir)
 		return key, false, err
 	}
-	u, err := validateProviderURL(p.BaseURL)
-	if err == nil && p.Search.Provider == "DEEPSEEK" && (p.SealedKey != "" || p.envKey != "") {
-		host := strings.ToLower(u.Hostname())
-		if host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com") {
-			key, err := p.apiKey(stateDir)
-			return key, true, err
-		}
+	if p.Search.Provider != "DEEPSEEK" || (p.SealedKey == "" && p.envKey == "") {
+		return "", false, nil
+	}
+	mainOrigin, mainDS, mainLB, okMain := isDeepSeekOrLoopback(p.BaseURL)
+	searchOrigin, searchDS, searchLB, okSearch := isDeepSeekOrLoopback(p.Search.BaseURL)
+	if !okMain || !okSearch {
+		return "", false, nil
+	}
+	// Never send the main API key to an unrelated third-party search host.
+	mainEligible := mainDS || (mainLB && strings.HasPrefix(strings.ToLower(p.Model), "deepseek-"))
+	targetSafe := searchDS || searchLB || (mainDS && searchOrigin == mainOrigin)
+	if mainEligible && targetSafe {
+		key, err := p.apiKey(stateDir)
+		return key, true, err
 	}
 	return "", false, nil
 }
