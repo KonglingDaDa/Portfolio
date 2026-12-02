@@ -41,6 +41,7 @@ func Embed(ctx context.Context, database *sql.DB, stateDir string, texts []strin
 	return p.Embedding.Model, out, nil
 }
 func (s service) embed(ctx context.Context, e endpointConfig, texts []string) ([][]float64, error) {
+	ctx = withTaskPrivacy(ctx)
 	if len(texts) == 0 || len(texts) > 128 {
 		return nil, upstream("Embedding 输入数量必须为 1..128")
 	}

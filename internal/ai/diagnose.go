@@ -191,7 +191,15 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "Invalid job_id")
 		return
 	}
+	zen, err := s.zenMode(r.Context())
+	if err != nil {
+		aiError(w, r, err)
+		return
+	}
 	job, result, execute := s.jobs.start(*in, section)
+	if job != nil {
+		retainTaskZen(job.ctx, zen)
+	}
 	if execute {
 		go func() {
 			started := time.Now()
@@ -233,6 +241,13 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest, section c.DiagnoseSection) (out c.DiagnoseDayResponse, resultErr error) {
+	jobCtx = withTaskPrivacy(jobCtx)
+	// Establish privacy before history retrieval, Jev, or injected hooks can
+	// make outbound requests or observe a later setting transition.
+	zen, err := s.zenMode(jobCtx)
+	if err != nil {
+		return out, err
+	}
 	p, err := s.resolve(jobCtx)
 	if err != nil {
 		return out, err
@@ -258,7 +273,7 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 			return out, err
 		}
 	}
-	zen, err := s.zenMode(jobCtx)
+	zen, err = s.zenMode(jobCtx)
 	if err != nil {
 		return out, err
 	}
@@ -364,20 +379,11 @@ const numericCorrectionPrompt = `
 // claim. The original typed evidence remains the sole verification source on
 // both attempts; the rejected draft can never expand the whitelist.
 func (s service) completeDayNarrative(ctx context.Context, p provider, prompt string, input []byte, zen bool, section c.DiagnoseSection) ([]byte, bool, error) {
+	ctx = withTaskPrivacy(ctx)
+	zen = retainTaskZen(ctx, zen)
 	requestInput := string(input)
 	for attempt := 0; ; attempt++ {
-		outboundInput, outboundPrompt := requestInput, prompt
-		if zen {
-			// Once this run observed Zen, a later toggle must not expose the
-			// original evidence or rejected draft during its correction.
-			redacted, err := RedactZenJSON([]byte(requestInput))
-			if err != nil {
-				return nil, zen, err
-			}
-			outboundInput = string(redacted)
-			outboundPrompt = redactValue(prompt, "").(string)
-		}
-		content, err := s.complete(ctx, p, outboundPrompt, outboundInput, true, 0)
+		content, err := s.complete(ctx, p, prompt, requestInput, true, 0)
 		if err != nil {
 			return nil, zen, err
 		}

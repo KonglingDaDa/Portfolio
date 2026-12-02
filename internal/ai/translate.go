@@ -19,6 +19,7 @@ var technicalTerms = []*regexp.Regexp{
 }
 
 func (s service) translate(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withTaskPrivacy(r.Context()))
 	var in *c.TranslateRequest
 	if err := c.DecodeJSON(w, r, &in, 256<<10); err != nil || in == nil || strings.TrimSpace(in.EnglishText) == "" || len(in.EnglishText) > 64<<10 || (in.SourceTitle != nil && len(*in.SourceTitle) > 1024) {
 		badRequest(w, "Expected non-empty English text of at most 64 KiB and an optional title")

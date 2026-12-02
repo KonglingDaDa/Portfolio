@@ -91,7 +91,7 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 		}, false
 	}
 	if job != nil && !job.metadata.Active && reqID != "" && job.metadata.JobID == reqID {
-		ctx, cancel := context.WithTimeout(context.Background(), gatewayTimeout)
+		ctx, cancel := context.WithTimeout(shareTaskPrivacy(context.Background(), job.ctx), gatewayTimeout)
 		job.ctx = ctx
 		job.cancel = cancel
 		job.metadata.Active = true
@@ -105,7 +105,7 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 		if assignedID == "" {
 			assignedID = "job_" + strings.TrimPrefix(newRunID(), "ai_")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), gatewayTimeout)
+		ctx, cancel := context.WithTimeout(withTaskPrivacy(context.Background()), gatewayTimeout)
 		job = &diagnosisJob{metadata: c.DayDiagnosisJob{JobID: assignedID, WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}, ctx: ctx, cancel: cancel, sections: make(map[c.DiagnoseSection]*diagnosisResult)}
 		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
 		job.done = make(chan struct{})

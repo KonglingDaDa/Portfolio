@@ -109,6 +109,7 @@ func (s service) resolve(ctx context.Context) (provider, error) {
 }
 
 func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (result string, resultErr error) {
+	ctx = withTaskPrivacy(ctx)
 	started := time.Now()
 	defer func() {
 		if resultErr != nil {

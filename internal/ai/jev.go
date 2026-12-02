@@ -50,6 +50,7 @@ func (s service) jev(ctx context.Context, state any, questions map[string]JevQue
 	return result, true, ""
 }
 func (s service) evaluateJev(ctx context.Context, e endpointConfig, state any, questions map[string]JevQuestion) (out JevResult, err error) {
+	ctx = withTaskPrivacy(ctx)
 	if len(questions) == 0 || len(questions) > 128 {
 		return out, errors.New("Jev question count must be 1..128")
 	}
@@ -113,6 +114,7 @@ func apiEndpoint(base, path string) string {
 	return base + "/" + path
 }
 func (s service) endpointPOST(ctx context.Context, p provider, path string, payload any, retry429 bool) ([]byte, error) {
+	ctx = withTaskPrivacy(ctx)
 	if _, err := validateProviderURL(p.BaseURL); err != nil {
 		return nil, unavailable("请配置有效的服务 URL")
 	}

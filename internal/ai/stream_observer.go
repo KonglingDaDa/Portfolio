@@ -85,25 +85,26 @@ func (r *streamMoneyRedactor) push(delta string, final bool) string {
 // One observer belongs to one section; THINKING and CONTENT keep independent
 // suffixes so interleaved provider deltas cannot corrupt each other's tokens.
 func (s service) diagnosisObserver(job *diagnosisJob, section c.DiagnoseSection) (streamObserver, func()) {
+	ctx := job.ctx
 	var mu sync.Mutex
 	private, warned := false, false
 	buffers := map[c.AIStreamKind]*streamMoneyRedactor{}
 	privacy := func() bool {
-		zen, err := s.zenMode(job.ctx)
+		zen, err := s.zenMode(ctx)
 		if err != nil {
 			zen = true // Fail closed; never log the database error or model text.
-			if !warned && job.ctx.Err() == nil {
+			if !warned && ctx.Err() == nil {
 				slog.Warn("AI observation privacy setting unavailable; masking stream")
 				warned = true
 			}
 		}
-		private = private || zen
+		private = retainTaskZen(ctx, private || zen)
 		return private
 	}
 	observer := func(kind c.AIStreamKind, delta string) {
 		mu.Lock()
 		defer mu.Unlock()
-		if job.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		buffer := buffers[kind]
@@ -125,7 +126,7 @@ func (s service) diagnosisObserver(job *diagnosisJob, section c.DiagnoseSection)
 		for _, kind := range []c.AIStreamKind{c.AIStreamKindTool, c.AIStreamKindThinking, c.AIStreamKindContent} {
 			if buffer := buffers[kind]; buffer != nil {
 				delta := buffer.push("", true)
-				if private && job.ctx.Err() == nil {
+				if private && ctx.Err() == nil {
 					s.jobs.publish(job, section, kind, delta)
 				}
 			}

@@ -142,6 +142,7 @@ func (s service) search(ctx context.Context, e endpointConfig, query, day string
 	return s.searchBefore(ctx, e, query, cutoff, main...)
 }
 func (s service) searchBefore(ctx context.Context, e endpointConfig, query string, cutoff time.Time, main ...provider) ([]c.ExternalContextItem, error) {
+	ctx = withTaskPrivacy(ctx)
 	query, _, err := s.privateInput(ctx, query)
 	if err != nil {
 		return nil, err

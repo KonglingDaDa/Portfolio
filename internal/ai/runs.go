@@ -158,6 +158,22 @@ func dayInputHash(raw []byte) string {
 	return evidenceHash(b)
 }
 func (s service) saveDayRun(ctx context.Context, in c.DiagnoseDayRequest, section c.DiagnoseSection, model string, evidence []byte, out *c.DiagnoseDayResponse) (err error) {
+	// Another section or observer may have latched privacy since generation
+	// completed. Apply that state before selecting/merging persisted chapters.
+	if retainTaskZen(ctx, out.ZenRedacted) && !out.ZenRedacted {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		checked, err := verifyNarrativeNumbers(raw, evidence, true)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(checked, out); err != nil {
+			return err
+		}
+		out.ZenRedacted = true
+	}
 	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return err

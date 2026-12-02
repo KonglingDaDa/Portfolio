@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/shopspring/decimal"
 )
@@ -18,11 +19,46 @@ var currencyNumber = regexp.MustCompile(`[+-]?[0-9][0-9,]*(?:\.[0-9]+)?`)
 var rText = regexp.MustCompile(`(?i)[+-]?[0-9]+(?:\.[0-9]+)?\s*R\b`)
 var freeNumber = regexp.MustCompile(`[+-]?[0-9]+(?:\.[0-9]+)?(?:\s*[Rr%％])?`)
 
+type taskPrivacyKey struct{}
+
+type taskPrivacy struct{ zen atomic.Bool }
+
+// withTaskPrivacy creates one monotonically private task, or inherits its
+// parent's state. It never stores state on the service or a global context.
+func withTaskPrivacy(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(taskPrivacyKey{}).(*taskPrivacy); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, taskPrivacyKey{}, &taskPrivacy{})
+}
+
+// shareTaskPrivacy preserves a task's privacy while using a different lifetime
+// (a stream subscriber or a staggered chapter of the same job).
+func shareTaskPrivacy(ctx, owner context.Context) context.Context {
+	if state, ok := owner.Value(taskPrivacyKey{}).(*taskPrivacy); ok {
+		return context.WithValue(ctx, taskPrivacyKey{}, state)
+	}
+	return withTaskPrivacy(ctx)
+}
+
+func retainTaskZen(ctx context.Context, observed bool) bool {
+	if state, ok := ctx.Value(taskPrivacyKey{}).(*taskPrivacy); ok {
+		if observed {
+			state.zen.Store(true)
+		}
+		return state.zen.Load()
+	}
+	return observed
+}
+
 func (s service) zenMode(ctx context.Context) (bool, error) {
+	if retainTaskZen(ctx, false) {
+		return true, nil
+	}
 	var raw string
 	err := s.database.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key='zen_mode'").Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return retainTaskZen(ctx, false), nil
 	}
 	if err != nil {
 		return false, err
@@ -31,7 +67,7 @@ func (s service) zenMode(ctx context.Context) (bool, error) {
 	if err = json.Unmarshal([]byte(raw), &enabled); err != nil {
 		return false, errors.New("invalid zen_mode setting")
 	}
-	return enabled, nil
+	return retainTaskZen(ctx, enabled), nil
 }
 func sensitiveField(key string) bool {
 	key = strings.ToLower(key)
@@ -98,6 +134,9 @@ func redactValue(value any, key string) any {
 func safeScalarKey(k string) bool {
 	return k == "wins" || k == "losses" || k == "break_even" || strings.HasSuffix(k, "_ratio") || k == "profit_factor" || strings.HasPrefix(k, "has_") || k == "id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids") || strings.HasSuffix(k, "_at") || k == "trading_day" || k == "date" || k == "revision" || k == "expected_revision" || strings.HasSuffix(k, "_r") || strings.Contains(k, "pct") || strings.Contains(k, "rate") || strings.Contains(k, "minutes") || k == "count" || strings.HasSuffix(k, "_count") || k == "ref_aligned"
 }
+
+// zenMode records every observed true in the shared task state, including
+// callers that use only the sanitized text and do not need the returned flag.
 func (s service) privateInput(ctx context.Context, input string) (string, bool, error) {
 	zen, err := s.zenMode(ctx)
 	if err != nil || !zen {

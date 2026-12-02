@@ -69,7 +69,14 @@ func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, stateDir st
 		"extract-pattern-card": a.extractPatternCard, "audit-analytics": a.auditAnalytics,
 		"audit-stocks": a.auditStocks, "fetch-reference": a.fetchReference,
 	} {
-		mux.HandleFunc("POST "+c.APIPrefix+"/ai/"+path, handler)
+		mux.HandleFunc("POST "+c.APIPrefix+"/ai/"+path, func(w http.ResponseWriter, r *http.Request) {
+			ctx := withTaskPrivacy(r.Context())
+			if _, err := a.zenMode(ctx); err != nil {
+				aiError(w, r, err)
+				return
+			}
+			handler(w, r.WithContext(ctx))
+		})
 	}
 }
 func badRequest(w http.ResponseWriter, message string) {

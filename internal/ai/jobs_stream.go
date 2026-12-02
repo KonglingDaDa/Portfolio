@@ -137,8 +137,9 @@ func (s service) streamDiagnosisDay(w http.ResponseWriter, r *http.Request) {
 	// privacy was off. Such chunks may start/end halfway through a monetary token;
 	// conservative digit masking is required at this last boundary.
 	private := false
+	privacyCtx := shareTaskPrivacy(r.Context(), job.ctx)
 	send := func(event c.AIStreamEvent) bool {
-		zen, err := s.zenMode(r.Context())
+		zen, err := s.zenMode(privacyCtx)
 		if err != nil {
 			return false // Never emit unredacted text when the setting is unavailable.
 		}
