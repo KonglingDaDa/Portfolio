@@ -75,4 +75,6 @@ type ErrorResponse struct {
 type Health struct {
 	Status     string `json:"status"`
 	APIVersion int    `json:"api_version"`
+	Version    string `json:"version"`
+	InstanceID string `json:"instance_id"`
 }

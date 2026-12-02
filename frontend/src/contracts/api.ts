@@ -100,6 +100,11 @@ export const api = {
   updateAIConfig: (input: DTO.AIConfigInput, signal?: AbortSignal) => request<DTO.AIConfig>('PUT', '/settings/ai', input, signal),
   testAIConfig: (signal?: AbortSignal) => request<DTO.AIConnectionResult>('POST', '/settings/ai/test', undefined, signal),
   testAITarget: (input: DTO.AIConnectionTestInput, signal?: AbortSignal) => request<DTO.AIConnectionResult>('POST', '/settings/ai/test', input, signal),
+  getUpdateStatus: (signal?: AbortSignal) => request<DTO.UpdateStatus>('GET', '/settings/update', undefined, signal),
+  updateUpdateConfig: (input: DTO.UpdateConfigInput, signal?: AbortSignal) => request<DTO.UpdateStatus>('PATCH', '/settings/update', input, signal),
+  checkUpdate: (input: DTO.UpdateCheckRequest = {}, signal?: AbortSignal) => request<DTO.UpdateStatus>('POST', '/settings/update/check', input, signal),
+  applyUpdate: (signal?: AbortSignal) => request<DTO.UpdateApplyResult>('POST', '/settings/update/apply', undefined, signal),
+  dismissUpdateOutcome: (signal?: AbortSignal) => request<DTO.UpdateStatus>('POST', '/settings/update/dismiss-outcome', undefined, signal),
   downloadBackup: (signal?: AbortSignal) => request<Blob>('GET', '/settings/backup', undefined, signal, 'blob'),
   restoreBackup: (file: File, signal?: AbortSignal) => request<DTO.BackupRestoreResult>('POST', '/settings/backup/restore', multipart(file), signal),
   // attachments

@@ -215,3 +215,91 @@ type DiagnoseDayResponse struct {
 	ExecutionNotes                   List[ExecutionNote]       `json:"execution_notes"`
 	Lessons                          List[Lesson]              `json:"lessons"`
 }
+
+type UpdateState string
+
+const (
+	UpdateStateIdle           UpdateState = "IDLE"
+	UpdateStateChecking       UpdateState = "CHECKING"
+	UpdateStateUpToDate       UpdateState = "UP_TO_DATE"
+	UpdateStateAvailable      UpdateState = "AVAILABLE"
+	UpdateStateDownloading    UpdateState = "DOWNLOADING"
+	UpdateStateVerifying      UpdateState = "VERIFYING"
+	UpdateStateReadyToRestart UpdateState = "READY_TO_RESTART"
+	UpdateStateApplying       UpdateState = "APPLYING"
+	UpdateStateError          UpdateState = "ERROR"
+)
+
+type UpdateOutcomeKind string
+
+const (
+	UpdateOutcomeNone       UpdateOutcomeKind = "NONE"
+	UpdateOutcomeSucceeded  UpdateOutcomeKind = "SUCCEEDED"
+	UpdateOutcomeRolledBack UpdateOutcomeKind = "ROLLED_BACK"
+	UpdateOutcomeFailed     UpdateOutcomeKind = "FAILED"
+)
+
+type UpdateConfig struct {
+	RepoURL            string `json:"repo_url"`
+	CheckIntervalHours int    `json:"check_interval_hours"`
+	AutoDownload       bool   `json:"auto_download"`
+	AutoApplyIdle      bool   `json:"auto_apply_idle"`
+	HasToken           bool   `json:"has_token"`
+	TokenPreview       string `json:"token_preview,omitempty"`
+}
+
+type UpdateConfigInput struct {
+	RepoURL            *string `json:"repo_url,omitempty"`
+	CheckIntervalHours *int    `json:"check_interval_hours,omitempty"`
+	AutoDownload       *bool   `json:"auto_download,omitempty"`
+	AutoApplyIdle      *bool   `json:"auto_apply_idle,omitempty"`
+	Token              *string `json:"token,omitempty"`
+	ClearToken         *bool   `json:"clear_token,omitempty"`
+}
+
+type UpdateReleaseInfo struct {
+	Version           string    `json:"version"`
+	PublishedAt       Timestamp `json:"published_at"`
+	Notes             string    `json:"notes"`
+	AssetName         string    `json:"asset_name"`
+	SizeBytes         int64     `json:"size_bytes"`
+	SHA256            string    `json:"sha256"`
+	SignatureVerified bool      `json:"signature_verified"`
+	SelfCheckPassed   bool      `json:"self_check_passed"`
+}
+
+type UpdateOutcome struct {
+	Kind          UpdateOutcomeKind `json:"kind"`
+	FromVersion   string            `json:"from_version,omitempty"`
+	TargetVersion string            `json:"target_version,omitempty"`
+	CompletedAt   *Timestamp        `json:"completed_at,omitempty"`
+	Message       string            `json:"message,omitempty"`
+}
+
+type UpdateStatus struct {
+	CurrentVersion  string             `json:"current_version"`
+	InstanceID      string             `json:"instance_id"`
+	Platform        string             `json:"platform"`
+	Arch            string             `json:"arch"`
+	CanSelfUpdate   bool               `json:"can_self_update"`
+	DisabledReason  string             `json:"disabled_reason,omitempty"`
+	State           UpdateState        `json:"state"`
+	Config          UpdateConfig       `json:"config"`
+	LastCheckedAt   *Timestamp         `json:"last_checked_at"`
+	DownloadedBytes int64              `json:"downloaded_bytes"`
+	TotalBytes      int64              `json:"total_bytes"`
+	Available       *UpdateReleaseInfo `json:"available"`
+	LastError       string             `json:"last_error,omitempty"`
+	LastOutcome     UpdateOutcome      `json:"last_outcome"`
+}
+
+type UpdateCheckRequest struct {
+	Download *bool `json:"download,omitempty"`
+}
+
+type UpdateApplyResult struct {
+	Applying      bool   `json:"applying"`
+	TargetVersion string `json:"target_version"`
+	OldInstanceID string `json:"old_instance_id"`
+	PreBackupPath string `json:"pre_backup_path"`
+}

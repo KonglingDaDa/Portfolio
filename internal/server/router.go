@@ -20,6 +20,7 @@ import (
 	"portfolio/internal/aicoach"
 	"portfolio/internal/analytics"
 	"portfolio/internal/attachments"
+	"portfolio/internal/buildinfo"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/exporter"
 	"portfolio/internal/intraday"
@@ -69,7 +70,12 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 			c.InternalError(w, r, err)
 			return
 		}
-		c.WriteJSON(w, http.StatusOK, c.Health{Status: "ok", APIVersion: 1})
+		c.WriteJSON(w, http.StatusOK, c.Health{
+			Status:     "ok",
+			APIVersion: 1,
+			Version:    buildinfo.EffectiveVersion(),
+			InstanceID: buildinfo.InstanceID(),
+		})
 	})
 
 	macroMapper := func(day string) []c.MacroEvent {

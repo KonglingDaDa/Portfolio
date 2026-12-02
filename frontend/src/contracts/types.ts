@@ -570,6 +570,8 @@ export interface GradeDistribution {
 export interface Health {
   status: string;
   api_version: number;
+  version: string;
+  instance_id: string;
 }
 
 export interface HistoryFilter {
@@ -1490,6 +1492,75 @@ export interface TranslateResponse {
 }
 
 export type Unit = "R" | "$";
+
+export interface UpdateApplyResult {
+  applying: boolean;
+  target_version: string;
+  old_instance_id: string;
+  pre_backup_path: string;
+}
+
+export interface UpdateCheckRequest {
+  download?: boolean;
+}
+
+export interface UpdateConfig {
+  repo_url: string;
+  check_interval_hours: number;
+  auto_download: boolean;
+  auto_apply_idle: boolean;
+  has_token: boolean;
+  token_preview?: string;
+}
+
+export interface UpdateConfigInput {
+  repo_url?: string;
+  check_interval_hours?: number;
+  auto_download?: boolean;
+  auto_apply_idle?: boolean;
+  token?: string;
+  clear_token?: boolean;
+}
+
+export interface UpdateOutcome {
+  kind: UpdateOutcomeKind;
+  from_version?: string;
+  target_version?: string;
+  completed_at?: Timestamp;
+  message?: string;
+}
+
+export type UpdateOutcomeKind = "NONE" | "SUCCEEDED" | "ROLLED_BACK" | "FAILED";
+
+export interface UpdateReleaseInfo {
+  version: string;
+  published_at: Timestamp;
+  notes: string;
+  asset_name: string;
+  size_bytes: number;
+  sha256: string;
+  signature_verified: boolean;
+  self_check_passed: boolean;
+}
+
+export type UpdateState = "IDLE" | "CHECKING" | "UP_TO_DATE" | "AVAILABLE" | "DOWNLOADING" | "VERIFYING" | "READY_TO_RESTART" | "APPLYING" | "ERROR";
+
+export interface UpdateStatus {
+  current_version: string;
+  instance_id: string;
+  platform: string;
+  arch: string;
+  can_self_update: boolean;
+  disabled_reason?: string;
+  state: UpdateState;
+  config: UpdateConfig;
+  last_checked_at: Timestamp | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  available: UpdateReleaseInfo | null;
+  last_error?: string;
+  last_outcome: UpdateOutcome;
+}
 
 export interface Workbook extends WorkbookInput {
   id: string;
