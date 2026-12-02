@@ -426,8 +426,8 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         onComment={(grade_comment) => patch('overview', { ...draft.overview, grade_comment })}
         onSave={() => void save()} onFocusTrade={openTradeInTimeline}
         aiControls={<AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
-          onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />} />
-      {aiRun && <AILiveStreamWindow key={key} streamKey={key} zen={zen} />}
+          onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />}
+        liveStream={aiRun ? <AILiveStreamWindow key={key} streamKey={key} zen={zen} /> : null} />
       <AIStatusBar run={aiRun} pending={pending.length} suggestions={suggestions.size} tradeDrafts={tradeDrafts.size} latest={latestRun} fillable={fillable}
         onAcceptAll={() => updateDraft(acceptAll)}
         onFill={() => { const output = latestRun?.output; if (output) { setUndo(key, draft); updateDraft((value) => mergeAI(value, output, latestRun.id)); } }}
@@ -536,10 +536,12 @@ function AIStatusBar({ run, pending, suggestions, tradeDrafts, latest, fillable,
 interface HeaderProps {
   workbook: Workbook; date: string; review: DailyReview; draft: DailyReviewInput; zen: boolean; dirty: boolean; saving: boolean; ai: AIBinding;
   aiControls: React.ReactNode;
+  /** Live AI ticker, mounted by the caller only while the day's run exists; sits under the title rule. */
+  liveStream: React.ReactNode;
   onGrade: (grade: Grade) => void; onComment: (text: string) => void; onSave: () => void; onFocusTrade: (id: string) => void;
 }
 
-function DayHeader({ workbook, date, review, draft, zen, dirty, saving, ai, aiControls, onGrade, onComment, onSave, onFocusTrade }: HeaderProps) {
+function DayHeader({ workbook, date, review, draft, zen, dirty, saving, ai, aiControls, liveStream, onGrade, onComment, onSave, onFocusTrade }: HeaderProps) {
   const perf = review.performance;
   const symbols = Array.from(new Set(review.trades.map((trade) => trade.symbol))).join(' / ');
   const grade = draft.overview.daily_grade;
@@ -572,6 +574,8 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, ai, aiCo
         </button>
       </div>
     </div>
+
+    {liveStream}
 
     <div className="jr-dayhead-grid">
       <section className={`jr-grade-card${shown === 'F' ? ' is-f' : ''}`} aria-label="当日评级">

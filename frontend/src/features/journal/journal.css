@@ -662,14 +662,16 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .jr-ai-sections .is-error { color: var(--negative); }
 .jr-ai-sections .is-cancelled { color: var(--quiet); }
 
-/* live diagnosis ticker: full-width, ~3 rows, read-only; tokens flow in at the bottom and fade out at the top */
+/* live diagnosis ticker: a full-width band inside the day header card, between the title rule and the grade row;
+   ~3 rows, read-only; tokens flow in at the bottom and fade out at the top. It only exists while a run is live, so
+   the header grid's own gap spaces it and nothing is reserved when it is gone. */
 .jr-ls {
   --ls-tool: #d9b26a;
   --ls-tool-tag: #5fc2b4;
   --ls-think: #a9a6d6;
   --ls-content: var(--hero-text);
   --ls-system: var(--hero-quiet);
-  position: relative; inline-size: 100%; min-inline-size: 0; block-size: 4.1rem; margin-block-start: -.45rem;
+  position: relative; inline-size: 100%; min-inline-size: 0; block-size: 4.1rem;
   border: 1px solid var(--hero-border); border-radius: var(--radius-sm); background:
     radial-gradient(120% 140% at 0% 100%, color-mix(in oklab, var(--hero-compare) 9%, transparent), transparent 60%),
     var(--hero-bg);
