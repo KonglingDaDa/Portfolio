@@ -663,6 +663,26 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .jr-ai-sections .is-cancelled { color: var(--quiet); }
 .jr-ai-stale { display: inline-flex; align-items: center; gap: .3rem; color: var(--warning); }
 .jr-ai-dot { display: inline-block; inline-size: .42rem; block-size: .42rem; margin-inline-start: .3rem; vertical-align: .15em; border-radius: 50%; background: var(--violet); box-shadow: 0 0 0 2px color-mix(in oklab, var(--violet) 22%, transparent); }
+/* In-flight diagnosis: a ring with a moving arc, distinct from the static pending-draft dot. */
+.jr-ai-dot.is-diagnosing {
+  inline-size: .6rem; block-size: .6rem; vertical-align: .05em; box-shadow: none;
+  background: conic-gradient(var(--violet) 0 40%, color-mix(in oklab, var(--violet) 22%, transparent) 0);
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+}
+@media (prefers-reduced-motion: no-preference) { .jr-ai-dot.is-diagnosing { animation: jr-spin 1.1s linear infinite; } }
+@media (prefers-reduced-motion: reduce) { .jr-ai-dot.is-diagnosing { animation: jr-spin 4s linear infinite; } }
+@media (forced-colors: active) { .jr-ai-dot.is-diagnosing { forced-color-adjust: none; background: conic-gradient(Highlight 0 40%, Canvas 0); } }
+
+/* prior-day dependency dialog */
+.jr-prior-title { display: flex; align-items: center; gap: .5rem; }
+.jr-prior-title svg { flex: none; color: var(--warning); }
+.jr-prior-list { display: grid; gap: .35rem; }
+.jr-prior-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem; padding: .45rem .75rem; border-radius: var(--radius-sm); background: var(--sunken); font-size: .84rem; }
+.jr-prior-list li b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.jr-prior-list li span { color: var(--muted); }
+.jr-prior-list li[data-running] { background: var(--violet-bg); }
+.jr-prior-list li[data-running] span { color: var(--violet); }
+.jr-prior-text { font-size: .84rem; line-height: 1.65; color: var(--muted); }
 
 /* 02 timeline: filters, key trades, folded routine runs, expanded panel */
 .jr-tl-filters { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .6rem; padding: 0; border: 0; min-inline-size: 0; }

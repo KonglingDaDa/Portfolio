@@ -18,6 +18,8 @@ interface Props {
   revision: number;
   /** Days with unconfirmed AI drafts (violet dot). */
   aiDays?: ReadonlySet<string>;
+  /** Days with an AI diagnosis in flight (animated violet dot). */
+  diagnosingDays?: ReadonlySet<string>;
 }
 
 const SEARCH_MONTHS = 24;
@@ -55,7 +57,7 @@ export async function findTradeDay(workbookId: string, from: string, direction: 
 }
 
 /** Collapsible week strip (Mon–Fri + weekly total) that expands to the full month. */
-export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit, revision, aiDays }: Props) {
+export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit, revision, aiDays, diagnosingDays }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [days, setDays] = useState<Map<string, CalendarDay>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -118,10 +120,16 @@ export function WeekStrip({ workbookId, date, onPick, onJump, jumping, zen, unit
             const outside = day.slice(0, 7) !== date.slice(0, 7) && expanded;
             const active = day === date;
             const tone = cell && cell.trade_count > 0 ? toneClass(cell.net_pnl) : '';
+            const diagnosing = diagnosingDays?.has(day) ?? false;
+            const aiPending = aiDays?.has(day) ?? false;
             return <button key={day} type="button" role="gridcell" aria-selected={active} aria-current={active ? 'date' : undefined}
               className={`jr-day-cell ${tone}${outside ? ' is-outside' : ''}${cell?.grade === 'F' ? ' is-violated' : ''}`}
-              onClick={() => onPick(day)} title={`${day} ${WEEKDAY_CN[weekdayOf(day)]}${aiDays?.has(day) ? ' · 有未确认的 AI 草稿' : ''}`}>
-              <span className="jr-day-top"><span className="jr-day-no">{Number(day.slice(8))}{aiDays?.has(day) && <span className="jr-ai-dot" role="img" aria-label="有未确认的 AI 草稿" />}</span>{cell && cell.grade !== 'NONE' && <GradeSeal grade={cell.grade} />}</span>
+              onClick={() => onPick(day)} title={`${day} ${WEEKDAY_CN[weekdayOf(day)]}${diagnosing ? ' · AI 诊断中' : ''}${aiPending ? ' · 有未确认的 AI 草稿' : ''}`}>
+              <span className="jr-day-top"><span className="jr-day-no">{Number(day.slice(8))}
+                {diagnosing
+                  ? <span className="jr-ai-dot is-diagnosing" data-diagnosing="true" role="img" aria-label="AI 诊断中" />
+                  : aiPending && <span className="jr-ai-dot" role="img" aria-label="有未确认的 AI 草稿" />}
+              </span>{cell && cell.grade !== 'NONE' && <GradeSeal grade={cell.grade} />}</span>
               {cell && cell.trade_count > 0
                 ? <><span className={`jr-day-val ${unit === 'R' ? toneClass(cell.realized_r) : tone}`}>{value(cell.net_pnl, cell.realized_r)}</span><small>{cell.trade_count} 笔</small></>
                 : <small className="jr-muted">—</small>}

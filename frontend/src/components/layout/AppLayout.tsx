@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
 import { DateFieldPopover, MonthFieldPopover } from '../ui/DatePopover';
+import { resumeRemoteDiagnoses, useActiveDiagnosisCount } from '../../features/journal/diagnosisStore';
 import { useAppShell } from './AppShellContext';
 import { CommandPalette } from './CommandPalette';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
@@ -44,6 +45,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const dataWidth = dataPages.has(page) ? 'data' : undefined;
   const visibleWorkbooks = workbooks.filter((book) => !book.is_archived);
   const journalWorkbookId = visibleWorkbooks.find((book) => book.id === workbookId)?.id ?? visibleWorkbooks.find((book) => book.kind === 'LIVE')?.id ?? visibleWorkbooks[0]?.id ?? '';
+  // Journal AI diagnoses outlive the journal page; the sidebar keeps them visible from every page.
+  const activeDiagnosisCount = useActiveDiagnosisCount();
+
+  // After a reload, re-attach to server diagnosis jobs that are still running.
+  useEffect(() => { void resumeRemoteDiagnoses(); }, []);
 
   useEffect(() => {
     if (page === 'journal' && journalWorkbookId && workbookId !== journalWorkbookId) setWorkbookId(journalWorkbookId);
@@ -100,8 +106,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
   function renderLink(item: typeof settingsPage) {
     const Icon = item.icon;
-    return <li key={item.id}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
-      onClick={() => setMenuOpen(false)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a></li>;
+    const aiBadge = item.id === 'journal' && activeDiagnosisCount > 0;
+    return <li key={item.id} className={aiBadge ? 'nav-has-badge' : undefined}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
+      onClick={() => setMenuOpen(false)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a>
+      {aiBadge && <span className="nav-ai-pill" data-testid="nav-journal-ai-running" role="status"
+        title={`复盘日志后台有 ${activeDiagnosisCount} 天 AI 诊断正在进行`}>
+        <i aria-hidden="true" />{activeDiagnosisCount === 1 ? '诊断中' : `${activeDiagnosisCount}天诊断中`}
+      </span>}
+    </li>;
   }
 
   return (

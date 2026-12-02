@@ -194,3 +194,10 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
 .st-extract-card textarea { min-block-size: 5rem; }
 .st-ai-grid { align-items: start; }
 .st-ai-grid > .pf-field { align-content: start; }
+
+/* DeepSeek search reusing the main model key; reasoning effort hint */
+.st-key-reuse { display: flex; align-items: flex-start; gap: .45rem; margin: 0; padding: .55rem .8rem; border-radius: var(--radius-sm); font-size: .8rem; line-height: 1.55; color: var(--violet); background: var(--violet-bg); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--violet) 22%, transparent); }
+.st-key-reuse svg { flex: none; margin-block-start: .18rem; }
+.st-key-reuse-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .12rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 600; color: var(--violet); background: var(--violet-bg); }
+.st-effort-hint { line-height: 1.55; }
+@media (forced-colors: active) { .st-key-reuse, .st-key-reuse-chip { border: 1px solid CanvasText; } }
