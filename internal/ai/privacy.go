@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -131,6 +133,30 @@ func addVerifiedVariants(set map[string]bool, d decimal.Decimal) {
 	}
 }
 
+// narrativeNumberError contains only schema paths and units, never model prose or values.
+// Unwrap preserves the existing HTTP error contract.
+type narrativeNumberError struct {
+	Path string
+	Unit string
+}
+
+func (e *narrativeNumberError) Error() string { return e.Unwrap().Error() }
+func (e *narrativeNumberError) Unwrap() error {
+	return upstream("模型引用了无法从账本核实的金额或 R 倍数，请重新生成")
+}
+
+func narrativePathKey(key string) string {
+	if allowedTopDiagnosisKeys[key] || allowedTradeDraftKeys[key] {
+		return key
+	}
+	switch key {
+	case "title", "detail", "comment", "category", "action", "question", "text", "note":
+		return key
+	default:
+		return "*"
+	}
+}
+
 // verifyNarrativeNumbers checks currency and R claims against typed evidence.
 // It never treats another model response or prose as numeric evidence.
 func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, error) {
@@ -179,12 +205,17 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 		k = strings.ToLower(k)
 		return k == "id" || k == "run_id" || k == "job_id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids")
 	}
-	var walk func(any, string) (any, error)
-	walk = func(x any, key string) (any, error) {
+	var walk func(any, string, string) (any, error)
+	walk = func(x any, key, path string) (any, error) {
 		switch v := x.(type) {
 		case map[string]any:
-			for k, a := range v {
-				n, e := walk(a, k)
+			keys := make([]string, 0, len(v))
+			for k := range v {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				n, e := walk(v[k], k, path+"."+narrativePathKey(k))
 				if e != nil {
 					return nil, e
 				}
@@ -192,7 +223,7 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 			}
 		case []any:
 			for i, a := range v {
-				n, e := walk(a, key)
+				n, e := walk(a, key, fmt.Sprintf("%s[%d]", path, i))
 				if e != nil {
 					return nil, e
 				}
@@ -202,7 +233,7 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 			if isIdentifierKey(key) && !currencyText.MatchString(v) && !strings.Contains(v, "$") {
 				return v, nil
 			}
-			var invalid bool
+			invalidUnit := ""
 			v = currencyText.ReplaceAllStringFunc(v, func(token string) string {
 				if zen {
 					return "[金额已隐藏]"
@@ -210,7 +241,7 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 				n := strings.ReplaceAll(currencyNumber.FindString(token), ",", "")
 				d, e := decimal.NewFromString(strings.TrimSpace(n))
 				if e != nil || !money[d.String()] {
-					invalid = true
+					invalidUnit = "currency"
 					return token
 				}
 				sign := ""
@@ -231,17 +262,17 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 				n := strings.TrimSpace(strings.TrimRight(token, "Rr"))
 				d, e := decimal.NewFromString(n)
 				if e != nil || !rs[d.String()] {
-					invalid = true
+					invalidUnit = "R"
 				}
 			}
-			if invalid {
-				return nil, upstream("模型引用了无法从账本核实的金额或 R 倍数，请重新生成")
+			if invalidUnit != "" {
+				return nil, &narrativeNumberError{Path: path, Unit: invalidUnit}
 			}
 			return v, nil
 		}
 		return x, nil
 	}
-	checked, err := walk(out, "")
+	checked, err := walk(out, "", "$")
 	if err != nil {
 		return nil, err
 	}
