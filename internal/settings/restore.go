@@ -22,6 +22,7 @@ import (
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
+	"portfolio/internal/updater"
 )
 
 // Parents first when inserting; children first when deleting. Check the live
@@ -305,6 +306,9 @@ func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info
 	if err := checkSnapshotIntegrity(ctx, src); err != nil {
 		return nil, err
 	}
+	if _, err := updater.ReadConfig(ctx, src); err != nil {
+		return nil, badSnapshot("invalid update configuration")
+	}
 	var prefs c.AppPrefs
 	if readSettings(ctx, src, &prefs, prefKeys...) != nil || (prefs.Unit != c.UnitR && prefs.Unit != c.UnitUSD) || (prefs.Theme != c.ThemeDark && prefs.Theme != c.ThemeLight) {
 		return nil, badSnapshot("invalid application preferences")
@@ -479,5 +483,8 @@ func replaceLedgerRows(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("restore %s: %w", table, err)
 		}
 	}
-	return sanitizeAIConfig(ctx, tx)
+	if err := sanitizeAIConfig(ctx, tx); err != nil {
+		return err
+	}
+	return sanitizeUpdateConfig(ctx, tx, true)
 }

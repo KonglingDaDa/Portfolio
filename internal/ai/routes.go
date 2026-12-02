@@ -37,6 +37,11 @@ func WithHistoryContext(fn HistoryContextFunc) Option { return func(s *service) 
 func WithMacroEvents(fn MacroEventsFunc) Option       { return func(s *service) { s.macro = fn } }
 func WithPrompt(fn PromptFunc) Option                 { return func(s *service) { s.prompt = fn } }
 
+// WithJobActivity exposes this router's registry without global cross-ledger state.
+func WithJobActivity(receive func(func() bool)) Option {
+	return func(s *service) { receive(s.jobs.hasActiveJobs) }
+}
+
 type service struct {
 	database    *sql.DB
 	stateDir    string

@@ -1,7 +1,8 @@
 SHELL := /bin/bash
 GO ?= go
 APP := ./cmd/portfolio
-GO_BUILD := $(GO) build -trimpath
+VERSION ?= v0.1.0
+GO_BUILD := $(GO) build -trimpath -ldflags "-X portfolio/internal/buildinfo.Version=$(VERSION)"
 MAC_ARCHES := arm64 amd64
 WINDOWS_ARCHES := amd64 arm64
 ADDR ?= 127.0.0.1:8791
@@ -41,10 +42,14 @@ build-windows: build-web
 	$(MAKE) windows-binaries
 
 windows-binaries:
-	GO="$(GO)" ./cmd/portfolio/build-desktop.sh windows $(WINDOWS_ARCHES)
+	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh windows $(WINDOWS_ARCHES)
 
 build-macos: build-web
 	$(MAKE) macos-bundles
 
 macos-bundles:
-	GO="$(GO)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
+	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
+
+.PHONY: release-package
+release-package:
+	$(GO) run ./cmd/portfolio-release package --version "$(VERSION)"

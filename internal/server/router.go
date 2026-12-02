@@ -29,6 +29,7 @@ import (
 	"portfolio/internal/memory"
 	"portfolio/internal/settings"
 	"portfolio/internal/stocks"
+	"portfolio/internal/updater"
 	"portfolio/internal/webdist"
 )
 
@@ -42,6 +43,10 @@ func NewRouter(database *sql.DB, stateDir string) http.Handler {
 }
 
 func NewRouterWithCleanup(database *sql.DB, stateDir string) (http.Handler, func() error, error) {
+	return NewRouterWithUpdater(database, stateDir, updater.Options{})
+}
+
+func NewRouterWithUpdater(database *sql.DB, stateDir string, options updater.Options, extra ...updater.Option) (http.Handler, func() error, error) {
 	api := http.NewServeMux()
 	memEngine, err := memory.RegisterRoutes(
 		api,
@@ -57,14 +62,23 @@ func NewRouterWithCleanup(database *sql.DB, stateDir string) (http.Handler, func
 	if err != nil {
 		return nil, nil, err
 	}
-	return newBaseRouterWithMux(api, database, stateDir, memEngine), memEngine.Close, nil
+	var activeJobs func() bool
+	base := newBaseRouterWithMux(api, database, stateDir, memEngine, ai.WithJobActivity(func(fn func() bool) { activeJobs = fn }))
+	options.HasActiveJobs = activeJobs
+	updates, err := updater.New(database, stateDir, options, extra...)
+	if err != nil {
+		return nil, nil, errors.Join(err, memEngine.Close())
+	}
+	updates.RegisterRoutes(api)
+	updates.Start()
+	return updates.Middleware(base), func() error { return errors.Join(updates.Close(), memEngine.Close()) }, nil
 }
 
 func newBaseRouter(database *sql.DB, stateDir string, memEngine *memory.Engine) http.Handler {
 	return newBaseRouterWithMux(http.NewServeMux(), database, stateDir, memEngine)
 }
 
-func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string, memEngine *memory.Engine) http.Handler {
+func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string, memEngine *memory.Engine, aiOptions ...ai.Option) http.Handler {
 	api.HandleFunc("GET "+c.APIPrefix+"/health", func(w http.ResponseWriter, r *http.Request) {
 		if err := database.PingContext(r.Context()); err != nil {
 			c.InternalError(w, r, err)
@@ -131,10 +145,7 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 		journal.WithMacroProvider(macroMapper),
 		journal.WithOnReviewSaved(onReviewSaved),
 	)
-	ai.RegisterRoutesWithOptions(
-		api,
-		database,
-		stateDir,
+	aiOptions = append(aiOptions,
 		ai.WithDayEvidenceHasher(func(ctx context.Context, db *sql.DB, wb, day string) (string, error) {
 			trades, err := journal.ReadTrades(ctx, db, wb, day, nil, true)
 			if err != nil {
@@ -156,6 +167,7 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 			return enrichDiagnosisPrompt(pc), nil
 		}),
 	)
+	ai.RegisterRoutesWithOptions(api, database, stateDir, aiOptions...)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api", apiHandler(api))

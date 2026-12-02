@@ -13,10 +13,11 @@ import (
 )
 
 type diagnosisResult struct {
-	status   c.DayDiagnosisSectionStatus
-	done     chan struct{}
-	response c.DiagnoseDayResponse
-	err      error
+	status    c.DayDiagnosisSectionStatus
+	done      chan struct{}
+	response  c.DiagnoseDayResponse
+	err       error
+	executing bool // remains true while a cancelled worker is still unwinding
 }
 
 // Each pointer is one execution generation. ctx, cancel and done are immutable
@@ -37,6 +38,7 @@ type jobRegistry struct {
 	mu           sync.Mutex
 	jobs         map[string]*diagnosisJob
 	cancelledIDs map[string]time.Time
+	executing    int
 }
 
 func newJobRegistry() *jobRegistry {
@@ -124,7 +126,8 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 	if result := job.sections[section]; result != nil && result.status.State == c.DiagnosisJobPending {
 		return job, result, false
 	}
-	result := &diagnosisResult{status: c.DayDiagnosisSectionStatus{Section: section, State: c.DiagnosisJobPending, UpdatedAt: now}, done: make(chan struct{})}
+	result := &diagnosisResult{status: c.DayDiagnosisSectionStatus{Section: section, State: c.DiagnosisJobPending, UpdatedAt: now}, done: make(chan struct{}), executing: true}
+	r.executing++
 	job.sections[section] = result
 	job.metadata.UpdatedAt = now
 	return job, result, true
@@ -149,6 +152,10 @@ func safeJobError(err error) (int, c.ErrorCode, string) {
 func (r *jobRegistry) finish(job *diagnosisJob, result *diagnosisResult, response c.DiagnoseDayResponse, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if result.executing {
+		result.executing = false
+		r.executing--
+	}
 	if result.status.State != c.DiagnosisJobPending {
 		return
 	}

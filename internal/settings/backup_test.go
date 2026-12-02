@@ -456,6 +456,45 @@ func TestPortableBackupScrubsNestedSecretsOnExportAndRestore(t *testing.T) {
 	}
 }
 
+func TestUpdateConfigBackupIsolationAndRestoreConsent(t *testing.T) {
+	dir, source, from := testLedger(t)
+	config := `{"repo_url":"https://github.com/KonglingDaDa/Portfolio","check_interval_hours":6,"auto_download":true,"auto_apply_idle":true}`
+	execSQL(t, source, `INSERT INTO app_settings(key,value_json) VALUES('update_config',?)`, config)
+	secret := "private-update-token-fixture"
+	if err := os.WriteFile(filepath.Join(dir, ".update-token"), []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := unzip(t, download(t, from))
+	for name, data := range files {
+		if strings.Contains(name, "token") || bytes.Contains(data, []byte(secret)) {
+			t.Fatal("backup leaked update token")
+		}
+	}
+	targetDir, target, to := testLedger(t)
+	if err := os.WriteFile(filepath.Join(targetDir, ".update-token"), []byte("keep-local-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	upload(t, to, "/settings/backup/restore", "update.zip", rezip(t, files), 200)
+	var automatic bool
+	var hours int
+	if err := target.QueryRow(`SELECT json_extract(value_json,'$.auto_apply_idle'),json_extract(value_json,'$.check_interval_hours') FROM app_settings WHERE key='update_config'`).Scan(&automatic, &hours); err != nil || automatic || hours != 6 {
+		t.Fatal("restore granted restart permission", automatic, hours, err)
+	}
+	local, err := os.ReadFile(filepath.Join(targetDir, ".update-token"))
+	if err != nil || string(local) != "keep-local-token" {
+		t.Fatal("restore touched local credential", err)
+	}
+	for _, bad := range []string{
+		`{"repo_url":"http://127.0.0.1:1234","check_interval_hours":3}`,
+		`{"repo_url":"https://github.com/a/b","check_interval_hours":2}`,
+		`{"repo_url":"https://github.com/a/b","check_interval_hours":3,"token":"hidden"}`,
+	} {
+		alterSnapshot(t, files, `UPDATE app_settings SET value_json='`+bad+`' WHERE key='update_config'`)
+		rehashManifest(t, files)
+		upload(t, to, "/settings/backup/restore", "bad-update.zip", rezip(t, files), 400)
+	}
+}
+
 func testPNG(t *testing.T, r uint8) []byte {
 	t.Helper()
 	var out bytes.Buffer

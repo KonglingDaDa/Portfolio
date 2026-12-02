@@ -22,6 +22,7 @@ import (
 	"portfolio/internal/attachments"
 	c "portfolio/internal/contracts"
 	"portfolio/internal/db"
+	"portfolio/internal/updater"
 )
 
 const (
@@ -119,6 +120,9 @@ func prepareSnapshot(ctx context.Context, ledger string) (_ []backupAttachment, 
 	if err := sanitizeAIConfig(ctx, database); err != nil {
 		return nil, err
 	}
+	if err := sanitizeUpdateConfig(ctx, database, false); err != nil {
+		return nil, err
+	}
 	// Rebuild pages so removed secrets cannot survive in free cells/pages.
 	if _, err := database.ExecContext(ctx, "VACUUM"); err != nil {
 		return nil, err
@@ -151,6 +155,34 @@ func sanitizeAIConfig(ctx context.Context, q interface {
 		return err
 	}
 	_, err = q.ExecContext(ctx, "UPDATE app_settings SET value_json=? WHERE key='ai_config'", string(clean))
+	return err
+}
+
+// Portable update settings never include machine-local credentials. Restore
+// always clears the opt-in permission to restart the application automatically.
+func sanitizeUpdateConfig(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, restore bool) error {
+	var raw string
+	if err := q.QueryRowContext(ctx, "SELECT value_json FROM app_settings WHERE key='update_config'").Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	cfg, err := updater.DecodePortableConfig([]byte(raw))
+	if err != nil {
+		return err
+	}
+	if restore {
+		cfg.AutoApplyIdle = false
+	}
+	clean, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, "UPDATE app_settings SET value_json=? WHERE key='update_config'", string(clean))
 	return err
 }
 
