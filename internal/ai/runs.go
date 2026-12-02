@@ -93,16 +93,23 @@ func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input [
 	}
 	ev["pattern_cards"] = cards
 	hits := 0
+	retrievalMode := "SQL_TRENDS"
 	if s.history != nil {
 		bundle, err := s.history(ctx, in)
 		if err != nil {
 			return nil, 0, nil, err
 		}
 		hits = bundle.MemoryHitCount
+		if bundle.RetrievalMode != "" {
+			retrievalMode = bundle.RetrievalMode
+		} else if hits > 0 {
+			retrievalMode = "HISTORY_CONTEXT"
+		}
 		ev["memory"] = bundle.Payload
 		ev["coach_context"] = bundle.CoachContext
 		ev["history_metadata"] = map[string]any{"retrieval_mode": bundle.RetrievalMode, "jev_used": bundle.JevUsed, "jev_degraded_reason": bundle.JevDegradedReason}
 	}
+	observeStream(ctx, c.AIStreamKindTool, fmt.Sprintf("检索本地记忆库与近 20 日纪律趋势（%s，命中 %d 条）…\n", retrievalMode, hits))
 	if s.macro != nil {
 		events, err := s.macro(ctx, in.TradingDay)
 		if err != nil {
@@ -125,6 +132,7 @@ func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input [
 		if err != nil {
 			return nil, 0, nil, err
 		}
+		observeStream(ctx, c.AIStreamKindTool, fmt.Sprintf("调用 %s 受控白名单联网搜索（返回 %d 条收盘前资料）…\n", p.Search.Provider, len(sources)))
 		ev["external_sources"] = sources
 	}
 	ev["section"] = in.Section
