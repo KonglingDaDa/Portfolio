@@ -134,14 +134,14 @@ func parsePublished(raw string) (time.Time, bool) {
 	}
 	return time.Time{}, false
 }
-func (s service) search(ctx context.Context, e endpointConfig, query, day string) ([]c.ExternalContextItem, error) {
+func (s service) search(ctx context.Context, e endpointConfig, query, day string, main ...provider) ([]c.ExternalContextItem, error) {
 	cutoff, err := TradingDayCutoff(day)
 	if err != nil {
 		return nil, err
 	}
-	return s.searchBefore(ctx, e, query, cutoff)
+	return s.searchBefore(ctx, e, query, cutoff, main...)
 }
-func (s service) searchBefore(ctx context.Context, e endpointConfig, query string, cutoff time.Time) ([]c.ExternalContextItem, error) {
+func (s service) searchBefore(ctx context.Context, e endpointConfig, query string, cutoff time.Time, main ...provider) ([]c.ExternalContextItem, error) {
 	query, _, err := s.privateInput(ctx, query)
 	if err != nil {
 		return nil, err
@@ -149,25 +149,14 @@ func (s service) searchBefore(ctx context.Context, e endpointConfig, query strin
 	if _, err := validateProviderURL(e.BaseURL); err != nil {
 		return nil, unavailable("搜索服务 URL 无效")
 	}
-	key, err := e.provider("SEARCH").apiKey(s.stateDir)
-	if err != nil {
+	p := provider{storedConfig: storedConfig{Search: e}}
+	if len(main) > 0 {
+		p = main[0]
+		p.Search = e
+	}
+	key, _, err := p.resolveSearchKey(s.stateDir)
+	if err != nil || (e.Provider == "DEEPSEEK" && key == "") {
 		return nil, unavailable("搜索密钥不可用")
-	}
-	body := map[string]any{}
-	endpoint := strings.TrimRight(e.BaseURL, "/") + "/search"
-	switch e.Provider {
-	case "EXA":
-		body = map[string]any{"query": query, "numResults": 8, "endPublishedDate": cutoff.UTC().Format(time.RFC3339), "includeDomains": e.AllowDomains, "contents": map[string]any{"text": map[string]any{"maxCharacters": 4000}}}
-	case "TAVILY":
-		body = map[string]any{"query": query, "max_results": 8, "end_date": cutoff.In(time.UTC).Format(time.DateOnly), "include_domains": e.AllowDomains, "include_raw_content": false}
-	case "PERPLEXITY":
-		body = map[string]any{"query": query, "max_results": 8, "search_domain_filter": e.AllowDomains, "search_before_date_filter": cutoff.UTC().Format("01/02/2006")}
-	default:
-		return nil, unavailable("搜索服务 provider 无效")
-	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -181,8 +170,45 @@ func (s service) searchBefore(ctx context.Context, e endpointConfig, query strin
 	if err != nil {
 		return nil, err
 	}
-	body["query"] = query
-	raw, err = json.Marshal(body)
+	if e.Provider == "DEEPSEEK" {
+		queries, err := deepSeekQueries(query, cutoff, e.AllowDomains)
+		if err != nil {
+			return nil, err
+		}
+		endpoint := strings.TrimSuffix(strings.TrimRight(e.BaseURL, "/"), "/v1") + "/v1/tools/search"
+		out := []c.ExternalContextItem{}
+		seen := map[string]bool{}
+		for _, q := range queries {
+			items, err := s.searchRequest(ctx, e, key, endpoint, map[string]any{"query": q, "count": 20, "need_content": true}, cutoff)
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				if !seen[item.URL] {
+					seen[item.URL] = true
+					out = append(out, item)
+				}
+			}
+		}
+		return out, nil
+	}
+	body := map[string]any{}
+	endpoint := strings.TrimRight(e.BaseURL, "/") + "/search"
+	switch e.Provider {
+	case "EXA":
+		body = map[string]any{"query": query, "numResults": 8, "endPublishedDate": cutoff.UTC().Format(time.RFC3339), "includeDomains": e.AllowDomains, "contents": map[string]any{"text": map[string]any{"maxCharacters": 4000}}}
+	case "TAVILY":
+		body = map[string]any{"query": query, "max_results": 8, "end_date": cutoff.In(time.UTC).Format(time.DateOnly), "include_domains": e.AllowDomains, "include_raw_content": false}
+	case "PERPLEXITY":
+		body = map[string]any{"query": query, "max_results": 8, "search_domain_filter": e.AllowDomains, "search_before_date_filter": cutoff.UTC().Format("01/02/2006")}
+	default:
+		return nil, unavailable("搜索服务 provider 无效")
+	}
+	return s.searchRequest(ctx, e, key, endpoint, body, cutoff)
+}
+
+func (s service) searchRequest(ctx context.Context, e endpointConfig, key, endpoint string, body map[string]any, cutoff time.Time) ([]c.ExternalContextItem, error) {
+	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
@@ -205,16 +231,19 @@ func (s service) searchBefore(ctx context.Context, e endpointConfig, query strin
 		return nil, upstream(fmt.Sprintf("搜索服务返回 HTTP %d", res.StatusCode))
 	}
 	raw, err = io.ReadAll(io.LimitReader(res.Body, replyLimit+1))
-	if err != nil || len(raw) > replyLimit {
+	if err != nil {
+		return nil, gatewayTransportError(err)
+	}
+	if len(raw) > replyLimit {
 		return nil, upstream("搜索响应无效或过大")
 	}
 	var data struct {
 		Results []struct {
-			Title, URL, Text, Content, Snippet string
-			PublishedDate                      string `json:"publishedDate"`
-			PublishedAt                        string `json:"published_at"`
-			Date                               string `json:"date"`
-			PublishedDateSnake                 string `json:"published_date"`
+			Title, URL, Text, Content, Summary, Snippet string
+			PublishedDate                               string `json:"publishedDate"`
+			PublishedAt                                 string `json:"published_at"`
+			Date                                        string `json:"date"`
+			PublishedDateSnake                          string `json:"published_date"`
 		} `json:"results"`
 	}
 	if json.Unmarshal(raw, &data) != nil {
@@ -236,9 +265,12 @@ func (s service) searchBefore(ctx context.Context, e endpointConfig, query strin
 		if !ok || published.After(cutoff) || !allowedHost(item.URL, e.AllowDomains) {
 			continue
 		}
-		content := item.Text
+		content := item.Content
 		if content == "" {
-			content = item.Content
+			content = item.Summary
+		}
+		if content == "" {
+			content = item.Text
 		}
 		if content == "" {
 			content = item.Snippet

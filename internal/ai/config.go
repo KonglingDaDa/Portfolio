@@ -39,13 +39,14 @@ type endpointConfig struct {
 	AllowDomains []string `json:"allow_domains,omitempty"`
 }
 type storedConfig struct {
-	BaseURL   string         `json:"base_url"`
-	Model     string         `json:"model"`
-	SealedKey string         `json:"sealed_api_key,omitempty"`
-	MaxTokens int            `json:"max_tokens"`
-	Jev       endpointConfig `json:"jev"`
-	Embedding endpointConfig `json:"embedding"`
-	Search    endpointConfig `json:"search"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	BaseURL         string         `json:"base_url"`
+	Model           string         `json:"model"`
+	SealedKey       string         `json:"sealed_api_key,omitempty"`
+	MaxTokens       int            `json:"max_tokens"`
+	Jev             endpointConfig `json:"jev"`
+	Embedding       endpointConfig `json:"embedding"`
+	Search          endpointConfig `json:"search"`
 }
 type provider struct {
 	storedConfig
@@ -74,6 +75,9 @@ func loadProvider(ctx context.Context, q configReader) (p provider, err error) {
 	if p.BaseURL == "" {
 		p.BaseURL = defaultBaseURL
 	}
+	if p.ReasoningEffort == "" {
+		p.ReasoningEffort = "low"
+	}
 	if p.MaxTokens == 0 {
 		p.MaxTokens = 8192
 	}
@@ -87,7 +91,7 @@ func loadProvider(ctx context.Context, q configReader) (p provider, err error) {
 		p.Search.Provider = "EXA"
 	}
 	if p.Search.BaseURL == "" {
-		p.Search.BaseURL = "https://api.exa.ai"
+		p.Search.BaseURL = searchBaseURLs[p.Search.Provider]
 	}
 	if p.Search.AllowDomains == nil {
 		p.Search.AllowDomains = append([]string(nil), defaultDomains...)
@@ -124,9 +128,18 @@ func (p provider) public(stateDir string) c.AIConfig {
 	hasKey := p.SealedKey != "" || p.envKey != ""
 	key, err := p.apiKey(stateDir)
 	public := c.AIConfig{BaseURL: p.BaseURL, Model: p.Model, HasAPIKey: hasKey, Configured: p.Model != "" && urlErr == nil && err == nil, MaxTokens: p.MaxTokens}
+	public.ReasoningEffort = c.ReasoningEffort(p.ReasoningEffort)
 	public.Jev = p.Jev.public(stateDir, "JEV")
 	public.Embedding = p.Embedding.public(stateDir, "EMBEDDING")
 	public.Search = c.AISearchConfig{AISubEndpointConfig: p.Search.public(stateDir, "SEARCH"), Provider: p.Search.Provider, AllowDomains: p.Search.AllowDomains}
+	searchKey, reusesMain, keyErr := p.resolveSearchKey(stateDir)
+	_, searchURLErr := validateProviderURL(p.Search.BaseURL)
+	public.Search.ReusesMainKey = reusesMain
+	public.Search.Configured = searchURLErr == nil && keyErr == nil && (p.Search.Provider != "DEEPSEEK" || searchKey != "")
+	if reusesMain && keyErr == nil {
+		public.Search.HasAPIKey = true
+		public.Search.APIKeyPreview = "••••"
+	}
 	if hasKey {
 		public.APIKeyPreview = "••••"
 		// Never echo any part of short keys.
@@ -135,6 +148,24 @@ func (p provider) public(stateDir string) c.AIConfig {
 		}
 	}
 	return public
+}
+
+var searchBaseURLs = map[string]string{"DEEPSEEK": "https://api.deepseek.com", "EXA": "https://api.exa.ai", "TAVILY": "https://api.tavily.com", "PERPLEXITY": "https://api.perplexity.ai"}
+
+func (p provider) resolveSearchKey(stateDir string) (string, bool, error) {
+	if p.Search.SealedKey != "" {
+		key, err := p.Search.provider("SEARCH").apiKey(stateDir)
+		return key, false, err
+	}
+	u, err := validateProviderURL(p.BaseURL)
+	if err == nil && p.Search.Provider == "DEEPSEEK" && (p.SealedKey != "" || p.envKey != "") {
+		host := strings.ToLower(u.Hostname())
+		if host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com") {
+			key, err := p.apiKey(stateDir)
+			return key, true, err
+		}
+	}
+	return "", false, nil
 }
 
 func (p provider) apiKey(dir string) (string, error) {
@@ -273,7 +304,7 @@ func (s service) putConfig(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "Expected a JSON AI configuration")
 		return
 	}
-	if in.BaseURL == "" && in.Model == "" && (in.MaxTokens != nil || in.Jev != nil || in.Embedding != nil || in.Search != nil) {
+	if in.BaseURL == "" && in.Model == "" && (in.MaxTokens != nil || in.ReasoningEffort != nil || in.Jev != nil || in.Embedding != nil || in.Search != nil) {
 		old, err := loadProvider(r.Context(), s.database)
 		if err != nil {
 			c.InternalError(w, r, err)
@@ -370,9 +401,16 @@ func (s service) saveConfigInput(ctx context.Context, in c.AIConfigInput, key st
 	out = old
 	out.envKey = ""
 	out.BaseURL, out.Model, out.SealedKey = baseURL, model, sealed
+	if in.ReasoningEffort != nil {
+		effort := strings.ToLower(strings.TrimSpace(string(*in.ReasoningEffort)))
+		if effort != "low" && effort != "high" && effort != "none" {
+			return out, &configInputError{"reasoning_effort 必须为 low、high 或 none"}
+		}
+		out.ReasoningEffort = effort
+	}
 	if in.MaxTokens != nil {
-		if *in.MaxTokens < 512 || *in.MaxTokens > 32768 {
-			return out, &configInputError{"max_tokens 必须为 512..32768"}
+		if *in.MaxTokens < 512 || *in.MaxTokens > 131072 {
+			return out, &configInputError{"max_tokens 必须为 512..131072"}
 		}
 		out.MaxTokens = *in.MaxTokens
 	}
@@ -385,14 +423,14 @@ func (s service) saveConfigInput(ctx context.Context, in c.AIConfigInput, key st
 	if in.Search != nil {
 		if in.Search.Provider != nil {
 			providerName := strings.ToUpper(*in.Search.Provider)
-			if providerName != "EXA" && providerName != "TAVILY" && providerName != "PERPLEXITY" {
+			if _, ok := searchBaseURLs[providerName]; !ok {
 				return out, &configInputError{"搜索 provider 无效"}
 			}
 			if providerName != out.Search.Provider && in.Search.BaseURL == nil {
 				if out.Search.SealedKey != "" && in.Search.APIKey == nil && (in.Search.ClearAPIKey == nil || !*in.Search.ClearAPIKey) {
 					return out, errSavedKey
 				}
-				base := map[string]string{"EXA": "https://api.exa.ai", "TAVILY": "https://api.tavily.com", "PERPLEXITY": "https://api.perplexity.ai"}[providerName]
+				base := searchBaseURLs[providerName]
 				in.Search.BaseURL = &base
 			}
 			out.Search.Provider = providerName

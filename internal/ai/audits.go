@@ -142,7 +142,7 @@ func (s service) auditSearch(ctx context.Context, to *string, query string) ([]c
 	if !p.Search.Enabled {
 		return nil, unavailable("联网搜索未启用")
 	}
-	return s.search(ctx, p.Search, query, day)
+	return s.search(ctx, p.Search, query, day, p)
 }
 func (s service) auditStocks(w http.ResponseWriter, r *http.Request) {
 	var in c.StockAuditRequest

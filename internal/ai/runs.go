@@ -121,7 +121,7 @@ func (s service) enrichDay(ctx context.Context, in c.DiagnoseDayRequest, input [
 		if !p.Search.Enabled {
 			return nil, 0, nil, unavailable("联网搜索未启用")
 		}
-		sources, err = s.search(ctx, p.Search, "market events "+in.TradingDay, in.TradingDay)
+		sources, err = s.search(ctx, p.Search, "market events "+in.TradingDay, in.TradingDay, p)
 		if err != nil {
 			return nil, 0, nil, err
 		}
