@@ -23,6 +23,12 @@ type diagnosisJob struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	sections map[c.DiagnoseSection]*diagnosisResult
+	// Stream state shares the registry mutex with the job lifecycle.
+	seq         int64
+	replay      []c.AIStreamEvent
+	replayBytes int
+	subscribers map[chan c.AIStreamEvent]struct{}
+	done        chan struct{}
 }
 type jobRegistry struct {
 	mu   sync.Mutex
@@ -47,6 +53,8 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 	if job == nil || !job.metadata.Active {
 		ctx, cancel := context.WithTimeout(context.Background(), gatewayTimeout)
 		job = &diagnosisJob{metadata: c.DayDiagnosisJob{WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}, ctx: ctx, cancel: cancel, sections: make(map[c.DiagnoseSection]*diagnosisResult)}
+		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
+		job.done = make(chan struct{})
 		r.jobs[key] = job
 		go func() { <-ctx.Done(); r.stop(job, ctx.Err()) }()
 	}
@@ -91,7 +99,7 @@ func (r *jobRegistry) finish(job *diagnosisJob, result *diagnosisResult, respons
 			return
 		}
 	}
-	job.metadata.Active = false
+	r.closeStreamLocked(job)
 	job.cancel()
 	r.prune(time.Now().UTC())
 }
@@ -126,7 +134,7 @@ func (r *jobRegistry) stopLocked(job *diagnosisJob, err error) bool {
 			r.finishSection(result, c.DiagnoseDayResponse{}, err)
 		}
 	}
-	job.metadata.Active = false
+	r.closeStreamLocked(job)
 	job.metadata.UpdatedAt = time.Now().UTC()
 	r.prune(job.metadata.UpdatedAt)
 	return true

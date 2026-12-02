@@ -60,6 +60,7 @@ func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, stateDir st
 	for _, opt := range opts {
 		opt(&a)
 	}
+	mux.HandleFunc("GET "+c.APIPrefix+"/ai/diagnose-day/stream", a.streamDiagnosisDay)
 	mux.HandleFunc("GET "+c.APIPrefix+"/ai/diagnose-day/jobs", a.listDiagnosisJobs)
 	mux.HandleFunc("POST "+c.APIPrefix+"/ai/diagnose-day/cancel", a.cancelDiagnosisDay)
 	for path, handler := range map[string]http.HandlerFunc{

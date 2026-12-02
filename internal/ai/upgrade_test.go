@@ -116,7 +116,7 @@ func TestReasoningFailureMessages(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": tt.finish, "message": map[string]any{"content": tt.content, "reasoning_content": tt.reasoning}}}})
-			_, err := readCompletion(strings.NewReader(string(raw)))
+			_, err := readCompletion(context.Background(), strings.NewReader(string(raw)))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v want %s", err, tt.want)
 			}

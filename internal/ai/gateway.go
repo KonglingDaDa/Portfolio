@@ -239,9 +239,9 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 			}
 		}
 		if strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
-			return readStreamCompletion(res.Body)
+			return readStreamCompletion(ctx, res.Body)
 		}
-		return readCompletion(res.Body)
+		return readCompletion(ctx, res.Body)
 	}
 	return "", upstream("AI 请求失败")
 }
@@ -257,7 +257,7 @@ func gatewayTransportError(err error) error {
 	return upstream("Could not reach the configured AI endpoint")
 }
 
-func readCompletion(body io.Reader) (string, error) {
+func readCompletion(ctx context.Context, body io.Reader) (string, error) {
 	payload, err := io.ReadAll(io.LimitReader(body, replyLimit+1))
 	if err != nil {
 		return "", gatewayTransportError(err)
@@ -276,6 +276,8 @@ func readCompletion(body io.Reader) (string, error) {
 		return "", upstream("AI provider returned an invalid completion response")
 	}
 	choice := envelope.Choices[0]
+	observeStream(ctx, c.AIStreamKindThinking, choice.Message.ReasoningContent)
+	observeStream(ctx, c.AIStreamKindContent, choice.Message.Content)
 	return completionContent(choice.Message.Content, choice.Message.ReasoningContent, choice.Message.Refusal, choice.FinishReason)
 }
 

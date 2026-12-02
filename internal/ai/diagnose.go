@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -109,7 +110,9 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			started := time.Now()
 			slog.Info("AI diagnosis started", "workbook_id", in.WorkbookID, "trading_day", in.TradingDay, "section", section, "status", "PENDING")
-			out, err := s.runDayDiagnosis(job.ctx, *in, section)
+			observer, flush := s.diagnosisObserver(job, section)
+			out, err := s.runDayDiagnosis(withStreamObserver(job.ctx, observer), *in, section)
+			flush()
 			s.jobs.finish(job, result, out, err)
 			err = result.err // Report the registry's terminal state, including cancellation races.
 			if err != nil {
@@ -140,6 +143,7 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 	if err != nil {
 		return out, err
 	}
+	observeStream(jobCtx, c.AIStreamKindTool, "读取当日成交与风控红线证据…\n")
 	input, ids, err := s.diagnosisInput(jobCtx, in)
 	switch {
 	case errors.Is(err, errMissingWorkbook), errors.Is(err, errEmptyDay):
@@ -172,6 +176,7 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 	}
 	judgment, jevUsed, degraded := s.tradeTagJudgments(jobCtx, taggingInput.Trades)
 	if jevUsed {
+		observeStream(jobCtx, c.AIStreamKindTool, fmt.Sprintf("调用 TypeSafe Jev 完成 %d 笔交易闭合词库预判…\n", len(taggingInput.Trades)))
 		var enriched map[string]any
 		if err = json.Unmarshal(input, &enriched); err != nil {
 			return out, err
@@ -189,6 +194,7 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 			return out, err
 		}
 	}
+	observeStream(jobCtx, c.AIStreamKindTool, fmt.Sprintf("连接 %s 流式推理中…\n", p.Model))
 	content, err := s.complete(jobCtx, p, prompt, string(input), true, 0)
 	if err != nil {
 		return out, err

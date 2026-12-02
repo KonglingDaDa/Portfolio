@@ -1,0 +1,193 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	c "portfolio/internal/contracts"
+)
+
+const (
+	diagnosisReplayEvents = 160
+	diagnosisReplayBytes  = 24 << 10
+	diagnosisStreamChunk  = 2048
+)
+
+// publish never writes to a client. A stalled subscriber loses its oldest
+// queued event, independently of other subscribers and the inference request.
+func (r *jobRegistry) publish(job *diagnosisJob, section c.DiagnoseSection, kind c.AIStreamKind, delta string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !job.metadata.Active {
+		return
+	}
+	for delta != "" {
+		n := min(len(delta), diagnosisStreamChunk)
+		for n < len(delta) && !utf8.RuneStart(delta[n]) {
+			n--
+		}
+		if n == 0 { // Invalid provider UTF-8 must not prevent forward progress.
+			n = 1
+		}
+		job.seq++
+		event := c.AIStreamEvent{Seq: job.seq, Section: section, Kind: kind, Delta: strings.Clone(delta[:n]), OccurredAt: time.Now().UTC()}
+		delta = delta[n:]
+		raw, _ := json.Marshal(event)
+		for len(job.replay) > 0 && (len(job.replay) >= diagnosisReplayEvents || job.replayBytes+len(raw) > diagnosisReplayBytes) {
+			old, _ := json.Marshal(job.replay[0])
+			job.replayBytes -= len(old)
+			copy(job.replay, job.replay[1:])
+			job.replay[len(job.replay)-1] = c.AIStreamEvent{}
+			job.replay = job.replay[:len(job.replay)-1]
+		}
+		job.replay = append(job.replay, event)
+		job.replayBytes += len(raw)
+		for ch := range job.subscribers {
+			select {
+			case ch <- event:
+			default:
+				select {
+				case <-ch:
+				default:
+				}
+				select {
+				case ch <- event:
+				default:
+				}
+			}
+		}
+	}
+}
+
+func (r *jobRegistry) closeStreamLocked(job *diagnosisJob) {
+	job.metadata.Active = false
+	clear(job.replay)
+	job.replay = nil
+	job.replayBytes = 0
+	close(job.done)
+}
+
+// Snapshot and registration are atomic: a publication belongs either to the
+// replay or to the live channel, never neither (or both).
+func (r *jobRegistry) subscribe(workbook, day string) (*diagnosisJob, []c.AIStreamEvent, chan c.AIStreamEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job := r.jobs[jobKey(workbook, day)]
+	if job == nil || !job.metadata.Active {
+		return nil, nil, nil
+	}
+	ch := make(chan c.AIStreamEvent, 64)
+	job.subscribers[ch] = struct{}{}
+	return job, append([]c.AIStreamEvent(nil), job.replay...), ch
+}
+
+func (r *jobRegistry) unsubscribe(job *diagnosisJob, ch chan c.AIStreamEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(job.subscribers, ch)
+	for len(ch) > 0 {
+		<-ch
+	}
+}
+
+func (s service) streamDiagnosisDay(w http.ResponseWriter, r *http.Request) {
+	workbook, day := r.URL.Query().Get("workbook_id"), r.URL.Query().Get("trading_day")
+	if strings.TrimSpace(workbook) == "" || len(workbook) > 256 {
+		badRequest(w, "Expected workbook_id and trading_day")
+		return
+	}
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		badRequest(w, "Invalid trading_day; expected YYYY-MM-DD")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		c.WriteError(w, http.StatusInternalServerError, c.CodeInternal, "Streaming is unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	defer controller.SetWriteDeadline(time.Time{})
+	write := func(frame string) bool {
+		if r.Context().Err() != nil {
+			return false
+		}
+		// Bound a blocked socket write, including after cancellation/completion.
+		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err := fmt.Fprint(w, frame); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	done := func() { write("event: done\ndata: {\"active\":false}\n\n") }
+	job, replay, ch := s.jobs.subscribe(workbook, day)
+	if job == nil {
+		done()
+		return
+	}
+	defer s.jobs.unsubscribe(job, ch)
+	// The live setting is checked for every write, including replay queued while
+	// privacy was off. Such chunks may start/end halfway through a monetary token;
+	// conservative digit masking is required at this last boundary.
+	private := false
+	send := func(event c.AIStreamEvent) bool {
+		zen, err := s.zenMode(r.Context())
+		if err != nil {
+			return false // Never emit unredacted text when the setting is unavailable.
+		}
+		private = private || zen
+		if private {
+			event.Delta = redactStreamReplay(event.Delta)
+		}
+		raw, _ := json.Marshal(event)
+		return write("data: " + string(raw) + "\n\n")
+	}
+	flusher.Flush() // An active but not-yet-publishing job still opens promptly.
+	for i := range replay {
+		if !send(replay[i]) {
+			clear(replay)
+			return
+		}
+		replay[i] = c.AIStreamEvent{}
+	}
+	replay = nil
+	idle := time.NewTimer(15 * time.Second)
+	defer idle.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case event := <-ch:
+			if !send(event) {
+				return
+			}
+			idle.Reset(15 * time.Second)
+		case <-job.done:
+			// Completion is published after the last delta. Drain the bounded
+			// queue so selecting done cannot race away the final content chunk.
+			for {
+				select {
+				case event := <-ch:
+					if !send(event) {
+						return
+					}
+				default:
+					done()
+					return
+				}
+			}
+		case <-idle.C:
+			if !write(": keepalive\n\n") {
+				return
+			}
+			idle.Reset(15 * time.Second)
+		}
+	}
+}

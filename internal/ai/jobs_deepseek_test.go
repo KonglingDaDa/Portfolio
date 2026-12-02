@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,7 +96,7 @@ func TestSSECompletionValidation(t *testing.T) {
 		{"too_large", ":" + strings.Repeat("x", replyLimit) + "\n", "size limit"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := readStreamCompletion(strings.NewReader(tt.stream))
+			_, err := readStreamCompletion(context.Background(), strings.NewReader(tt.stream))
 			if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "private-") {
 				t.Fatalf("unexpected error %v", err)
 			}
@@ -147,7 +148,7 @@ func TestStreamIdleTimeoutAndReset(t *testing.T) {
 			io.WriteString(writer, streamFrame("OK", "", "", "stop")+"data: [DONE]\n\n")
 		}()
 		idle := &idleReadCloser{body: reader, timeout: 60 * time.Millisecond}
-		got, err := readStreamCompletion(idle)
+		got, err := readStreamCompletion(context.Background(), idle)
 		idle.Close()
 		<-done
 		if err != nil || got != "OK" {
@@ -607,5 +608,383 @@ func TestDeepSeekQueriesRejectUnrepresentableDomains(t *testing.T) {
 	}
 	if _, err := deepSeekQueries("query", cutoff, []string{strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + ".com"}); err == nil {
 		t.Fatal("oversized operator accepted")
+	}
+}
+
+// This reader consumes the actual HTTP serialization boundary, not an injected
+// observer or a private mock of the frontend's SSE contract.
+type diagnosisSSEReader struct {
+	body    io.ReadCloser
+	scanner *bufio.Scanner
+}
+
+func openDiagnosisSSE(t *testing.T, url string) *diagnosisSSEReader {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream; charset=utf-8" || res.Header.Get("Cache-Control") != "no-cache" || res.Header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("invalid SSE response: %d %v", res.StatusCode, res.Header)
+	}
+	return &diagnosisSSEReader{body: res.Body, scanner: bufio.NewScanner(res.Body)}
+}
+
+func (r *diagnosisSSEReader) next(t *testing.T) (c.AIStreamEvent, bool) {
+	t.Helper()
+	terminal := false
+	for r.scanner.Scan() {
+		line := r.scanner.Text()
+		if line == "event: done" {
+			terminal = true
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+		if terminal {
+			if data != `{"active":false}` {
+				t.Fatalf("bad done payload %q", data)
+			}
+			for r.scanner.Scan() {
+				if r.scanner.Text() != "" {
+					t.Fatalf("unexpected data after done: %q", r.scanner.Text())
+				}
+			}
+			if err := r.scanner.Err(); err != nil {
+				t.Fatalf("done did not close cleanly: %v", err)
+			}
+			return c.AIStreamEvent{}, true
+		}
+		var event c.AIStreamEvent
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Seq <= 0 || event.Section == "" || event.OccurredAt.IsZero() || event.Delta == "" {
+			t.Fatalf("invalid stream event %+v", event)
+		}
+		return event, false
+	}
+	t.Fatalf("stream closed without done: %v", r.scanner.Err())
+	return c.AIStreamEvent{}, true
+}
+
+func TestDiagnosisDayLiveHTTPStreamReplayAndPrivacy(t *testing.T) {
+	for _, zen := range []bool{false, true} {
+		t.Run(fmt.Sprintf("zen_%v", zen), func(t *testing.T) {
+			s := isolatedAI(t)
+			addEvidenceTrade(t, s)
+			setZen(t, s, zen)
+			entered, emit, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var emitOnce, finishOnce sync.Once
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				select {
+				case <-emit:
+				case <-r.Context().Done():
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, text := range []string{"费用 $", "195.00；折合 ", "888", " USD；另一笔 ", "999", " 美元。\n"} {
+					io.WriteString(w, streamFrame("", text, "", ""))
+					w.(http.Flusher).Flush()
+				}
+				for _, text := range []string{`{"executive_summary":"费用 $`, "195.00；折合 ", "888", " USD；另一笔 ", "999", ` 美元。","edge_note":"优势",`} {
+					io.WriteString(w, streamFrame(text, "", "", ""))
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-finish:
+				case <-r.Context().Done():
+					return
+				}
+				io.WriteString(w, streamFrame(`"danger_note":"风险","execution_notes":[],"lessons":[]}`, "", "", "stop")+"data: [DONE]\n\n")
+			}))
+			defer upstream.Close()
+			defer finishOnce.Do(func() { close(finish) })
+			defer emitOnce.Do(func() { close(emit) })
+			configMain(t, s, upstream.URL+"/v1", "deepseek-v4-pro")
+			mux := http.NewServeMux()
+			var registry *jobRegistry
+			RegisterRoutesWithOptions(mux, s.database, s.stateDir, func(actual *service) { registry = actual.jobs })
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			postDone := make(chan struct{})
+			var postStatus int
+			go func() {
+				defer close(postDone)
+				req := httptest.NewRequest("POST", c.APIPrefix+"/ai/diagnose-day", strings.NewReader(`{"workbook_id":"wb_default_live","trading_day":"2026-06-01"}`))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				postStatus = w.Code
+			}()
+			awaitDone(t, entered)
+			url := server.URL + c.APIPrefix + "/ai/diagnose-day/stream?workbook_id=wb_default_live&trading_day=2026-06-01"
+			first := openDiagnosisSSE(t, url)
+			emitOnce.Do(func() { close(emit) })
+			var seen []c.AIStreamEvent
+			kinds := map[c.AIStreamKind]bool{}
+			texts := map[c.AIStreamKind]string{}
+			for !strings.Contains(texts[c.AIStreamKindContent], "优势") {
+				event, done := first.next(t)
+				if done {
+					t.Fatal("job ended before release")
+				}
+				seen = append(seen, event)
+				kinds[event.Kind] = true
+				texts[event.Kind] += event.Delta
+			}
+			for _, kind := range []c.AIStreamKind{c.AIStreamKindTool, c.AIStreamKindThinking, c.AIStreamKindContent} {
+				if !kinds[kind] {
+					t.Fatalf("missing live %s event", kind)
+				}
+			}
+			if zen {
+				for _, kind := range []c.AIStreamKind{c.AIStreamKindThinking, c.AIStreamKindContent} {
+					for _, value := range []string{"195.00", "888", "999"} {
+						if strings.Contains(texts[kind], value) {
+							t.Fatalf("privacy leak %s: %q", kind, texts[kind])
+						}
+					}
+					if strings.Count(texts[kind], streamMoneyMask) != 3 {
+						t.Fatalf("missing money masks: %q", texts[kind])
+					}
+				}
+			}
+			second := openDiagnosisSSE(t, url)
+			for _, want := range seen {
+				got, done := second.next(t)
+				if done || got != want {
+					t.Fatalf("replay mismatch: %+v want %+v", got, want)
+				}
+			}
+			registry.mu.Lock()
+			job := registry.jobs[jobKey("wb_default_live", "2026-06-01")]
+			for _, event := range job.replay {
+				if zen && (strings.Contains(event.Delta, "195.00") || strings.Contains(event.Delta, "888") || strings.Contains(event.Delta, "999")) {
+					t.Error("raw amount retained in zen replay")
+				}
+			}
+			registry.mu.Unlock()
+			finishOnce.Do(func() { close(finish) })
+			for _, reader := range []*diagnosisSSEReader{first, second} {
+				last := seen[len(seen)-1].Seq
+				for {
+					event, done := reader.next(t)
+					if done {
+						break
+					}
+					if event.Seq <= last {
+						t.Fatalf("out-of-order seq %d after %d", event.Seq, last)
+					}
+					last = event.Seq
+				}
+			}
+			awaitDone(t, postDone)
+			// Non-zen narrative verification intentionally rejects invented values;
+			// the observer still closes cleanly on both success and failure.
+			wantStatus := 502
+			if zen {
+				wantStatus = 200
+			}
+			if postStatus != wantStatus {
+				t.Fatalf("diagnosis status %d want %d", postStatus, wantStatus)
+			}
+			registry.mu.Lock()
+			if job.metadata.Active || len(job.replay) != 0 || job.replayBytes != 0 || len(job.subscribers) != 0 {
+				t.Error("completed job retained stream or subscribers")
+			}
+			registry.mu.Unlock()
+			inactive := openDiagnosisSSE(t, url)
+			if _, done := inactive.next(t); !done {
+				t.Fatal("inactive job replayed reasoning")
+			}
+		})
+	}
+}
+
+func TestDiagnosisStreamJSONCompatibilityOverHTTP(t *testing.T) {
+	s := isolatedAI(t)
+	addEvidenceTrade(t, s)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		completion(w, `{"executive_summary":"总结","edge_note":"优势","danger_note":"风险","execution_notes":[],"lessons":[]}`)
+	}))
+	defer upstream.Close()
+	defer once.Do(func() { close(release) })
+	configMain(t, s, upstream.URL+"/v1", "deepseek-v4-pro")
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, s.database, s.stateDir)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	postDone := make(chan struct{})
+	go func() {
+		defer close(postDone)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", c.APIPrefix+"/ai/diagnose-day", strings.NewReader(`{"workbook_id":"wb_default_live","trading_day":"2026-06-01"}`))
+		r.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Errorf("JSON diagnosis status %d: %s", w.Code, w.Body.String())
+		}
+	}()
+	awaitDone(t, entered)
+	reader := openDiagnosisSSE(t, server.URL+c.APIPrefix+"/ai/diagnose-day/stream?workbook_id=wb_default_live&trading_day=2026-06-01")
+	once.Do(func() { close(release) })
+	texts := map[c.AIStreamKind]string{}
+	for {
+		event, done := reader.next(t)
+		if done {
+			break
+		}
+		texts[event.Kind] += event.Delta
+	}
+	if !strings.Contains(texts[c.AIStreamKindTool], "读取当日") || texts[c.AIStreamKindThinking] != "private chain must never be stored" || !strings.Contains(texts[c.AIStreamKindContent], "总结") {
+		t.Fatalf("JSON observer missing events: %v", texts)
+	}
+	awaitDone(t, postDone)
+}
+
+func TestStreamMoneyAllBoundariesAndBoundedMemory(t *testing.T) {
+	for _, input := range []string{"费用 $195.00。", "费用 US$195.00。", "费用 USD 195.00。", "折合 888 USD。", "折合 999 美元。", "折合 -999.00 美金。", "⟦$:+195.00⟧。", "$\n195.00。", "888\n USD。"} {
+		runes := []rune(input)
+		for split := 0; split <= len(runes); split++ {
+			var redactor streamMoneyRedactor
+			parts := []string{redactor.push(string(runes[:split]), false), redactor.push(string(runes[split:]), false), redactor.push("", true)}
+			got := strings.Join(parts, "")
+			if strings.ContainsAny(got, "0123456789") || strings.Count(got, streamMoneyMask) != 1 {
+				t.Fatalf("split %d input %q output %q", split, input, got)
+			}
+		}
+	}
+	var redactor streamMoneyRedactor
+	got := redactor.push("费用 $"+strings.Repeat("9", 10000), false)
+	if len(redactor.pending) > 1024 || strings.Contains(got, "9") {
+		t.Fatal("unbounded/raw money suffix")
+	}
+	got += redactor.push("999 USD。安全", true)
+	if strings.Contains(got, "9") || !strings.Contains(got, "安全") {
+		t.Fatalf("overflow recovery: %q", got)
+	}
+	if got := (&streamMoneyRedactor{}).push("$", true); got != streamMoneyMask {
+		t.Fatalf("bare dollar %q", got)
+	}
+}
+
+func TestStreamServerToolsAndObserverIsolation(t *testing.T) {
+	var events []c.AIStreamEvent
+	ctx := withStreamObserver(context.Background(), func(kind c.AIStreamKind, delta string) {
+		events = append(events, c.AIStreamEvent{Kind: kind, Delta: delta})
+	})
+	input := `data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"lookup","arguments":"private arguments"}}]}}]}` + "\n\n" +
+		`data: {"server_tool_use":{"name":"lookup","arguments":"private arguments"}}` + "\n\n" +
+		`data: {"choices":[{"delta":{"web_search_call":{"url":"private URL"}}}]}` + "\n\n" +
+		streamFrame("answer", "thinking", "", "stop") + "data: [DONE]\n\n"
+	got, err := readStreamCompletion(ctx, strings.NewReader(input))
+	if err != nil || got != "answer" || len(events) != 5 {
+		t.Fatalf("tools: %+v %q %v", events, got, err)
+	}
+	for i, event := range events {
+		if i < 3 && event.Kind != c.AIStreamKindTool {
+			t.Fatalf("missing tool event %+v", event)
+		}
+		if strings.Contains(event.Delta, "private") {
+			t.Fatal("tool arguments exposed")
+		}
+	}
+	if _, err := readStreamCompletion(context.Background(), strings.NewReader(input)); err != nil || len(events) != 5 {
+		t.Fatal("observer leaked to unrelated request")
+	}
+}
+
+func TestDiagnosisStreamBoundsCancellationAndValidation(t *testing.T) {
+	s := isolatedAI(t)
+	for _, query := range []string{"", "workbook_id=x&trading_day=2026-02-30", "workbook_id=" + strings.Repeat("x", 257) + "&trading_day=2026-06-01"} {
+		w := exchange(t, http.HandlerFunc(s.streamDiagnosisDay), "GET", "/?"+query, "", 400)
+		assertCode(t, w, c.CodeInvalidRequest)
+	}
+	in := c.DiagnoseDayRequest{WorkbookID: "wb_default_live", TradingDay: "2026-06-01"}
+	job, result, _ := s.jobs.start(in, c.DiagnoseSectionAll)
+	defer s.jobs.stop(job, context.Canceled)
+	_, _, slow := s.jobs.subscribe(in.WorkbookID, in.TradingDay)
+	defer s.jobs.unsubscribe(job, slow)
+	for i := 0; i < 500; i++ {
+		s.jobs.publish(job, c.DiagnoseSectionAll, c.AIStreamKindContent, fmt.Sprintf("line %d\n", i))
+	}
+	if len(job.replay) != 160 || len(slow) != 64 {
+		t.Fatalf("event bounds %d %d", len(job.replay), len(slow))
+	}
+	s.jobs.publish(job, c.DiagnoseSectionAll, c.AIStreamKindContent, strings.Repeat("数据", 20000))
+	if job.replayBytes > diagnosisReplayBytes || len(job.replay) > 160 {
+		t.Fatal("byte bound exceeded")
+	}
+	for i, event := range job.replay {
+		if !utf8.ValidString(event.Delta) || (i > 0 && event.Seq <= job.replay[i-1].Seq) {
+			t.Fatal("bad chunk boundary/order")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", "/?workbook_id=wb_default_live&trading_day=2026-06-01", nil).WithContext(ctx)
+	cancel()
+	s.streamDiagnosisDay(httptest.NewRecorder(), req)
+	if len(job.subscribers) != 1 || job.ctx.Err() != nil {
+		t.Fatal("disconnect did not detach/isolate job")
+	}
+	s.jobs.stop(job, context.Canceled)
+	awaitDone(t, job.done)
+	awaitDone(t, result.done)
+	if len(job.replay) != 0 || job.replayBytes != 0 {
+		t.Fatal("cancel retained replay")
+	}
+}
+
+func TestDiagnosisStreamLivePrivacyToggleAndReplay(t *testing.T) {
+	s := isolatedAI(t)
+	in := c.DiagnoseDayRequest{WorkbookID: "wb_default_live", TradingDay: "2026-06-01"}
+	job, _, _ := s.jobs.start(in, c.DiagnoseSectionAll)
+	defer s.jobs.stop(job, context.Canceled)
+	observer, flush := s.diagnosisObserver(job, c.DiagnoseSectionAll)
+	observer(c.AIStreamKindThinking, "$195.00 ")
+	observer(c.AIStreamKindContent, "US$")
+	setZen(t, s, true)
+	observer(c.AIStreamKindContent, "195.00；888")
+	observer(c.AIStreamKindContent, " USD；999")
+	observer(c.AIStreamKindContent, " 美元。")
+	flush()
+	server := httptest.NewServer(http.HandlerFunc(s.streamDiagnosisDay))
+	defer server.Close()
+	reader := openDiagnosisSSE(t, server.URL+"/?workbook_id=wb_default_live&trading_day=2026-06-01")
+	s.jobs.stop(job, context.Canceled)
+	var text strings.Builder
+	for {
+		event, done := reader.next(t)
+		if done {
+			break
+		}
+		text.WriteString(event.Delta)
+	}
+	for _, secret := range []string{"195", "888", "999"} {
+		if strings.Contains(text.String(), secret) {
+			t.Fatalf("toggle/replay leaked: %q", text.String())
+		}
+	}
+	if !strings.Contains(text.String(), streamMoneyMask) {
+		t.Fatal("no redaction marker")
 	}
 }
