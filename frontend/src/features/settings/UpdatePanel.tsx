@@ -100,7 +100,7 @@ export function UpdatePanel() {
 const outcomeLook = {
   SUCCEEDED: { tone: 'ok', icon: CircleCheck, title: '更新成功' },
   ROLLED_BACK: { tone: 'warn', icon: Undo2, title: '新版本未通过启动检查，已自动回退' },
-  FAILED: { tone: 'error', icon: CircleAlert, title: '更新失败，已保持旧版运行' },
+  FAILED: { tone: 'error', icon: CircleAlert, title: '更新未能完成' },
 } as const satisfies Record<Exclude<UpdateOutcome['kind'], 'NONE'>, { tone: Tone; icon: LucideIcon; title: string }>;
 
 function OutcomeBanner({ outcome, current }: { outcome: UpdateOutcome; current: string }) {
@@ -112,8 +112,8 @@ function OutcomeBanner({ outcome, current }: { outcome: UpdateOutcome; current: 
   const { tone, icon: Icon, title } = look;
   const bodies: Record<typeof tone, ReactNode> = {
     ok: <>已从 <code>{from}</code> 平滑更新至 <code>{target}</code>，更新前已自动生成账本微备份。</>,
-    warn: <><code>{target}</code> 启动后未通过健康检查，看门狗已自动无损回退至 <code>{outcome.from_version || current}</code>，交易账本完好无损。</>,
-    error: <>从 <code>{from}</code> 更新至 <code>{target}</code> 未完成，看门狗已自动无损回退，当前仍运行 <code>{current}</code>，交易账本完好无损。</>,
+    warn: <><code>{target}</code> 未通过启动健康检查，看门狗已自动回退至 <code>{outcome.from_version || current}</code>，并校验恢复更新前账本快照。</>,
+    error: <>从 <code>{from}</code> 更新至 <code>{target}</code> 未完成（当前运行 <code>{current}</code>）。系统未确认自动回退，请核对下方原因；更新前已生成本地账本备份。</>,
   };
   const body = bodies[tone];
 

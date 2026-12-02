@@ -219,7 +219,7 @@ async function probeHealth() {
 }
 
 /** After a rollback, wait briefly for the watchdog's outcome to reach the status, then let the banner speak. */
-async function settleRollback(run: number) {
+async function settleRollback(run: number, onlineVersion: string) {
   for (let attempt = 0; attempt < OUTCOME_RETRIES && run === handoverRun; attempt += 1) {
     const status = await refreshUpdateStatus();
     if (run !== handoverRun) return;
@@ -232,6 +232,13 @@ async function settleRollback(run: number) {
     }
     await sleep(1_000);
   }
+  if (run !== handoverRun) return;
+  handoverRun += 1;
+  emit({
+    handover: null,
+    error: `引擎当前运行版本为 ${onlineVersion}（未切换至目标版本），未能读取到详细回退记录。`,
+  });
+  schedule();
 }
 
 /**
@@ -259,7 +266,7 @@ export async function beginHandover(result: Pick<UpdateApplyResult, 'target_vers
         window.setTimeout(() => { if (run === handoverRun) window.location.reload(); }, RELOAD_DELAY_MS);
       } else {
         patchHandover(run, { phase: 'rolled_back', observed: 'new', elapsedMs, onlineVersion: health.version });
-        await settleRollback(run);
+        await settleRollback(run, health.version);
       }
       return;
     }

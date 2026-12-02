@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +18,9 @@ import (
 	"strings"
 	"time"
 
+	_ "modernc.org/sqlite"
 	"portfolio/internal/buildinfo"
 	c "portfolio/internal/contracts"
-	"portfolio/internal/db"
 )
 
 func RunWorker(handoverPath string) (err error) {
@@ -37,34 +38,43 @@ func RunWorker(handoverPath string) (err error) {
 	if err = validateHandover(h, handoverPath); err != nil {
 		return err
 	}
+	outcomePath := filepath.Join(h.StateDir, ".update-outcome.json")
 	outcome := c.UpdateOutcome{Kind: c.UpdateOutcomeFailed, FromVersion: h.FromVersion, TargetVersion: h.TargetVersion}
-	defer func() {
+	writeOutcome := func(o c.UpdateOutcome) error {
 		now := time.Now().UTC()
-		outcome.CompletedAt = &now
+		o.CompletedAt = &now
+		return saveJSON(outcomePath, o)
+	}
+	defer func() {
 		if err != nil {
+			outcome.Kind = c.UpdateOutcomeFailed
 			outcome.Message = err.Error()
 		}
-		err = errors.Join(err, saveJSON(filepath.Join(h.StateDir, ".update-outcome.json"), outcome))
+		err = errors.Join(err, writeOutcome(outcome))
 	}()
 	for name, digest := range map[string]string{h.Candidate: h.SHA256, h.TargetExec: h.PreviousSHA256, h.Backup: h.BackupSHA256} {
 		if err = verifyFile(name, digest); err != nil {
 			return err
 		}
 	}
+	if !ledgerIntactReadOnly(h.Backup, h.SchemaVersion) {
+		return errors.New("pre-update ledger backup failed read-only verification")
+	}
 	if err = writeAtomic(handoverPath+".ready", []byte(h.OldInstanceID), 0600); err != nil {
 		return err
 	}
 	defer os.Remove(handoverPath + ".ready")
-	// Both conditions must hold. A released socket alone does not prove SQLite
-	// has closed; a recycled/occupied socket must never be treated as ready.
-	deadline := time.Now().Add(10 * time.Second)
-	for processAlive(h.OldPID) || !portFree(h.Addr) {
-		if time.Now().After(deadline) {
-			return errors.New("old process did not release the service within 10 seconds")
+	// Step 1: wait for the retiring process to exit. If it never exits, leave it
+	// untouched rather than racing a second process onto its SQLite WAL or port.
+	pidDeadline := time.Now().Add(10 * time.Second)
+	for processAlive(h.OldPID) {
+		if time.Now().After(pidDeadline) {
+			return errors.New("旧服务进程未在 10 秒内退出，已取消替换并保持原进程")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	// Before the swap, every failure can still restart the untouched old binary.
+	// Step 2: OldPID has exited, so nobody is serving until we start either the
+	// candidate or the previous executable. Arm pre-swap recovery BEFORE port wait.
 	preSwap := true
 	defer func() {
 		if err == nil || !preSwap {
@@ -74,18 +84,29 @@ func RunWorker(handoverPath string) (err error) {
 		if verifyFile(h.TargetExec, h.PreviousSHA256) != nil {
 			return
 		}
-		_, exited, restartErr := startService(h)
-		if restartErr == nil {
-			restartErr = waitHealthy(h, h.FromVersion, exited, 8*time.Second)
+		if !ledgerIntactReadOnly(filepath.Join(h.StateDir, "ledger.db"), h.SchemaVersion) {
+			if restoreErr := restorePreUpdateLedger(h); restoreErr != nil {
+				err = errors.Join(err, restoreErr)
+				return
+			}
 		}
-		if restartErr != nil {
+		reason := "更新交接前失败，已恢复旧版：" + cause.Error()
+		outcome.Kind = c.UpdateOutcomeRolledBack
+		outcome.Message = reason
+		_ = writeOutcome(outcome)
+		if restartErr := restartServiceWithRetry(h, h.FromVersion); restartErr != nil {
 			err = errors.Join(err, restartErr)
 			return
 		}
-		outcome.Kind = c.UpdateOutcomeRolledBack
-		outcome.Message = "更新交接失败，已恢复旧版：" + cause.Error()
 		err = nil
 	}()
+	portDeadline := time.Now().Add(8 * time.Second)
+	for !portFree(h.Addr) {
+		if time.Now().After(portDeadline) {
+			return errors.New("监听端口在旧进程退出后仍被占用")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err = verifyFile(h.Candidate, h.SHA256); err != nil {
 		return err
 	}
@@ -105,6 +126,7 @@ func RunWorker(handoverPath string) (err error) {
 	}
 	preSwap = false
 	installed := false
+	candidateStarted := false
 	var child *exec.Cmd
 	var exited <-chan error
 	installErr := installCandidate(h.Candidate, h.TargetExec, h.SHA256)
@@ -112,12 +134,14 @@ func RunWorker(handoverPath string) (err error) {
 		installed = true
 		child, exited, installErr = startService(h)
 		if installErr == nil {
+			candidateStarted = true
 			installErr = waitHealthy(h, h.TargetVersion, exited, 8*time.Second)
 		}
 	}
 	if installErr == nil {
 		outcome.Kind = c.UpdateOutcomeSucceeded
 		outcome.Message = "更新成功"
+		_ = writeOutcome(outcome)
 		// Only remove this candidate, never another in-flight update directory.
 		if err = os.RemoveAll(filepath.Dir(h.Candidate)); err != nil {
 			return err
@@ -128,17 +152,8 @@ func RunWorker(handoverPath string) (err error) {
 	}
 	// Wait for termination before touching either the executable or SQLite WAL.
 	if child != nil && child.Process != nil {
-		select {
-		case <-exited:
-		default:
-			if killErr := child.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
-				return fmt.Errorf("cannot terminate failed candidate: %w", killErr)
-			}
-			select {
-			case <-exited:
-			case <-time.After(5 * time.Second):
-				return errors.New("failed candidate did not exit; rollback stopped to protect ledger")
-			}
+		if killErr := terminateChild(child, exited, 5*time.Second); killErr != nil {
+			return killErr
 		}
 	}
 	if installed {
@@ -152,22 +167,74 @@ func RunWorker(handoverPath string) (err error) {
 	if err = verifyFile(h.TargetExec, h.PreviousSHA256); err != nil {
 		return err
 	}
-	if err = ensureRollbackLedger(h); err != nil {
-		return err
+	// Whenever the failed candidate ran, restore the pre-update snapshot unconditionally:
+	// Apply blocked all user writes before creating the snapshot, and the failed candidate
+	// may have truncated, deleted, partially migrated, or dirtied ledger.db / WAL.
+	if candidateStarted || !ledgerIntactReadOnly(filepath.Join(h.StateDir, "ledger.db"), h.SchemaVersion) {
+		if err = restorePreUpdateLedger(h); err != nil {
+			return err
+		}
 	}
-	_, oldExited, err := startService(h)
-	if err != nil {
-		return fmt.Errorf("restart previous service: %w", err)
-	}
-	if err = waitHealthy(h, h.FromVersion, oldExited, 8*time.Second); err != nil {
+	reason := "新版启动失败，已恢复旧版：" + installErr.Error()
+	outcome.Kind = c.UpdateOutcomeRolledBack
+	outcome.Message = reason
+	// Persist ROLLED_BACK before restarting the old service so the browser's very
+	// first GET /settings/update after /health comes up already carries the reason.
+	_ = writeOutcome(outcome)
+	if err = restartServiceWithRetry(h, h.FromVersion); err != nil {
 		return fmt.Errorf("previous service did not recover: %w", err)
 	}
-	outcome.Kind = c.UpdateOutcomeRolledBack
-	outcome.Message = "新版启动失败，已恢复旧版：" + installErr.Error()
 	_ = os.Remove(handoverPath)
 	_ = os.RemoveAll(filepath.Dir(h.Candidate))
 	removeWorkerExecutable(h.StateDir)
 	return nil
+}
+
+func terminateChild(child *exec.Cmd, exited <-chan error, timeout time.Duration) error {
+	select {
+	case <-exited:
+		return nil
+	default:
+	}
+	if killErr := child.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+		return fmt.Errorf("cannot terminate failed candidate: %w", killErr)
+	}
+	select {
+	case <-exited:
+		return nil
+	case <-time.After(timeout):
+		return errors.New("failed candidate did not exit; rollback stopped to protect ledger")
+	}
+}
+
+func restartServiceWithRetry(h Handover, version string) error {
+	backoffs := []time.Duration{0, 250 * time.Millisecond, 600 * time.Millisecond, 1200 * time.Millisecond, 2000 * time.Millisecond}
+	var lastErr error
+	for attempt, delay := range backoffs {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		waitEnd := time.Now().Add(1200 * time.Millisecond)
+		for !portFree(h.Addr) && time.Now().Before(waitEnd) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		// Always attempt startService even if portFree was false so the target
+		// binary itself attempts binding and surfaces an actionable error.
+		child, exited, startErr := startService(h)
+		if startErr != nil {
+			lastErr = fmt.Errorf("attempt %d start: %w", attempt+1, startErr)
+			continue
+		}
+		healthErr := waitHealthy(h, version, exited, 6*time.Second)
+		if healthErr == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("attempt %d health: %w", attempt+1, healthErr)
+		if child != nil && child.Process != nil {
+			_ = terminateChild(child, exited, 2*time.Second)
+		}
+	}
+	return lastErr
 }
 
 // The new service retries cleanup because Windows cannot unlink a running
@@ -222,6 +289,7 @@ func validateHandover(h Handover, name string) error {
 	}
 	return nil
 }
+
 func verifyFile(name, want string) error {
 	st, err := os.Lstat(name)
 	if err != nil || !st.Mode().IsRegular() {
@@ -233,6 +301,7 @@ func verifyFile(name, want string) error {
 	}
 	return nil
 }
+
 func portFree(addr string) bool {
 	l, err := net.Listen("tcp4", addr)
 	if err != nil {
@@ -240,6 +309,7 @@ func portFree(addr string) bool {
 	}
 	return l.Close() == nil
 }
+
 func installCandidate(src, target, digest string) error {
 	tmp := filepath.Join(filepath.Dir(target), ".portfolio-install-"+nonce()+exeSuffix())
 	defer os.Remove(tmp)
@@ -259,6 +329,7 @@ func installCandidate(src, target, digest string) error {
 	}
 	return os.Rename(tmp, target)
 }
+
 func startService(h Handover) (*exec.Cmd, <-chan error, error) {
 	cmd := exec.Command(h.TargetExec, "--addr", h.Addr, "--state-dir", h.StateDir)
 	cmd.Dir = filepath.Dir(h.TargetExec)
@@ -271,12 +342,13 @@ func startService(h Handover) (*exec.Cmd, <-chan error, error) {
 	go func() { exited <- cmd.Wait(); close(exited) }()
 	return cmd, exited, nil
 }
+
 func waitHealthy(h Handover, version string, exited <-chan error, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 300 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
-	tick := time.NewTicker(75 * time.Millisecond)
+	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
@@ -299,51 +371,81 @@ func waitHealthy(h Handover, version string, exited <-chan error, timeout time.D
 		}
 	}
 }
-func ensureRollbackLedger(h Handover) error {
-	// Open with the old schema contract. Candidate migrations can make a healthy
-	// ledger unreadable by the previous executable and require restoring backup.
-	ledger, err := db.Open(h.StateDir)
-	healthy := false
+
+func sqliteReadOnlyURI(filePath string) string {
+	abs, err := filepath.Abs(filePath)
 	if err == nil {
-		var check string
-		var version int
-		checkErr := ledger.QueryRow("PRAGMA quick_check").Scan(&check)
-		versionErr := ledger.QueryRow("PRAGMA user_version").Scan(&version)
-		closeErr := ledger.Close()
-		healthy = checkErr == nil && versionErr == nil && closeErr == nil && check == "ok" && version == h.SchemaVersion
+		filePath = abs
 	}
-	if healthy {
-		return nil
+	slashed := filepath.ToSlash(filePath)
+	if runtime.GOOS == "windows" && filepath.VolumeName(filePath) != "" && !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
 	}
-	if err = verifyFile(h.Backup, h.BackupSHA256); err != nil {
+	u := url.URL{Scheme: "file", Path: slashed}
+	q := u.Query()
+	q.Set("mode", "ro")
+	q.Add("_pragma", "busy_timeout(2000)")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ledgerIntactReadOnly inspects an existing SQLite file strictly with mode=ro,
+// never creating, migrating, or seeding an empty or truncated file.
+func ledgerIntactReadOnly(filePath string, expectedSchema int) bool {
+	st, err := os.Lstat(filePath)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return false
+	}
+	ro, err := sql.Open("sqlite", sqliteReadOnlyURI(filePath))
+	if err != nil {
+		return false
+	}
+	defer ro.Close()
+	var check string
+	var version, tables int
+	if ro.QueryRow("PRAGMA quick_check").Scan(&check) != nil || strings.TrimSpace(check) != "ok" {
+		return false
+	}
+	if ro.QueryRow("PRAGMA user_version").Scan(&version) != nil || version != expectedSchema {
+		return false
+	}
+	if ro.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='workbooks'").Scan(&tables) != nil || tables != 1 {
+		return false
+	}
+	return true
+}
+
+func restorePreUpdateLedger(h Handover) error {
+	if err := verifyFile(h.Backup, h.BackupSHA256); err != nil {
 		return err
 	}
+	if !ledgerIntactReadOnly(h.Backup, h.SchemaVersion) {
+		return errors.New("pre-update backup ledger failed read-only integrity check")
+	}
 	target := filepath.Join(h.StateDir, "ledger.db")
-	// Quarantine failed bytes for diagnosis; never merge stale WAL into backup.
+	tmp := target + ".restore-" + nonce()
+	defer os.Remove(tmp)
+	if err := copyFile(h.Backup, tmp, 0600); err != nil {
+		return err
+	}
+	if err := verifyFile(tmp, h.BackupSHA256); err != nil {
+		return err
+	}
+	// Quarantine failed bytes and WAL/SHM sidecars so stale WAL frames can never merge into the restored backup.
+	quarantineID := nonce()
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if _, err = os.Lstat(target + suffix); err == nil {
-			if err = os.Rename(target+suffix, target+".failed-"+nonce()+suffix); err != nil {
+		if _, err := os.Lstat(target + suffix); err == nil {
+			if err := os.Rename(target+suffix, target+".failed-"+quarantineID+suffix); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	if err = copyFile(h.Backup, target, 0600); err != nil {
+	if err := os.Rename(tmp, target); err != nil {
 		return err
 	}
-	// A raw integrity check does not migrate the restored old-version snapshot.
-	uri := "file:" + filepath.ToSlash(target) + "?mode=ro"
-	restored, err := sql.Open("sqlite", uri)
-	if err != nil {
-		return err
-	}
-	defer restored.Close()
-	var result string
-	if err = restored.QueryRow("PRAGMA quick_check").Scan(&result); err != nil {
-		return err
-	}
-	if strings.TrimSpace(result) != "ok" {
+	if !ledgerIntactReadOnly(target, h.SchemaVersion) {
 		return errors.New("restored pre-update ledger is corrupt")
 	}
 	return nil

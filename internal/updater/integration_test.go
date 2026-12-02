@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -87,19 +88,23 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 		// PID belongs only to this isolated test state directory and is used for cleanup.
 		extra := "\n_ = os.WriteFile(stateDir+\"/test-pid\", []byte(strconv.Itoa(os.Getpid())), 0600)\n"
 		switch fault {
-		case "crash":
+		case "crash", "poisoned-worker":
 			extra += "return errors.New(\"injected startup crash\")\n"
 		case "hang":
 			extra += "time.Sleep(30*time.Second);return errors.New(\"injected no-listener startup\")\n"
 		case "corrupt":
 			extra += "_ = os.WriteFile(stateDir+\"/ledger.db\", []byte(\"injected corrupt ledger\"), 0600);return errors.New(\"injected corruption and startup crash\")\n"
+		case "truncate-ledger":
+			extra += "_ = os.WriteFile(stateDir+\"/ledger.db\", nil, 0600);return errors.New(\"injected empty truncated ledger and crash\")\n"
 		}
 		source = strings.Replace(source, runStart, runStart+extra, 1)
 		if fault == "self-check" {
 			source = strings.Replace(source, "if *selfCheck {", "if *selfCheck { os.Exit(42)", 1)
 		}
-		if fault == "worker-fail" {
-			source = strings.Replace(source, `if *worker != "" {`, `if *worker != "" { os.Exit(42)`, 1)
+		if fault == "poisoned-worker" {
+			// Even if a candidate ships a broken --update-worker that writes .ready and
+			// then dies, Apply uses the proven-healthy TargetExec as watchdog and rolls back.
+			source = strings.Replace(source, `if *worker != "" {`, `if *worker != "" { _ = os.WriteFile(*worker+".ready", []byte("poison"), 0600); time.Sleep(300*time.Millisecond); os.Exit(42)`, 1)
 		}
 		overlaySource := filepath.Join(buildDir, name+"-main.go")
 		if err := os.WriteFile(overlaySource, []byte(source), 0600); err != nil {
@@ -119,10 +124,11 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 	old := build("old", "v0.1.0", "")
 	good := build("good", "v0.2.0", "")
 	badCheck := build("bad-check", "v0.2.0", "self-check")
-	badWorker := build("bad-worker", "v0.2.0", "worker-fail")
+	poisonedWorker := build("poisoned-worker", "v0.2.0", "poisoned-worker")
 	crash := build("crash", "v0.2.0", "crash")
 	hang := build("hang", "v0.2.0", "hang")
 	corrupt := build("corrupt", "v0.2.0", "corrupt")
+	truncated := build("truncated", "v0.2.0", "truncate-ledger")
 	if out, err := exec.Command(good, "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "v0.2.0" {
 		t.Fatal(string(out), err)
 	}
@@ -135,9 +141,11 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 		want         c.UpdateOutcomeKind
 	}{
 		{"tampered-signature", good, true, c.UpdateOutcomeNone}, {"self-check-rejection", badCheck, false, c.UpdateOutcomeNone},
-		{"worker-start-rejection", badWorker, false, c.UpdateOutcomeNone},
+		{"poisoned-candidate-worker-rollback", poisonedWorker, false, c.UpdateOutcomeRolledBack},
 		{"startup-crash-rollback", crash, false, c.UpdateOutcomeRolledBack}, {"watchdog-timeout-rollback", hang, false, c.UpdateOutcomeRolledBack},
-		{"corrupt-ledger-rollback", corrupt, false, c.UpdateOutcomeRolledBack}, {"successful-upgrade", good, false, c.UpdateOutcomeSucceeded},
+		{"corrupt-ledger-rollback", corrupt, false, c.UpdateOutcomeRolledBack},
+		{"truncated-ledger-rollback", truncated, false, c.UpdateOutcomeRolledBack},
+		{"successful-upgrade", good, false, c.UpdateOutcomeSucceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := t.TempDir()
@@ -224,11 +232,7 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 				return status.State == c.UpdateStateReadyToRestart || status.State == c.UpdateStateError
 			})
 			if tc.want == c.UpdateOutcomeNone {
-				expectedState := c.UpdateStateError
-				if tc.binary == badWorker {
-					expectedState = c.UpdateStateReadyToRestart
-				}
-				if status.State != expectedState {
+				if status.State != c.UpdateStateError {
 					t.Fatalf("unexpected candidate state: %+v", status)
 				}
 				if tc.tamper {
@@ -252,29 +256,30 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 					t.Fatalf("candidate failed: %+v", status)
 				}
 				postJSON(t, base+"/api/v1/settings/update/apply", `{}`, 202)
-				var outcome c.UpdateOutcome
-				until(t, 25*time.Second, func() bool {
-					raw, err := os.ReadFile(filepath.Join(state, ".update-outcome.json"))
-					return err == nil && json.Unmarshal(raw, &outcome) == nil
-				})
-				if outcome.Kind != tc.want {
-					t.Fatalf("outcome %+v", outcome)
-				}
-				if err = getJSON(base+"/api/v1/settings/update", &status); err != nil || status.LastOutcome.Kind != tc.want {
-					t.Fatal("worker result not visible to frontend", status.LastOutcome, err)
-				}
-				postJSON(t, base+"/api/v1/settings/update/dismiss-outcome", `{}`, 200)
-				if err = getJSON(base+"/api/v1/settings/update", &status); err != nil || status.LastOutcome.Kind != c.UpdateOutcomeNone {
-					t.Fatal("outcome not dismissed", status.LastOutcome, err)
-				}
 				want := "v0.1.0"
 				if tc.want == c.UpdateOutcomeSucceeded {
 					want = "v0.2.0"
 				}
 				var health c.Health
-				if err = getJSON(base+"/api/v1/health", &health); err != nil || health.Version != want || health.InstanceID == initial.InstanceID {
-					t.Fatal(health, err)
+				// Match the browser handover contract: probe /health until a new instance answers,
+				// then assert the very first GET /settings/update already exposes LastOutcome.
+				until(t, 25*time.Second, func() bool {
+					return getJSON(base+"/api/v1/health", &health) == nil && health.Status == "ok" && health.InstanceID != "" && health.InstanceID != initial.InstanceID
+				})
+				if health.Version != want {
+					t.Fatalf("unexpected post-handover version: got %+v want %s", health, want)
 				}
+				until(t, 2*time.Second, func() bool {
+					return getJSON(base+"/api/v1/settings/update", &status) == nil && status.LastOutcome.Kind == tc.want
+				})
+				postJSON(t, base+"/api/v1/settings/update/dismiss-outcome", `{}`, 200)
+				if err = getJSON(base+"/api/v1/settings/update", &status); err != nil || status.LastOutcome.Kind != c.UpdateOutcomeNone {
+					t.Fatal("outcome not dismissed", status.LastOutcome, err)
+				}
+				until(t, 5*time.Second, func() bool {
+					_, statErr := os.Stat(filepath.Join(state, ".update-outcome.json"))
+					return errors.Is(statErr, os.ErrNotExist)
+				})
 				backups, _ := filepath.Glob(filepath.Join(state, "backups", "pre-update-*.db"))
 				if len(backups) != 1 {
 					t.Fatal("missing pre-update backup", backups)

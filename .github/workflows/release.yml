@@ -53,9 +53,23 @@ jobs:
         env:
           PORTFOLIO_RELEASE_PRIVATE_KEY: >-
             ${{ secrets.PORTFOLIO_RELEASE_PRIVATE_KEY }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          go run ./cmd/portfolio-release package --version "$VERSION"
+          mkdir -p dist
+          prev="$(git describe --tags --abbrev=0 "$VERSION^" \
+            2>/dev/null || true)"
+          if [[ -n "$prev" ]]; then
+            git log --no-merges --pretty=format:'- %s' \
+              "$prev..$VERSION" > dist/notes.txt
+          else
+            git log --no-merges -n 20 --pretty=format:'- %s' \
+              "$VERSION" > dist/notes.txt
+          fi
+          go run ./cmd/portfolio-release package \
+            --version "$VERSION" \
+            --repo "$REPO_URL" \
+            --notes-file dist/notes.txt
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

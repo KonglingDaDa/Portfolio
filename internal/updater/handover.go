@@ -99,11 +99,13 @@ func (e *Engine) apply(ctx context.Context, idle bool) (c.UpdateApplyResult, err
 	id := nonce()
 	worker := filepath.Join(stage, "worker-"+id+exeSuffix())
 	handoverPath := filepath.Join(stage, "handover-"+id+".json")
-	if err = copyFile(candidate, worker, 0700); err != nil {
+	// Always copy the currently running, proven-healthy executable as the rescue
+	// watchdog so a faulty candidate can never destroy its own rollback supervisor.
+	if err = copyFile(e.opts.TargetExec, worker, 0700); err != nil {
 		return result, err
 	}
 	hash, err := fileSHA(worker)
-	if err != nil || hash != digest {
+	if err != nil || hash != previousHash {
 		_ = os.Remove(worker)
 		return result, errors.New("update worker hash mismatch")
 	}
