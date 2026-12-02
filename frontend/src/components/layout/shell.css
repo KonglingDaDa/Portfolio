@@ -90,3 +90,24 @@
 @media (forced-colors: active) {
   .cmdk-item[aria-selected="true"] { outline: 2px solid Highlight; }
 }
+
+/* ---------- sidebar self-update pill (next to 设置与数据中心, outside the link so its name stays clean) ---------- */
+.nav-update-pill {
+  position: absolute; inset-block-start: 50%; inset-inline-end: .45rem; translate: 0 -50%; pointer-events: none;
+  display: inline-flex; align-items: center; gap: .26rem; padding: .1rem .4rem; border-radius: 999px;
+  font-size: .68rem; font-weight: 650; line-height: 1.4; white-space: nowrap;
+  color: var(--positive); background: var(--positive-bg); box-shadow: 0 0 0 1px color-mix(in oklab, var(--positive) 26%, transparent);
+}
+.nav-update-pill i { inline-size: .36rem; block-size: .36rem; border-radius: 50%; background: currentColor; }
+.nav-update-pill.is-available { color: var(--accent); background: var(--accent-bg); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 24%, transparent); }
+.nav-update-pill.is-restarting { color: var(--violet); background: var(--violet-bg); box-shadow: 0 0 0 1px color-mix(in oklab, var(--violet) 24%, transparent); }
+/* 「设置与数据中心」 is 7 CJK glyphs: reserve only the pill's width so the label never wraps. */
+.main-navigation li.nav-has-update.nav-has-badge > a { padding-inline-end: 4.9rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-update-pill.is-restarting i { animation: nav-update-breathe 1.4s ease-in-out infinite; }
+}
+@keyframes nav-update-breathe { 50% { opacity: .4; } }
+@media (forced-colors: active) {
+  .nav-update-pill { border: 1px solid CanvasText; }
+  .nav-update-pill i { forced-color-adjust: none; background: Highlight; }
+}

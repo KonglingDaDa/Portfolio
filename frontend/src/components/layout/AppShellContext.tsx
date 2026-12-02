@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import { api } from '../../contracts/api';
 import type { AppPrefs, AppPrefsPatch, Workbook } from '../../contracts/types';
+import { startUpdateSync } from '../../features/settings/updateStore';
 import { allPages, stockPages } from './navigation';
 import type { PageID } from './navigation';
 export { formatMoney } from './formatMoney';
@@ -155,6 +156,10 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.theme = prefs.theme;
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', prefs.theme);
   }, [prefs.theme]);
+
+  // Self-update status for the sidebar badge: silent and low-frequency; an engine without the
+  // updater API (404 / 501) or an unreachable one simply reads as "no update".
+  useEffect(() => startUpdateSync(), []);
 
   const setWorkbookId = useCallback((id: string | null) => {
     const url = new URL(window.location.href);

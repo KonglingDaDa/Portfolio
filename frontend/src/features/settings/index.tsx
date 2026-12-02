@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { BookMarked, BrainCircuit, BriefcaseBusiness, DatabaseBackup, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { BookMarked, BrainCircuit, BriefcaseBusiness, DatabaseBackup, RefreshCw, Ruler, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { useAppShell } from '../../components/layout/AppShellContext';
 import { InfoTip } from '../../components/ui/InfoTip';
 import { InstrumentsPanel } from './InstrumentsPanel';
 import { RedLinesPanel } from './RedLinesPanel';
@@ -9,6 +10,8 @@ import { AIPrefsPanel } from './AIPrefsPanel';
 import { BackupPanel } from './BackupPanel';
 import { MemoryKnowledgePanel } from './MemoryKnowledgePanel';
 import { StockPrefsPanel } from './StockPrefsPanel';
+import { UpdatePanel } from './UpdatePanel';
+import { SETTINGS_TAB_PARAM } from './updateStore';
 import './settings.css';
 
 const tabs = [
@@ -19,36 +22,53 @@ const tabs = [
   { id: 'memory', label: '知识库与长期记忆', icon: BrainCircuit, Panel: MemoryKnowledgePanel },
   { id: 'ai-prefs', label: 'AI 与界面偏好', icon: SlidersHorizontal, Panel: AIPrefsPanel },
   { id: 'backup', label: '备份与迁移', icon: DatabaseBackup, Panel: BackupPanel },
+  { id: 'update', label: '软件更新', icon: RefreshCw, Panel: UpdatePanel },
 ] as const;
 type TabID = typeof tabs[number]['id'];
 const storageKey = 'portfolio.settings.tab';
+const isTabID = (value: string | null): value is TabID => tabs.some((t) => t.id === value);
 
 function initialTab(): TabID {
+  const linked = new URLSearchParams(window.location.search).get(SETTINGS_TAB_PARAM);
+  if (isTabID(linked)) return linked;
   try {
     const saved = window.sessionStorage.getItem(storageKey);
-    if (tabs.some((t) => t.id === saved)) return saved as TabID;
+    if (isTabID(saved)) return saved;
   } catch { /* storage disabled: start on the first tab */ }
   return 'instruments';
 }
 
 export function SettingsPage() {
+  const { search, updateSearchParams } = useAppShell();
   const [active, setActive] = useState<TabID>(initialTab);
   const refs = useRef(new Map<TabID, HTMLButtonElement>());
 
-  function select(id: TabID, focus = false) {
+  const select = useCallback((id: TabID, focus = false) => {
     setActive(id);
     try { window.sessionStorage.setItem(storageKey, id); } catch { /* keep in memory */ }
     if (focus) refs.current.get(id)?.focus();
-  }
+  }, []);
+
+  // Consume the deep link (also when the page is already open, e.g. the sidebar update badge).
+  const linkedTab = new URLSearchParams(search).get(SETTINGS_TAB_PARAM);
+  useEffect(() => {
+    if (linkedTab === null) return;
+    if (isTabID(linkedTab)) select(linkedTab);
+    updateSearchParams({ [SETTINGS_TAB_PARAM]: null });
+  }, [linkedTab, select, updateSearchParams]);
 
   // Selection follows focus in reading order, including when the tabs wrap.
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
     const index = tabs.findIndex((t) => t.id === active);
     const last = tabs.length - 1;
-    const next = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
-      : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
-        : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
-    if (next === null) return;
+    const targets: Partial<Record<string, number>> = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    };
+    const next = targets[event.key];
+    if (next === undefined) return;
     event.preventDefault();
     const tab = tabs[next];
     if (tab) select(tab.id, true);
@@ -59,7 +79,7 @@ export function SettingsPage() {
   return (
     <section className="pf-page st-page" aria-labelledby="page-title">
       <header className="pf-head">
-        <h1 id="page-title" className="st-heading">设置与数据中心<InfoTip label="设置与数据中心说明" content="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口（主模型 / Jev / Embedding / 白名单搜索）与界面偏好、知识库与长期记忆，以及跨 Windows ↔ Mac 的整包备份迁移。" /></h1>
+        <h1 id="page-title" className="st-heading">设置与数据中心<InfoTip label="设置与数据中心说明" content="品种规格单真源、股票账户与组合偏好、个人纪律红线、原书形态卡片、AI 接口（主模型 / Jev / Embedding / 白名单搜索）与界面偏好、知识库与长期记忆、跨 Windows ↔ Mac 的整包备份迁移，以及经 Ed25519 验签的软件自更新。" /></h1>
       </header>
       <div className="st-tabs" role="tablist" aria-label="设置分组" onKeyDown={onKey}>
         {tabs.map((t) => {

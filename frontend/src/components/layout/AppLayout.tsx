@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
 import { DateFieldPopover, MonthFieldPopover } from '../ui/DatePopover';
 import { resumeRemoteDiagnoses, useActiveDiagnosisCount } from '../../features/journal/diagnosisStore';
+import { SETTINGS_TAB_PARAM, updateBadge, useUpdateSnapshot } from '../../features/settings/updateStore';
+import type { UpdateBadge } from '../../features/settings/updateStore';
 import { useAppShell } from './AppShellContext';
 import { CommandPalette } from './CommandPalette';
 import { allPages, intradayPages, settingsPage, stockPages } from './navigation';
@@ -16,6 +18,14 @@ const dataPages: ReadonlySet<PageID> = new Set<PageID>(['statistics', 'analytics
 
 const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 const themeName = { light: '亮色', dark: '深色' } as const;
+
+/** Calm sidebar pill next to 「设置与数据中心」; text and tooltip per update badge kind. */
+function updatePill(badge: NonNullable<UpdateBadge>) {
+  const version = badge.version ? ` ${badge.version}` : '';
+  if (badge.kind === 'ready') return { text: '新版就绪', title: `新版本${version} 已下载并通过验签预检，点击前往「软件更新」重启生效` };
+  if (badge.kind === 'available') return { text: '有新版', title: `发现新版本${version}，点击前往「软件更新」查看` };
+  return { text: '更新中', title: `正在重启到${version || '新版本'}，完成后自动刷新` };
+}
 
 /**
  * Which global controls actually drive the current page. Controls a page ignores are not rendered,
@@ -33,7 +43,7 @@ function topbarScope(page: PageID) {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { page, prefs, prefsReady, savingPrefs, updatePrefs, workbooks, workbookId, setWorkbookId,
-    date, setDate, month, setMonth, focusMode, setFocusMode, error, retry } = useAppShell();
+    date, setDate, month, setMonth, focusMode, setFocusMode, error, retry, navigate } = useAppShell();
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 48rem)').matches);
@@ -47,6 +57,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const journalWorkbookId = visibleWorkbooks.find((book) => book.id === workbookId)?.id ?? visibleWorkbooks.find((book) => book.kind === 'LIVE')?.id ?? visibleWorkbooks[0]?.id ?? '';
   // Journal AI diagnoses outlive the journal page; the sidebar keeps them visible from every page.
   const activeDiagnosisCount = useActiveDiagnosisCount();
+  const update = updateBadge(useUpdateSnapshot());
 
   // After a reload, re-attach to server diagnosis jobs that are still running.
   useEffect(() => { void resumeRemoteDiagnoses(); }, []);
@@ -104,14 +115,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', shortcut);
   }, [focusMode, setFocusMode]);
 
+  /** With an update waiting, the settings entry opens straight on 「软件更新」 (plain clicks only; modified clicks keep browser behaviour). */
+  function followLink(event: MouseEvent<HTMLAnchorElement>, toUpdateTab: boolean) {
+    setMenuOpen(false);
+    const modified = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+    if (!toUpdateTab || modified) return;
+    event.preventDefault();
+    navigate('settings', { params: { [SETTINGS_TAB_PARAM]: 'update' } });
+  }
+
   function renderLink(item: typeof settingsPage) {
     const Icon = item.icon;
     const aiBadge = item.id === 'journal' && activeDiagnosisCount > 0;
-    return <li key={item.id} className={aiBadge ? 'nav-has-badge' : undefined}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
-      onClick={() => setMenuOpen(false)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a>
+    const pill = item.id === 'settings' && update ? updatePill(update) : null;
+    return <li key={item.id} className={[aiBadge || pill ? 'nav-has-badge' : '', pill ? 'nav-has-update' : ''].filter(Boolean).join(' ') || undefined}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
+      onClick={(event) => followLink(event, pill !== null)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a>
       {aiBadge && <span className="nav-ai-pill" data-testid="nav-journal-ai-running" role="status"
         title={`复盘日志后台有 ${activeDiagnosisCount} 天 AI 诊断正在进行`}>
         <i aria-hidden="true" />{activeDiagnosisCount === 1 ? '诊断中' : `${activeDiagnosisCount}天诊断中`}
+      </span>}
+      {pill && update && <span className={`nav-update-pill is-${update.kind}`} data-testid="nav-settings-update" role="status" title={pill.title}>
+        <i aria-hidden="true" />{pill.text}
       </span>}
     </li>;
   }
