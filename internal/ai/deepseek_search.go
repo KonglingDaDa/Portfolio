@@ -45,8 +45,8 @@ func deepSeekQueries(query string, cutoff time.Time, domains []string) ([]string
 	if current != base {
 		out = append(out, current)
 	}
-	if len(out) > 4 {
-		return nil, &configInputError{"DeepSeek 搜索白名单超过 4 批查询容量，请缩减域名"}
+	if len(out) > 8 {
+		return nil, &configInputError{"DeepSeek 搜索白名单超过 8 批查询容量，请缩减域名"}
 	}
 	return out, nil
 }

@@ -548,6 +548,46 @@ func TestDeepSeekSearchConnectionUsesResolvedKeyOverHTTP(t *testing.T) {
 	}
 }
 
+func TestDeepSeekQueriesSupportEightBatches(t *testing.T) {
+	cutoff, _ := TradingDayCutoff("2026-06-01")
+	domains := []string{"reuters.com", "bloomberg.com", "wsj.com", "ft.com", "finance.yahoo.com", "cnbc.com", "marketwatch.com", "barrons.com", "economist.com", "federalreserve.gov", "bls.gov", "bea.gov", "sec.gov", "cmegroup.com", "cboe.com", "nasdaq.com", "nyse.com", "spglobal.com", "morningstar.com", "fidelity.com", "schwab.com", "vanguard.com", "blackrock.com", "bis.org", "imf.org"}
+	queries, err := deepSeekQueries("market events 2026-06-01", cutoff, domains)
+	if err != nil || len(queries) <= 4 || len(queries) > 8 {
+		t.Fatalf("25 domains: %d batches, %v", len(queries), err)
+	}
+	seen := map[string]int{}
+	for _, query := range queries {
+		if n := utf8.RuneCountInString(query); n < 1 || n > 128 {
+			t.Fatalf("invalid query length %d", n)
+		}
+		if !strings.Contains(query, "before:2026-06-02") {
+			t.Fatal("cutoff missing")
+		}
+		for _, term := range strings.Fields(query) {
+			if strings.HasPrefix(term, "site:") {
+				seen[strings.TrimPrefix(term, "site:")]++
+			}
+		}
+	}
+	for _, domain := range domains {
+		if seen[domain] != 1 {
+			t.Fatalf("domain %s covered %d times", domain, seen[domain])
+		}
+	}
+	// Each long-but-valid domain fits exactly one batch: eight are accepted,
+	// the ninth fails explicitly rather than silently losing a whitelist entry.
+	onePerBatch := make([]string, 9)
+	for i := range onePerBatch {
+		onePerBatch[i] = strings.Repeat("a", 40) + fmt.Sprintf("%02d.example.com", i)
+	}
+	if q, err := deepSeekQueries("market events 2026-06-01", cutoff, onePerBatch[:8]); err != nil || len(q) != 8 {
+		t.Fatalf("eight-batch boundary: %d %v", len(q), err)
+	}
+	if _, err := deepSeekQueries("market events 2026-06-01", cutoff, onePerBatch); err == nil || !strings.Contains(err.Error(), "8 批") {
+		t.Fatalf("ninth batch not rejected: %v", err)
+	}
+}
+
 func TestDeepSeekQueriesRejectUnrepresentableDomains(t *testing.T) {
 	cutoff, _ := TradingDayCutoff("2026-06-01")
 	if _, err := deepSeekQueries("", cutoff, defaultDomains); err == nil {
@@ -558,7 +598,7 @@ func TestDeepSeekQueriesRejectUnrepresentableDomains(t *testing.T) {
 		domains[i] = fmt.Sprintf("long-domain-number-%d.example.com", i)
 	}
 	if _, err := deepSeekQueries("query", cutoff, domains); err == nil {
-		t.Fatal("domains silently discarded beyond four batches")
+		t.Fatal("domains silently discarded beyond eight batches")
 	}
 	if _, err := deepSeekQueries("query", cutoff, []string{strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + ".com"}); err == nil {
 		t.Fatal("oversized operator accepted")
