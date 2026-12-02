@@ -84,7 +84,7 @@ func TestOldSSEAndObserverStayOnTheirGeneration(t *testing.T) {
 	}()
 	awaitDone(t, writer.opened) // subscribe has atomically captured the old generation.
 	s.jobs.finish(old, result, c.DiagnoseDayResponse{}, nil)
-	next, _, _ := s.jobs.start(in, c.DiagnoseSectionKeyTrades)
+	next, nextResult, _ := s.jobs.start(in, c.DiagnoseSectionKeyTrades)
 	defer s.jobs.stop(next, context.Canceled)
 	if next == old || old.ctx != oldCtx || old.done != oldDone || next.ctx == oldCtx || next.done == oldDone {
 		t.Fatal("restart reused an execution generation")
@@ -94,25 +94,36 @@ func TestOldSSEAndObserverStayOnTheirGeneration(t *testing.T) {
 	s.jobs.publish(old, c.DiagnoseSectionOverviewConclusion, c.AIStreamKindTool, "stale-publisher")
 	s.jobs.publish(next, c.DiagnoseSectionKeyTrades, c.AIStreamKindTool, "new-generation")
 	s.jobs.stopIfCtx(old, oldCtx)
-	if next.ctx.Err() != nil {
-		t.Fatal("old timeout callback cancelled the new generation")
-	}
-	release()
-	awaitDone(t, streamDone) // Must finish while the new generation remains active.
-	text := writer.Body.String()
-	if !strings.Contains(text, "old-generation") || !strings.Contains(text, "event: done") || strings.Contains(text, "new-generation") || strings.Contains(text, "stale-") {
-		t.Fatal("old SSE crossed its generation boundary or lost its terminal event")
+	s.jobs.finish(old, result, c.DiagnoseDayResponse{RunID: "stale-result"}, context.Canceled)
+	if s.jobs.stop(old, context.Canceled) || next.ctx.Err() != nil || nextResult.status.State != c.DiagnosisJobPending || result.status.State != c.DiagnosisJobDone {
+		t.Fatal("old finish/stop/timeout callback changed generation state")
 	}
 	sub := s.jobs.subscribe(in.WorkbookID, in.TradingDay)
 	if sub == nil {
 		t.Fatal("new generation lost its subscription")
 	}
 	defer s.jobs.unsubscribe(sub)
+	release()
+	awaitDone(t, streamDone) // Must finish while the new generation remains active.
+	text := writer.Body.String()
+	if !strings.Contains(text, "old-generation") || !strings.Contains(text, "event: done") || strings.Contains(text, "new-generation") || strings.Contains(text, "stale-") {
+		t.Fatal("old SSE crossed its generation boundary or lost its terminal event")
+	}
 	if sub.job != next || sub.ctx != next.ctx || sub.done != next.done || len(sub.replay) != 1 || sub.replay[0].Delta != "new-generation" || sub.replay[0].Seq <= 1 {
 		t.Fatal("new stream snapshot mixed generation state or reset its logical sequence")
 	}
 	if _, exists := old.sections[c.DiagnoseSectionKeyTrades]; exists {
 		t.Fatal("old generation's result map changed during restart")
+	}
+	// The old handler has now unsubscribed; the new subscription must still work.
+	s.jobs.publish(next, c.DiagnoseSectionKeyTrades, c.AIStreamKindTool, "after-old-unsubscribe")
+	select {
+	case event := <-sub.events:
+		if event.Delta != "after-old-unsubscribe" {
+			t.Fatal("new subscriber received an old-generation event")
+		}
+	default:
+		t.Fatal("old unsubscribe detached the new generation's subscriber")
 	}
 }
 
