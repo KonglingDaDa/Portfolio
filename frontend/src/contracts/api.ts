@@ -74,6 +74,9 @@ async function request<T>(method: Method, path: string, body: unknown, signal: A
 }
 
 export function attachmentURL(id: string) { return `${prefix}/attachments/${segment(id)}`; }
+export function dayDiagnosisStreamURL(workbookId: string, tradingDay: string) {
+  return `${prefix}/ai/diagnose-day/stream?workbook_id=${encodeURIComponent(workbookId)}&trading_day=${encodeURIComponent(tradingDay)}`;
+}
 
 export const api = {
   // health

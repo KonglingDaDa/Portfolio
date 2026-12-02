@@ -66,6 +66,16 @@ export interface AISearchConfigInput extends AISubEndpointConfigInput {
   allow_domains?: Array<string>;
 }
 
+export interface AIStreamEvent {
+  seq: number;
+  section: DiagnoseSection;
+  kind: AIStreamKind;
+  delta: string;
+  occurred_at: Timestamp;
+}
+
+export type AIStreamKind = "TOOL" | "THINKING" | "CONTENT";
+
 // AISubEndpointConfig exposes endpoint metadata, never plaintext or sealed keys.
 export interface AISubEndpointConfig {
   enabled: boolean;

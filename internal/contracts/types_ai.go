@@ -77,6 +77,22 @@ type CancelDayDiagnosisResponse struct {
 	Cancelled bool `json:"cancelled"`
 }
 
+type AIStreamKind string
+
+const (
+	AIStreamKindTool     AIStreamKind = "TOOL"
+	AIStreamKindThinking AIStreamKind = "THINKING"
+	AIStreamKindContent  AIStreamKind = "CONTENT"
+)
+
+type AIStreamEvent struct {
+	Seq        int64           `json:"seq"`
+	Section    DiagnoseSection `json:"section"`
+	Kind       AIStreamKind    `json:"kind"`
+	Delta      string          `json:"delta"`
+	OccurredAt Timestamp       `json:"occurred_at"`
+}
+
 // ExternalContextItem carries source attribution and the effective cutoff.
 type ExternalContextItem struct {
 	Title       string     `json:"title"`
