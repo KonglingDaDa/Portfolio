@@ -21,8 +21,9 @@ type AISubEndpointConfigInput struct {
 
 type AISearchConfig struct {
 	AISubEndpointConfig
-	Provider     string       `json:"provider"`
-	AllowDomains List[string] `json:"allow_domains"`
+	Provider      string       `json:"provider"`
+	AllowDomains  List[string] `json:"allow_domains"`
+	ReusesMainKey bool         `json:"reuses_main_key"`
 }
 
 type AISearchConfigInput struct {
@@ -39,6 +40,42 @@ const (
 	DiagnoseSectionExecutionDiscipline DiagnoseSection = "EXECUTION_DISCIPLINE"
 	DiagnoseSectionKeyTrades           DiagnoseSection = "KEY_TRADES"
 )
+
+type DiagnosisJobState string
+
+const (
+	DiagnosisJobPending   DiagnosisJobState = "PENDING"
+	DiagnosisJobDone      DiagnosisJobState = "DONE"
+	DiagnosisJobError     DiagnosisJobState = "ERROR"
+	DiagnosisJobCancelled DiagnosisJobState = "CANCELLED"
+)
+
+type DayDiagnosisSectionStatus struct {
+	Section      DiagnoseSection   `json:"section"`
+	State        DiagnosisJobState `json:"state"`
+	RunID        string            `json:"run_id,omitempty"`
+	ErrorCode    string            `json:"error_code,omitempty"`
+	ErrorMessage string            `json:"error_message,omitempty"`
+	UpdatedAt    Timestamp         `json:"updated_at"`
+}
+
+type DayDiagnosisJob struct {
+	WorkbookID string                          `json:"workbook_id"`
+	TradingDay string                          `json:"trading_day"`
+	Active     bool                            `json:"active"`
+	StartedAt  Timestamp                       `json:"started_at"`
+	UpdatedAt  Timestamp                       `json:"updated_at"`
+	Sections   List[DayDiagnosisSectionStatus] `json:"sections"`
+}
+
+type CancelDayDiagnosisRequest struct {
+	WorkbookID string `json:"workbook_id"`
+	TradingDay string `json:"trading_day"`
+}
+
+type CancelDayDiagnosisResponse struct {
+	Cancelled bool `json:"cancelled"`
+}
 
 // ExternalContextItem carries source attribution and the effective cutoff.
 type ExternalContextItem struct {

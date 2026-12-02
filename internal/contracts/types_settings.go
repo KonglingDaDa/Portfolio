@@ -108,27 +108,37 @@ type PatternCard struct {
 	CreatedAt Timestamp `json:"created_at"`
 }
 
+type ReasoningEffort string
+
+const (
+	ReasoningEffortLow  ReasoningEffort = "low"
+	ReasoningEffortHigh ReasoningEffort = "high"
+	ReasoningEffortNone ReasoningEffort = "none"
+)
+
 type AIConfig struct {
-	MaxTokens     int                 `json:"max_tokens"`
-	Jev           AISubEndpointConfig `json:"jev"`
-	Embedding     AISubEndpointConfig `json:"embedding"`
-	Search        AISearchConfig      `json:"search"`
-	BaseURL       string              `json:"base_url"`
-	Model         string              `json:"model"`
-	HasAPIKey     bool                `json:"has_api_key"`
-	APIKeyPreview string              `json:"api_key_preview,omitempty"`
-	Configured    bool                `json:"configured"`
+	MaxTokens       int                 `json:"max_tokens"`
+	ReasoningEffort ReasoningEffort     `json:"reasoning_effort"`
+	Jev             AISubEndpointConfig `json:"jev"`
+	Embedding       AISubEndpointConfig `json:"embedding"`
+	Search          AISearchConfig      `json:"search"`
+	BaseURL         string              `json:"base_url"`
+	Model           string              `json:"model"`
+	HasAPIKey       bool                `json:"has_api_key"`
+	APIKeyPreview   string              `json:"api_key_preview,omitempty"`
+	Configured      bool                `json:"configured"`
 }
 
 type AIConfigInput struct {
-	MaxTokens   *int                      `json:"max_tokens,omitempty"`
-	Jev         *AISubEndpointConfigInput `json:"jev,omitempty"`
-	Embedding   *AISubEndpointConfigInput `json:"embedding,omitempty"`
-	Search      *AISearchConfigInput      `json:"search,omitempty"`
-	BaseURL     string                    `json:"base_url"`
-	Model       string                    `json:"model"`
-	APIKey      *string                   `json:"api_key,omitempty"`
-	ClearAPIKey *bool                     `json:"clear_api_key,omitempty"`
+	MaxTokens       *int                      `json:"max_tokens,omitempty"`
+	ReasoningEffort *ReasoningEffort          `json:"reasoning_effort,omitempty"`
+	Jev             *AISubEndpointConfigInput `json:"jev,omitempty"`
+	Embedding       *AISubEndpointConfigInput `json:"embedding,omitempty"`
+	Search          *AISearchConfigInput      `json:"search,omitempty"`
+	BaseURL         string                    `json:"base_url"`
+	Model           string                    `json:"model"`
+	APIKey          *string                   `json:"api_key,omitempty"`
+	ClearAPIKey     *bool                     `json:"clear_api_key,omitempty"`
 }
 
 type AIConnectionTestInput struct {

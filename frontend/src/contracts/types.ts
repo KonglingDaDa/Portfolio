@@ -2,6 +2,7 @@
 
 export interface AIConfig {
   max_tokens: number;
+  reasoning_effort: ReasoningEffort;
   jev: AISubEndpointConfig;
   embedding: AISubEndpointConfig;
   search: AISearchConfig;
@@ -14,6 +15,7 @@ export interface AIConfig {
 
 export interface AIConfigInput {
   max_tokens?: number;
+  reasoning_effort?: ReasoningEffort;
   jev?: AISubEndpointConfigInput;
   embedding?: AISubEndpointConfigInput;
   search?: AISearchConfigInput;
@@ -56,6 +58,7 @@ export interface AIRunSummary {
 export interface AISearchConfig extends AISubEndpointConfig {
   provider: string;
   allow_domains: List<string>;
+  reuses_main_key: boolean;
 }
 
 export interface AISearchConfigInput extends AISubEndpointConfigInput {
@@ -251,6 +254,15 @@ export interface CalendarWeek {
   trade_count: number;
 }
 
+export interface CancelDayDiagnosisRequest {
+  workbook_id: string;
+  trading_day: string;
+}
+
+export interface CancelDayDiagnosisResponse {
+  cancelled: boolean;
+}
+
 export interface ConcentrationWarning {
   symbol: string;
   weight_pct: Decimal;
@@ -348,6 +360,24 @@ export interface DailyScratchpad {
   markdown: string;
 }
 
+export interface DayDiagnosisJob {
+  workbook_id: string;
+  trading_day: string;
+  active: boolean;
+  started_at: Timestamp;
+  updated_at: Timestamp;
+  sections: List<DayDiagnosisSectionStatus>;
+}
+
+export interface DayDiagnosisSectionStatus {
+  section: DiagnoseSection;
+  state: DiagnosisJobState;
+  run_id?: string;
+  error_code?: string;
+  error_message?: string;
+  updated_at: Timestamp;
+}
+
 export interface DayPerformance {
   deepest_net_loss: Decimal;
   net_pnl: Decimal;
@@ -399,6 +429,8 @@ export interface DiagnoseTradeRequest {
   trade_id: string;
   use_external_search?: boolean;
 }
+
+export type DiagnosisJobState = "PENDING" | "DONE" | "ERROR" | "CANCELLED";
 
 export interface DimensionBreakdown {
   unit: Unit;
@@ -889,6 +921,8 @@ export interface QuoteRefreshRequest {
 }
 
 export type QuoteSource = "STOOQ" | "YAHOO" | "MANUAL" | "IMPORT";
+
+export type ReasoningEffort = "low" | "high" | "none";
 
 export type RedLineKey = "max_daily_loss" | "max_single_loss" | "max_position_qty" | "max_profit_drawback_pct" | "max_consecutive_losses" | "max_daily_trades";
 
