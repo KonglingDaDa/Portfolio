@@ -31,13 +31,13 @@ type diagnosisJob struct {
 	done        chan struct{}
 }
 type jobRegistry struct {
-	mu         sync.Mutex
-	jobs       map[string]*diagnosisJob
-	retiredIDs map[string]time.Time
+	mu           sync.Mutex
+	jobs         map[string]*diagnosisJob
+	cancelledIDs map[string]time.Time
 }
 
 func newJobRegistry() *jobRegistry {
-	return &jobRegistry{jobs: make(map[string]*diagnosisJob), retiredIDs: make(map[string]time.Time)}
+	return &jobRegistry{jobs: make(map[string]*diagnosisJob), cancelledIDs: make(map[string]time.Time)}
 }
 func jobKey(workbook, day string) string { return workbook + "\x00" + day }
 
@@ -66,7 +66,7 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 		reqID = strings.TrimSpace(*in.JobID)
 	}
 	if reqID != "" {
-		if _, retired := r.retiredIDs[reqID]; retired {
+		if _, cancelled := r.cancelledIDs[reqID]; cancelled {
 			closed := make(chan struct{})
 			close(closed)
 			return nil, &diagnosisResult{
@@ -90,7 +90,17 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 			err:    &gatewayError{http.StatusConflict, c.CodeConflict, "该交易日已有正在运行的诊断任务"},
 		}, false
 	}
-	if job == nil || !job.metadata.Active {
+	if job != nil && !job.metadata.Active && reqID != "" && job.metadata.JobID == reqID {
+		ctx, cancel := context.WithTimeout(context.Background(), gatewayTimeout)
+		job.ctx = ctx
+		job.cancel = cancel
+		job.metadata.Active = true
+		job.metadata.UpdatedAt = now
+		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
+		job.done = make(chan struct{})
+		currentJob := job
+		go func() { <-ctx.Done(); r.stopIfCtx(currentJob, ctx) }()
+	} else if job == nil || !job.metadata.Active {
 		assignedID := reqID
 		if assignedID == "" {
 			assignedID = "job_" + strings.TrimPrefix(newRunID(), "ai_")
@@ -100,7 +110,8 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
 		job.done = make(chan struct{})
 		r.jobs[key] = job
-		go func() { <-ctx.Done(); r.stop(job, ctx.Err()) }()
+		currentJob := job
+		go func() { <-ctx.Done(); r.stopIfCtx(currentJob, ctx) }()
 	}
 	if result := job.sections[section]; result != nil && result.status.State == c.DiagnosisJobPending {
 		return job, result, false
@@ -143,9 +154,6 @@ func (r *jobRegistry) finish(job *diagnosisJob, result *diagnosisResult, respons
 			return
 		}
 	}
-	if job.metadata.JobID != "" {
-		r.retiredIDs[job.metadata.JobID] = time.Now().UTC()
-	}
 	r.closeStreamLocked(job)
 	job.cancel()
 	r.prune(time.Now().UTC())
@@ -171,6 +179,13 @@ func (r *jobRegistry) stop(job *diagnosisJob, err error) bool {
 	defer r.mu.Unlock()
 	return r.stopLocked(job, err)
 }
+func (r *jobRegistry) stopIfCtx(job *diagnosisJob, ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if job != nil && job.ctx == ctx {
+		r.stopLocked(job, ctx.Err())
+	}
+}
 func (r *jobRegistry) stopLocked(job *diagnosisJob, err error) bool {
 	if job == nil || !job.metadata.Active {
 		return false
@@ -182,7 +197,7 @@ func (r *jobRegistry) stopLocked(job *diagnosisJob, err error) bool {
 		}
 	}
 	if job.metadata.JobID != "" {
-		r.retiredIDs[job.metadata.JobID] = time.Now().UTC()
+		r.cancelledIDs[job.metadata.JobID] = time.Now().UTC()
 	}
 	r.closeStreamLocked(job)
 	job.metadata.UpdatedAt = time.Now().UTC()
@@ -199,13 +214,13 @@ func (r *jobRegistry) cancelDay(workbook, day string, jobID *string) (bool, stri
 	job := r.jobs[jobKey(workbook, day)]
 	if job == nil || !job.metadata.Active {
 		if targetID != "" && validJobID(targetID) {
-			r.retiredIDs[targetID] = time.Now().UTC()
+			r.cancelledIDs[targetID] = time.Now().UTC()
 		}
 		return false, ""
 	}
 	if targetID != "" && job.metadata.JobID != targetID {
 		if validJobID(targetID) {
-			r.retiredIDs[targetID] = time.Now().UTC()
+			r.cancelledIDs[targetID] = time.Now().UTC()
 		}
 		return false, job.metadata.JobID
 	}
@@ -213,9 +228,9 @@ func (r *jobRegistry) cancelDay(workbook, day string, jobID *string) (bool, stri
 	return r.stopLocked(job, context.Canceled), id
 }
 func (r *jobRegistry) prune(now time.Time) {
-	for id, ts := range r.retiredIDs {
+	for id, ts := range r.cancelledIDs {
 		if now.Sub(ts) > 30*time.Minute {
-			delete(r.retiredIDs, id)
+			delete(r.cancelledIDs, id)
 		}
 	}
 	inactive := make([]string, 0)

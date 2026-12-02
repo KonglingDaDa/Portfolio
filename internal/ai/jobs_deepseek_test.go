@@ -1013,6 +1013,30 @@ func TestJobIDGenerationSafeCancelAndRedLineNarrative(t *testing.T) {
 	}
 	registry.stop(second, context.Canceled)
 
+	// Staggered normal sibling chapters sharing one uncancelled client JobID must all succeed
+	// even if Chapter 1 finishes before Chapter 2 arrives, while a cancelled JobID tombstones late chapters.
+	staggeredID := "job_staggered_normal_1234"
+	staggeredIn := c.DiagnoseDayRequest{JobID: &staggeredID, WorkbookID: "wb", TradingDay: "2026-06-06"}
+	j1, r1, ex1 := registry.start(staggeredIn, c.DiagnoseSectionOverviewConclusion)
+	if !ex1 || j1 == nil {
+		t.Fatal("first staggered chapter failed to start")
+	}
+	registry.finish(j1, r1, c.DiagnoseDayResponse{RunID: "run_1"}, nil)
+	j2, r2, ex2 := registry.start(staggeredIn, c.DiagnoseSectionKeyTrades)
+	if !ex2 || j2 == nil || r2.err != nil {
+		t.Fatalf("second staggered chapter falsely rejected after first finished: err=%v", r2.err)
+	}
+	registry.finish(j2, r2, c.DiagnoseDayResponse{RunID: "run_2"}, nil)
+	if listed := registry.list(); len(listed[0].Sections) != 2 || listed[0].Sections[0].State != c.DiagnosisJobDone || listed[0].Sections[1].State != c.DiagnosisJobDone {
+		t.Fatalf("staggered chapters lost DONE state: %+v", listed[0])
+	}
+	preCancelID := "job_precancelled_5678"
+	registry.cancelDay("wb", "2026-06-07", &preCancelID)
+	_, lateRes, lateEx := registry.start(c.DiagnoseDayRequest{JobID: &preCancelID, WorkbookID: "wb", TradingDay: "2026-06-07"}, c.DiagnoseSectionKeyTrades)
+	if lateEx || !errors.Is(lateRes.err, context.Canceled) {
+		t.Fatalf("late chapter after pre-cancel was not tombstoned: ex=%v err=%v", lateEx, lateRes.err)
+	}
+
 	// Nested red_lines thresholds + unsigned magnitude of negative PnL must verify cleanly.
 	checked, err := verifyNarrativeNumbers(
 		[]byte(`{"danger_note":"单笔亏损 $93.25 未触及日亏红线 $500，符合 1R 纪律"}`),

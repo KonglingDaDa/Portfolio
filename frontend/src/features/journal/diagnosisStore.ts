@@ -94,7 +94,8 @@ const mountedDays = new Set<string>();
 /** Serialises background merges per day so concurrent chapters never fetch the baseline twice or drop an update. */
 const mergeQueue = new Map<string, Promise<void>>();
 const finalizing = new Set<string>();
-const cancelPromises = new WeakMap<AIRun, Promise<boolean>>();
+const cancelPromises = new Map<string, Promise<boolean>>();
+const cancelKeyOf = (key: string, jobId: string | null) => jobId || key;
 
 function makeJobId(): string {
   const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -272,7 +273,7 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
     )).then(() => {
       schedulePoll();
     }, async (reason: unknown) => {
-      const pendingCancel = cancelPromises.get(run);
+      const pendingCancel = cancelPromises.get(cancelKeyOf(key, jobId));
       const cancelOk = pendingCancel ? await pendingCancel : false;
       const is499 = reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499;
       if (cancelOk || is499) {
@@ -302,8 +303,8 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
       throw reason;
     }
   })).then(async (results) => {
-    // Never clear run while a cancel HTTP request for this run is still in flight!
-    const pendingCancel = cancelPromises.get(run);
+    // Never clear run while a cancel HTTP request for this jobId is still in flight!
+    const pendingCancel = cancelPromises.get(cancelKeyOf(key, jobId));
     const cancelConfirmed = pendingCancel ? await pendingCancel : false;
     const seconds = Math.round((Date.now() - run.started) / 1000);
     const isCancelReason = (reason: unknown) => cancelConfirmed || isAbort(reason) || (reason instanceof Error && 'status' in reason && (reason as { status?: number }).status === 499);
@@ -325,6 +326,7 @@ export function cancelDiagnosis(workbookId: string, day: string) {
   const key = dayKey(workbookId, day);
   const run = entries.get(key)?.run;
   if (!run || run.cancelling) return;
+  const cKey = cancelKeyOf(key, run.jobId);
   patchEntry(key, (entry) => entry.run === run ? { run: { ...entry.run, cancelling: true } } : null);
   const p = api.cancelDayDiagnosis({ workbook_id: workbookId, trading_day: day, ...(run.jobId ? { job_id: run.jobId } : {}) }).then(() => {
     if (run.controller) {
@@ -343,8 +345,10 @@ export function cancelDiagnosis(workbookId: string, day: string) {
       ? { run: { ...entry.run, cancelling: false }, lastNotice: { tone: 'error', text: describeError(reason, '取消后台 AI 诊断') } }
       : null);
     return false;
+  }).finally(() => {
+    if (cancelPromises.get(cKey) === p) cancelPromises.delete(cKey);
   });
-  cancelPromises.set(run, p);
+  cancelPromises.set(cKey, p);
 }
 
 /* ---------------------------------------------------------------- F5 reconnect */
