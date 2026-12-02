@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	c "portfolio/internal/contracts"
 )
@@ -64,6 +65,106 @@ func TestNumericCorrectionIsBoundedAndUsesOriginalEvidence(t *testing.T) {
 				if status != http.StatusBadGateway {
 					t.Fatal("final unverified claim must still be rejected")
 				}
+			}
+		})
+	}
+}
+
+func TestNumericCorrectionHTTPPersistenceAndCancellation(t *testing.T) {
+	for _, cancelCorrection := range []bool{false, true} {
+		name := "corrected_and_saved"
+		if cancelCorrection {
+			name = "cancel_during_correction"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := isolatedAI(t)
+			addEvidenceTrade(t, s)
+			var calls atomic.Int32
+			entered := make(chan struct{})
+			cancelled := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					t.Error(err)
+					return
+				}
+				if calls.Add(1) == 1 {
+					completion(w, `{"trade_drafts":[{"trade_id":"trade-1","evidence":"Unverified $987654.32"}]}`)
+					return
+				}
+				close(entered)
+				if cancelCorrection {
+					select {
+					case <-r.Context().Done():
+						close(cancelled)
+						return
+					case <-release:
+						return
+					}
+				}
+				var saved int
+				if err := s.database.QueryRow("SELECT count(*) FROM ai_runs").Scan(&saved); err != nil || saved != 0 {
+					t.Error("unverified first draft was persisted before correction")
+				}
+				completion(w, `{"trade_drafts":[{"trade_id":"trade-1","evidence":"Known $903.75","insufficient_evidence":true}]}`)
+			}))
+			t.Cleanup(providerServer.Close)
+			configMain(t, s, providerServer.URL, "deepseek-v4-pro")
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST "+c.APIPrefix+"/ai/diagnose-day", s.diagnoseDay)
+			mux.HandleFunc("POST "+c.APIPrefix+"/ai/diagnose-day/cancel", s.cancelDiagnosisDay)
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			client := server.Client()
+			client.Timeout = 5 * time.Second
+			type outcome struct {
+				status int
+				body   []byte
+				err    error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				response, err := client.Post(server.URL+c.APIPrefix+"/ai/diagnose-day", "application/json", strings.NewReader(`{"workbook_id":"wb_default_live","trading_day":"2026-06-01","section":"KEY_TRADES","job_id":"job_numeric_http"}`))
+				if err != nil {
+					done <- outcome{err: err}
+					return
+				}
+				defer response.Body.Close()
+				body, err := io.ReadAll(response.Body)
+				done <- outcome{response.StatusCode, body, err}
+			}()
+			awaitDone(t, entered)
+			wantStatus, wantSaved := http.StatusOK, 1
+			if cancelCorrection {
+				response, err := client.Post(server.URL+c.APIPrefix+"/ai/diagnose-day/cancel", "application/json", strings.NewReader(`{"workbook_id":"wb_default_live","trading_day":"2026-06-01","job_id":"job_numeric_http"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				if response.StatusCode != http.StatusOK {
+					t.Fatal("cancel request failed")
+				}
+				wantStatus, wantSaved = 499, 0
+				awaitDone(t, cancelled)
+			}
+			select {
+			case result := <-done:
+				if result.err != nil || result.status != wantStatus {
+					t.Fatalf("correction HTTP status=%d error=%v", result.status, result.err)
+				}
+				if !cancelCorrection {
+					var out c.DiagnoseDayResponse
+					if json.Unmarshal(result.body, &out) != nil || out.RunID == "" || len(out.TradeDrafts) != 1 {
+						t.Fatal("corrected HTTP response was not a saved draft")
+					}
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("correction did not finish within the HTTP test budget")
+			}
+			var saved int
+			if err := s.database.QueryRow("SELECT count(*) FROM ai_runs").Scan(&saved); err != nil || saved != wantSaved || calls.Load() != 2 {
+				t.Fatalf("correction saved=%d calls=%d error=%v", saved, calls.Load(), err)
 			}
 		})
 	}
