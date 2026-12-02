@@ -420,10 +420,10 @@ async function finalizeRemote(key: string, run: AIRun, job: DayDiagnosisJob | nu
   let notice = completionNotice(statuses.length, done, seconds, failed, cancelled);
   const doneRunIds = new Set((job?.sections ?? []).filter((s) => s.state === 'DONE' && s.run_id).map((s) => s.run_id as string));
   try {
-    if (done > 0 && (job === null || doneRunIds.size > 0)) {
+    if (done > 0 && doneRunIds.size > 0) {
       const review = await api.getDailyReview(workbookId, day);
       const latest = review.latest_ai_run;
-      if (latest?.output && !latest.stale && (doneRunIds.size === 0 || doneRunIds.has(latest.id))) {
+      if (latest?.output && !latest.stale && doneRunIds.has(latest.id)) {
         addOutput(key, latest.output);
         await landOutput(workbookId, day, latest.output, latest.id, review);
       }

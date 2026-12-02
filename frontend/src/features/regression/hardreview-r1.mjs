@@ -86,7 +86,7 @@ const mockAI = createServer(async (request, response) => {
       if (sseGate) {
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
         const sseChunk = (delta, finish = '') => `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`;
-        response.write(sseChunk({ reasoning_content: `正在推演 ${evidence.trading_day} ${section} 费用 $\n195.00\n继续分析结构与风控链… ` }));
+        response.write(sseChunk({ reasoning_content: `正在推演 ${evidence.trading_day} ${section} 费用 $\n 195.00\n继续分析结构与风控链… ` }));
         const fullJson = JSON.stringify(output);
         const half = Math.floor(fullJson.length / 2);
         response.write(sseChunk({ content: fullJson.slice(0, half) }));
@@ -1493,12 +1493,18 @@ try {
     const pe = await streamWin.evaluate((el) => getComputedStyle(el).pointerEvents);
     assert.equal(pe, 'none', 'live stream window must be non-interactive / non-expandable');
 
-    // P1-1 regression: toggling Zen ON mid-stream after cross-newline "$\n195.00\n" must leave zero plaintext amounts in stream window!
+    // P1-1 regression: toggling Zen ON both on-page and off-page (remount) after "$\n 195.00\n" must leave zero plaintext amounts!
     await setZen(true);
     await page.waitForFunction(() => {
       const txt = document.querySelector('[data-testid="ai-live-stream-window"]')?.textContent ?? '';
       return !txt.includes('195.00');
     }, null, { timeout: 4000 });
+    await setZen(false);
+    await page.locator('#sidebar').getByRole('link', { name: '统计总览', exact: true }).click();
+    await setZen(true);
+    await page.locator('#sidebar').getByRole('link', { name: '复盘日志', exact: true }).click();
+    await streamWin.waitFor({ state: 'visible' });
+    assert.ok(!(await streamWin.innerText()).includes('195.00'), 'remounting stream window in Zen must purge pre-Zen plaintext');
     await setZen(false);
 
     // Navigate away across pages (#statistics -> #stocks-overview -> #settings) and back via SPA sidebar:

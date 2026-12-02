@@ -46,6 +46,7 @@ interface LiveStream {
   retryTimer: number | null;
   snapshot: LiveSnapshot | null;
   dirty: boolean;
+  unpurgedForZen: boolean;
 }
 
 const MAX_LINES = 40;
@@ -220,6 +221,7 @@ function dispatch(stream: LiveStream, name: string, data: string): boolean {
   const event = parseEvent(data);
   if (!event || event.seq <= stream.lastSeq) return true;
   stream.lastSeq = event.seq;
+  stream.unpurgedForZen = true;
   if (stream.troubled) { stream.troubled = false; systemLine(stream, '流式通道已恢复，继续接收…'); }
   stream.failures = 0;
   feed(stream, event);
@@ -299,36 +301,41 @@ function retry(stream: LiveStream, why: string) {
 const OPEN_MARKER = /⟦[^⟧]*$/u;
 /** Digits a still-growing line ends with may become an amount once "USD" / "美元" arrives. */
 const TRAILING_NUMBER = /[+\-−]?\d[\d,]*(?:\.\d*)?\s?[kKmMbB万亿]?\s?(?:[Uu](?:[Ss][Dd]?)?|美)?$/u;
-/** Digits a length-split line starts with may be the tail of an amount on the previous line. */
-const LEADING_NUMBER = /^[+\-−]?[\d,.]+/u;
+/** Digits a length-split or newline-split line starts with (including leading spaces) may be the tail of an amount on the previous line. */
+const LEADING_NUMBER = /^\s*[+\-−]?[\d,.]+/u;
 /** Any dollar sign not already part of a masked amount ("$" streamed ahead of its digits). */
 const BARE_DOLLAR = /\$(?!••••)/gu;
 
-const CURRENCY_PREFIX_TAIL = /(?:⟦(?:$:?)?|(?:US$|USD|$))s*$/iu;
-const CURRENCY_SUFFIX_HEAD = /^s*(?:USD|美元|美金)/iu;
+const CURRENCY_PREFIX_TAIL = /(?:⟦(?:\$:?)?|(?:US\$|USD|\$))\s*$/iu;
+const CURRENCY_SUFFIX_HEAD = /^\s*(?:USD\b|美元|美金)/iu;
 
 /** Display text of one line: markers resolved; in Zen mode every amount, partial or cross-line, is masked. */
 export function liveLineText(line: LiveLine, zen: boolean, prevRaw = '', nextRaw = '') {
   let text = line.open ? line.text.replace(OPEN_MARKER, zen ? '••••' : '…') : line.text;
   text = plainNumberText(text, zen);
   if (!zen) return text;
-  if (line.continued || CURRENCY_PREFIX_TAIL.test(prevRaw)) text = text.replace(LEADING_NUMBER, '••••');
+  if (line.continued || CURRENCY_PREFIX_TAIL.test(prevRaw)) {
+    text = text.replace(LEADING_NUMBER, (m) => (m.match(/^\s*/u)?.[0] ?? '') + '••••');
+  }
   if (CURRENCY_SUFFIX_HEAD.test(line.text) && TRAILING_NUMBER.test(prevRaw)) text = text.replace(CURRENCY_SUFFIX_HEAD, '$••••');
   if (line.open || CURRENCY_SUFFIX_HEAD.test(nextRaw)) text = text.replace(TRAILING_NUMBER, '••••');
   return text.replace(BARE_DOLLAR, '$••••');
 }
 
-/** When Zen is enabled mid-run, purge cached plaintext lines and replay server-redacted SSE from seq 0. */
-export function purgeAndReconnectForZen(key: string) {
+/** Ensures a stream holds no pre-Zen plaintext lines, whether Zen was toggled on-page or before remounting. */
+export function ensureZenStreamClean(key: string, zen: boolean, wasZen: boolean) {
   const stream = streams.get(key);
-  if (!stream || stream.finished) return;
-  pauseSocket(stream);
-  stream.lines = [];
-  stream.lastSeq = -1;
-  stream.snapshot = null;
-  pushLine(stream, null, 'SYSTEM', '已切换隐私模式，正在同步脱敏流…');
-  notifyNow(key);
-  if ((listeners.get(key)?.size ?? 0) > 0) resumeSocket(stream);
+  if (!stream || stream.finished || !zen) return;
+  if (!wasZen || stream.unpurgedForZen) {
+    pauseSocket(stream);
+    stream.lines = [];
+    stream.lastSeq = -1;
+    stream.snapshot = null;
+    stream.unpurgedForZen = false;
+    pushLine(stream, null, 'SYSTEM', '已切换隐私模式，正在同步脱敏流…');
+    notifyNow(key);
+    if ((listeners.get(key)?.size ?? 0) > 0) resumeSocket(stream);
+  }
 }
 
 /* ---------------------------------------------------------------- lifecycle (driven by diagnosisStore) */
@@ -337,7 +344,7 @@ export function openLiveStream(key: string, workbookId: string, day: string) {
   if (streams.has(key)) return;
   const stream: LiveStream = {
     key, url: dayDiagnosisStreamURL(workbookId, day), controller: new AbortController(), openedAt: Date.now(), lines: [], nextId: 0, hotId: 0,
-    lastSeq: -1, finished: false, failures: 0, troubled: false, retryTimer: null, snapshot: null, dirty: true,
+    lastSeq: -1, finished: false, failures: 0, troubled: false, retryTimer: null, snapshot: null, dirty: true, unpurgedForZen: false,
   };
   streams.set(key, stream);
   pushLine(stream, null, 'SYSTEM', '正在建立流式通道并汇总当日账本证据…');

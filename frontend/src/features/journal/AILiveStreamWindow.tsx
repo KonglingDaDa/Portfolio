@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { DiagnoseSection } from '../../contracts/types';
-import { liveLineText, purgeAndReconnectForZen, useLiveStream } from './liveStream';
+import { ensureZenStreamClean, liveLineText, useLiveStream } from './liveStream';
 import type { LiveKind } from './liveStream';
 
 /*
@@ -23,7 +23,7 @@ export function AILiveStreamWindow({ streamKey, zen }: { streamKey: string; zen:
   const prevZen = useRef(zen);
 
   useEffect(() => {
-    if (!prevZen.current && zen) purgeAndReconnectForZen(streamKey);
+    ensureZenStreamClean(streamKey, zen, prevZen.current);
     prevZen.current = zen;
   }, [zen, streamKey]);
 
