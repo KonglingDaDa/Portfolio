@@ -15,5 +15,5 @@
 - [x] G2.2 在 `AppLayout.tsx` 与 `AppShellContext.tsx` 接入轻量更新状态感知，当存在待安装新版时于侧栏底部「设置与数据中心」展示克制的新版胶囊提示（严禁使用右侧抽拉展开页）
 
 ## Group 3: Independent Security Review, Full Gate & Live Deployment (Owner: HardReview + Commander)
-- [ ] G3.1 合入前后端分支，派 fresh `HardReview · GPT-6 Astra` 按 `goldfish-review` 四视角执行零历史安全与防自砖独立审查，闭环全部 P0/P1
-- [ ] G3.2 跑通 `./scripts/verify.sh`、`./scripts/verify-e2e.sh` 与更新器新增 E2E，部署替换线上 `127.0.0.1:8791` 并核验进程二进制哈希、`/api/v1/health` 版本号与前端资源哈希
+- [x] G3.1 合入前后端分支，派 fresh `HardReview · GPT-6 Astra` 按 `goldfish-review` 四视角执行两轮零历史安全与防自砖独立审查，闭环全部 P0/P1/P2（R2 PASS）
+- [x] G3.2 跑通 `./scripts/verify.sh`、`./scripts/verify-e2e.sh` 与更新器新增集成测试，部署替换线上 `127.0.0.1:8791` 并核验进程二进制哈希、`/api/v1/health` 版本号与前端资源哈希

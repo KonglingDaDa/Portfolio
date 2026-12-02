@@ -310,7 +310,7 @@ function HandoverCard({ handover }: { handover: Handover }) {
         <div className="st-up-outcome-body">
           <h2 id="st-up-handover-title">{rolled ? '新版本未能通过启动健康检查' : `${limit} 秒内未检测到新引擎上线`}</h2>
           <p>{rolled
-            ? <>看门狗已自动无损回退至 <code>{handover.onlineVersion}</code>，交易账本完好无损。正在读取回退原因…</>
+            ? <>检测到引擎运行版本为 <code>{handover.onlineVersion}</code>（未切换至目标版本），正在确认更新结果与回退详情…</>
             : <>更新可能仍在进行，或已在后台回退。刷新页面即可查看引擎的最新状态。</>}</p>
         </div>
         <div className="st-up-outcome-actions">

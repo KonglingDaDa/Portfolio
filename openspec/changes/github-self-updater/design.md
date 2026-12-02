@@ -59,7 +59,7 @@
   │ 1. Check !ai.HasActiveJobs() -> else 409 CONFLICT
   │ 2. Re-verify staged binary SHA-256 matches verified manifest (anti-TOCTOU)
   │ 3. VACUUM INTO <stateDir>/backups/pre-update-v0.1.0-to-v0.2.0-<ts>.db (keep latest 5)
-  │ 4. Copy verified binary -> <stateDir>/.update-stage/worker-<ts>[.exe], write handover.json
+  │ 4. Copy proven-healthy running TargetExec -> <stateDir>/.update-stage/worker-<ts>[.exe], write handover.json
   │ 5. Spawn detached: worker --update-worker handover.json
   │ 6. Return HTTP 202 Accepted { applying: true, old_instance_id, target_version }
   ▼ 7. After 150ms flush: cancel server context -> graceful HTTP Shutdown + SQLite WAL close -> exit 0
@@ -74,6 +74,6 @@
   │     │    write outcome.json { kind: "SUCCEEDED" }, clean stage temp, exit 0
   │     └─ FAIL (process exited early or health timeout):
   │          kill broken child -> restore <targetExec>.prev -> <targetExec>
-  │          if SQLite open fails, restore pre-update backup db -> respawn known-good old server
+  │          unconditionally restore pre-update backup db (verified via mode=ro) -> respawn known-good old server (5 retries)
   │          write outcome.json { kind: "ROLLED_BACK", message: reason } -> exit 0
 ```
