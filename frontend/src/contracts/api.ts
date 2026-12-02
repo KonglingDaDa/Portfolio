@@ -108,6 +108,7 @@ export const api = {
   // ai
   translate: (input: DTO.TranslateRequest, signal?: AbortSignal) => request<DTO.TranslateResponse>('POST', '/ai/translate', input, signal),
   diagnoseDay: (input: DTO.DiagnoseDayRequest, signal?: AbortSignal) => request<DTO.DiagnoseDayResponse>('POST', '/ai/diagnose-day', input, signal),
+  startDayDiagnosisAsync: (input: DTO.DiagnoseDayRequest, signal?: AbortSignal) => request<DTO.CancelDayDiagnosisResponse>('POST', '/ai/diagnose-day?async=1', input, signal),
   listDayDiagnosisJobs: (signal?: AbortSignal) => request<DTO.DayDiagnosisJob[]>('GET', '/ai/diagnose-day/jobs', undefined, signal),
   cancelDayDiagnosis: (input: DTO.CancelDayDiagnosisRequest, signal?: AbortSignal) => request<DTO.CancelDayDiagnosisResponse>('POST', '/ai/diagnose-day/cancel', input, signal),
   diagnoseTrade: (input: DTO.DiagnoseTradeRequest, signal?: AbortSignal) => request<DTO.TradeAIDraft>('POST', '/ai/diagnose-trade', input, signal),

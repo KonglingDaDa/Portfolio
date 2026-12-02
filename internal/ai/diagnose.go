@@ -123,6 +123,10 @@ func (s service) diagnoseDay(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	if r.URL.Query().Get("async") == "1" {
+		c.WriteJSON(w, http.StatusAccepted, c.CancelDayDiagnosisResponse{Cancelled: false})
+		return
+	}
 	select {
 	case <-r.Context().Done():
 		return
@@ -258,9 +262,6 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 	return out, nil
 }
 
-func validDiagnosis(out c.DiagnoseDayResponse, ids map[string]bool) bool {
-	return validDiagnosisSection(out, ids, c.DiagnoseSectionAll)
-}
 func validDiagnosisSection(out c.DiagnoseDayResponse, ids map[string]bool, section c.DiagnoseSection) bool {
 	present := func(s string) bool { return strings.TrimSpace(s) != "" }
 	known := func(id *string) bool { return id == nil || ids[*id] }

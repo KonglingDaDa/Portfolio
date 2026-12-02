@@ -250,6 +250,21 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
 }): boolean {
   const key = dayKey(workbookId, day);
   if (entries.get(key)?.run) return false;
+  const hasOtherLocalRun = [...entries.values()].some((e) => e.run && !e.run.remote);
+  if (hasOtherLocalRun) {
+    // Browsers cap HTTP/1.1 to 6 sockets per origin. Firing parallel days via detached ?async=1
+    // keeps sockets free for navigation and live SSE while Go runs all chapters concurrently.
+    const run: AIRun = { controller: null, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
+    patchEntry(key, { run, lastNotice: null, undo });
+    void Promise.all(sections.map((section) =>
+      api.startDayDiagnosisAsync({ workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) })
+    )).then(() => {
+      schedulePoll();
+    }, (reason: unknown) => {
+      patchEntry(key, (entry) => entry.run === run ? { run: null, lastNotice: { tone: 'error', text: describeError(reason, 'AI 诊断') }, undo: null } : null);
+    });
+    return true;
+  }
   const controller = new AbortController();
   const run: AIRun = { controller, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: false };
   patchEntry(key, { run, lastNotice: null, undo });

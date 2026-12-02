@@ -328,21 +328,23 @@ func (s service) testConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	p, err := loadProvider(r.Context(), s.database)
+	reportedModel := p.Model
 	if err == nil {
 		switch target {
 		case "MAIN":
 			p, err = s.resolve(r.Context())
+			reportedModel = p.Model
 			if err == nil {
 				_, err = s.complete(r.Context(), p, "This is a connection test. Reply with the single word OK.", "Connection test", false, 512)
 			}
 		case "JEV":
-			p.Model = p.Jev.Model
+			reportedModel = p.Jev.Model
 			_, err = s.evaluateJev(r.Context(), p.Jev, map[string]any{"connection_test": true}, map[string]JevQuestion{"ok": {Type: "noul", Instructions: "Is connection_test true?"}})
 		case "EMBEDDING":
-			p.Model = p.Embedding.Model
+			reportedModel = p.Embedding.Model
 			_, err = s.embed(r.Context(), p.Embedding, []string{"connection test"})
 		case "SEARCH":
-			p.Model = p.Search.Provider
+			reportedModel = p.Search.Provider
 			_, err = s.search(r.Context(), p.Search, "Federal Reserve", time.Now().Format(time.DateOnly), p)
 		default:
 			badRequest(w, "Target 必须为 MAIN / JEV / EMBEDDING / SEARCH")
@@ -353,5 +355,5 @@ func (s service) testConfig(w http.ResponseWriter, r *http.Request) {
 		aiError(w, r, err)
 		return
 	}
-	c.WriteJSON(w, http.StatusOK, c.AIConnectionResult{Reachable: true, Model: p.Model, LatencyMS: time.Since(start).Milliseconds(), Detail: "连接成功"})
+	c.WriteJSON(w, http.StatusOK, c.AIConnectionResult{Reachable: true, Model: reportedModel, LatencyMS: time.Since(start).Milliseconds(), Detail: "连接成功"})
 }

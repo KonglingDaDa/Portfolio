@@ -325,6 +325,19 @@ export function openLiveStream(key: string, workbookId: string, day: string) {
   streams.set(key, stream);
   pushLine(stream, null, 'SYSTEM', '正在建立流式通道并汇总当日账本证据…');
   notifyNow(key);
+  if ((listeners.get(key)?.size ?? 0) > 0) run(stream);
+}
+
+function pauseSocket(stream: LiveStream) {
+  stream.controller.abort();
+  if (stream.retryTimer !== null) { window.clearTimeout(stream.retryTimer); stream.retryTimer = null; }
+}
+
+function resumeSocket(stream: LiveStream) {
+  if (stream.finished || !stream.controller.signal.aborted) return;
+  stream.controller = new AbortController();
+  stream.failures = 0;
+  stream.troubled = false;
   run(stream);
 }
 
@@ -333,8 +346,7 @@ export function closeLiveStream(key: string) {
   const stream = streams.get(key);
   if (!stream) return;
   streams.delete(key);
-  stream.controller.abort();
-  if (stream.retryTimer !== null) window.clearTimeout(stream.retryTimer);
+  pauseSocket(stream);
   stream.lines = [];
   notifyNow(key);
 }
@@ -343,12 +355,23 @@ export function useLiveStream(key: string): LiveSnapshot | null {
   const subscribe = useCallback((listener: () => void) => {
     let set = listeners.get(key);
     if (!set) { set = new Set(); listeners.set(key, set); }
+    const wasEmpty = set.size === 0;
     set.add(listener);
     const stream = streams.get(key);
-    if (stream?.dirty) schedule(stream);
+    if (stream) {
+      if (wasEmpty) {
+        if (stream.controller.signal.aborted) resumeSocket(stream);
+        else if (stream.retryTimer === null && stream.lastSeq < 0) run(stream);
+      }
+      if (stream.dirty) schedule(stream);
+    }
     return () => {
       set.delete(listener);
-      if (set.size === 0) listeners.delete(key);
+      if (set.size === 0) {
+        listeners.delete(key);
+        const current = streams.get(key);
+        if (current) pauseSocket(current);
+      }
     };
   }, [key]);
   const read = () => snapshotOf(key);

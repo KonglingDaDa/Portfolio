@@ -16,15 +16,32 @@ import { createServer } from 'node:http';
 const upstreamRequests = [], upstreamErrors = [];
 const reasoningSentinel = 'PRIVATE_REASONING_MUST_NEVER_RENDER';
 let chapterGate = null;
+const sseDayGates = new Map();
 const mockAI = createServer(async (request, response) => {
   try {
     let raw = '';
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
-    const record = { path: request.url, raw, body };
+    const record = { path: request.url, raw, body, auth: request.headers.authorization ?? '' };
     upstreamRequests.push(record);
     let result;
-    if (request.url === '/v1/systemone') {
+    if (request.url === '/v1/tools/search') {
+      assert.equal(typeof body.query, 'string');
+      assert.ok([...body.query].length >= 1 && [...body.query].length <= 128, `DeepSeek search query exceeded 128 runes: ${body.query.length}`);
+      assert.equal(body.need_content, true);
+      result = {
+        results: [{
+          rerank_score: 2.6,
+          title: 'FOMC Macro Release',
+          url: 'https://federalreserve.gov/newsevents/pressreleases/monetary20260701a.htm',
+          snippet: 'FOMC policy statement summary.',
+          summary: 'Federal Reserve maintained policy rate band with data-dependent guidance.',
+          content: 'Official Federal Reserve release content before regular close.',
+          date: '2026-07-01T18:00:00Z',
+          authority: 4,
+        }],
+      };
+    } else if (request.url === '/v1/systemone') {
       assert.equal(body.model, 'jev-latest');
       result = { answers: Object.fromEntries(Object.entries(body.questions).map(([id, q]) => [id,
         q.type === 'choice' ? { choice: Object.keys(q.criteria)[0], confidence: 0.99 }
@@ -65,6 +82,20 @@ const mockAI = createServer(async (request, response) => {
       else if (system.includes('五个复盘维度')) output = { summary: '五维体检：已核对当前筛选范围。', findings: [{ title: '记录完整度', detail: '继续补录缺失的复盘标签。' }], lessons: [{ title: '补全标签', action: '逐笔核对未填写项。' }], insufficient_evidence: false };
       else if (system.includes('当前组合记录')) output = { summary: '组合体检：已核对当前账户。', findings: [{ title: '计划完整度', detail: '核对未填写的计划字段。' }], insufficient_evidence: false };
       else throw new Error(`Unexpected AI prompt: ${system.slice(0, 180)}`);
+      const sseGate = !connection && evidence.trading_day ? sseDayGates.get(evidence.trading_day) : null;
+      if (sseGate) {
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
+        const sseChunk = (delta, finish = '') => `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`;
+        response.write(sseChunk({ reasoning_content: `正在推演 ${evidence.trading_day} ${section} 结构与风控链… ` }));
+        const fullJson = JSON.stringify(output);
+        const half = Math.floor(fullJson.length / 2);
+        response.write(sseChunk({ content: fullJson.slice(0, half) }));
+        sseGate.markStarted(section);
+        await sseGate.waitRelease();
+        response.write(sseChunk({ content: fullJson.slice(half) }, 'stop'));
+        response.end('data: [DONE]\n\n');
+        return;
+      }
       result = { model: body.model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', reasoning_content: reasoningSentinel,
         content: '```json\n' + JSON.stringify(output) + '\n```' } }] };
     }
@@ -1396,6 +1427,114 @@ try {
   await page.getByRole('button', { name: /重载最新内容/ }).first().click();
   await waitText(page.locator('.jr-comment-card'), '会话 B 已落库新版本');
   console.log('PASS T10-06: checklist spoof guard, unaccepted AI lesson isolation, draft baseRevision 409 lock, and multi-format USD zen masking');
+
+  // T10-07: DeepSeek search API (auto main-key reuse + <=128 rune batching), reasoning_effort UI,
+  // full-width shallow-height AILiveStreamWindow (tool + thinking + content), cross-page persistence,
+  // prior-day dependency warning modal, and parallel Tue/Wed independent execution.
+  await open('settings');
+  await page.getByRole('tab', { name: 'AI 与界面偏好', exact: true }).click();
+  await mainAI.locator('#ai-main-key').fill('fixture-only-deepseek-key');
+  await submit(mainAI.getByRole('button', { name: '保存配置', exact: true }), '/settings/ai', 'PUT');
+  await mainAI.getByRole('button', { name: /精炼快速/ }).waitFor();
+  assert.equal(await mainAI.getByRole('button', { name: /精炼快速/ }).getAttribute('aria-pressed'), 'true');
+  const searchDetails = page.locator('details.st-module').filter({ hasText: '受控白名单联网搜索' });
+  if ((await searchDetails.getAttribute('open')) === null) await searchDetails.locator('summary').click();
+  await searchDetails.getByRole('button', { name: 'DeepSeek 搜索', exact: true }).click();
+  const searchEnable = searchDetails.locator('input[type="checkbox"]');
+  if (!(await searchEnable.isChecked())) await searchEnable.check();
+  await searchDetails.locator('input[type="url"]').fill(mockURL);
+  await submit(searchDetails.getByRole('button', { name: '保存模块', exact: true }), '/settings/ai', 'PUT');
+  await searchDetails.getByText(/复用主模型/).first().waitFor();
+  const dsSearchStart = upstreamRequests.length;
+  await submit(searchDetails.getByRole('button', { name: '测试连通性', exact: true }), '/settings/ai/test', 'POST');
+  await searchDetails.getByText('连通成功').waitFor();
+  const dsSearchCalls = upstreamRequests.slice(dsSearchStart).filter((r) => r.path === '/v1/tools/search');
+  assert.ok(dsSearchCalls.length >= 2 && dsSearchCalls.length <= 8, `expected batched DeepSeek /v1/tools/search calls, got ${dsSearchCalls.length}`);
+  assert.ok(dsSearchCalls.every((r) => r.auth === 'Bearer fixture-only-deepseek-key'), 'DeepSeek search must reuse saved main API key');
+  // Turn search back off for default sweep isolation.
+  await searchEnable.uncheck();
+  await submit(searchDetails.getByRole('button', { name: '保存模块', exact: true }), '/settings/ai', 'PUT');
+
+  const tueDay = '2026-07-14', wedDay = '2026-07-15';
+  await api('POST', '/intraday/trades', { mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', opened_at: `${tueDay}T14:00:00Z`, total_qty: '1', avg_entry_price: '6520', avg_exit_price: '6524', net_pnl: '20.00', realized_r: '1.00' });
+  await api('POST', '/intraday/trades', { mode: 'QUICK', workbook_id: book, symbol: 'MNQ', direction: 'SHORT', opened_at: `${wedDay}T14:30:00Z`, total_qty: '1', avg_entry_price: '21010', avg_exit_price: '21000', net_pnl: '20.00', realized_r: '1.25' });
+
+  const makeDayGate = () => {
+    let releaseFn;
+    const waitP = new Promise((r) => { releaseFn = r; });
+    const started = new Set();
+    let allStartedFn;
+    const allStarted = new Promise((r) => { allStartedFn = r; });
+    return {
+      markStarted(sec) { started.add(sec); if (started.size >= 3) allStartedFn(); },
+      waitAllStarted: () => allStarted,
+      waitRelease: () => waitP,
+      release: () => releaseFn(),
+    };
+  };
+  const tueGate = makeDayGate();
+  const wedGate = makeDayGate();
+  sseDayGates.set(tueDay, tueGate);
+  sseDayGates.set(wedDay, wedGate);
+  try {
+    await open('journal', `?jview=day&date=${tueDay}&workbook=${book}`);
+    await page.getByRole('button', { name: 'AI 诊断本日', exact: true }).click();
+    await tueGate.waitAllStarted();
+
+    const streamWin = page.getByTestId('ai-live-stream-window');
+    await streamWin.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="ai-live-stream-window"]');
+      const txt = el?.textContent ?? '';
+      return txt.includes('工具') && txt.includes('思考') && txt.includes('输出');
+    }, null, { timeout: 6000 });
+    const streamBox = await streamWin.boundingBox();
+    assert.ok(streamBox && streamBox.width >= 500 && streamBox.height <= 96, `expected wide shallow stream ticker, got ${JSON.stringify(streamBox)}`);
+    const pe = await streamWin.evaluate((el) => getComputedStyle(el).pointerEvents);
+    assert.equal(pe, 'none', 'live stream window must be non-interactive / non-expandable');
+
+    // Navigate away across pages (#statistics -> #stocks-overview -> #settings) and back via SPA sidebar:
+    await page.locator('#sidebar').getByRole('link', { name: '统计总览', exact: true }).click();
+    await page.getByTestId('nav-journal-ai-running').waitFor({ state: 'visible' });
+    assert.equal((await page.getByTestId('nav-journal-ai-running').innerText()).trim(), '诊断中');
+    await page.locator('#sidebar').getByRole('link', { name: '设置与数据中心', exact: true }).click();
+    assert.equal(await page.getByTestId('nav-journal-ai-running').isVisible(), true);
+    await page.locator('#sidebar').getByRole('link', { name: '复盘日志', exact: true }).click();
+    await page.getByRole('button', { name: /取消/ }).first().waitFor({ state: 'visible' });
+    await streamWin.waitFor({ state: 'visible' });
+
+    // Switch to Wednesday (2026-07-15) while Tuesday (2026-07-14) is still diagnosing -> dependency dialog must prompt!
+    await page.locator('.jr-week button').filter({ hasText: '15' }).first().click();
+    await page.getByText(wedDay).first().waitFor();
+    await page.getByRole('button', { name: 'AI 诊断本日', exact: true }).click();
+    const depDialog = page.getByTestId('prior-day-dependency-dialog');
+    await depDialog.waitFor({ state: 'visible' });
+    assert.ok((await depDialog.innerText()).includes(tueDay), 'dependency dialog must cite running Tuesday');
+    await page.getByTestId('confirm-parallel-diagnose').click();
+    await wedGate.waitAllStarted();
+    await page.waitForFunction(() => document.querySelector('[data-testid="nav-journal-ai-running"]')?.textContent?.includes('2天诊断中'));
+
+    // Release Tuesday in the background while viewing Wednesday; Tuesday merges into draftCache without interrupting Wednesday!
+    tueGate.release();
+    await page.waitForFunction(() => document.querySelector('[data-testid="nav-journal-ai-running"]')?.textContent?.trim() === '诊断中');
+    assert.equal(await streamWin.isVisible(), true, 'Wednesday stream must remain active after Tuesday finishes');
+
+    // Release Wednesday; live stream window must immediately unmount and leave zero reasoning text in DOM!
+    wedGate.release();
+    await page.getByText('AI 诊断完成 3/3 章').waitFor();
+    assert.equal(await streamWin.count(), 0, 'live stream window must unmount when diagnosis finishes');
+    assert.equal(await page.getByTestId('nav-journal-ai-running').count(), 0);
+    assert.ok(!(await page.locator('body').innerText()).includes('正在推演'), 'transient thinking text must not remain after completion');
+
+    // Switch back to Tuesday and verify background-merged purple AI drafts are waiting intact!
+    await page.locator('.jr-week button').filter({ hasText: '14' }).first().click();
+    await page.locator('.jr-ai-tag').first().waitFor();
+  } finally {
+    tueGate.release();
+    wedGate.release();
+    sseDayGates.clear();
+  }
+  console.log('PASS T10-07: DeepSeek search key reuse, live Tool+Thinking+Content ticker, cross-page persistence, prior-day prompt & parallel Tue/Wed runs');
 
   // Final privacy sweep includes the newly persisted AI drafts and expanded trade content.
   const sweepAmounts = [...historicalAmounts, ...stockAmounts, aiTrade.net_pnl, aiTrade.avg_entry_price, aiTrade.avg_exit_price, '777.00', '888.00', '999.00', '6611.25'];
