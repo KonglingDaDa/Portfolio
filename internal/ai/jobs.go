@@ -18,6 +18,9 @@ type diagnosisResult struct {
 	response c.DiagnoseDayResponse
 	err      error
 }
+
+// Each pointer is one execution generation. ctx, cancel and done are immutable
+// after publication; restarting a logical JobID creates a new generation.
 type diagnosisJob struct {
 	metadata c.DayDiagnosisJob
 	ctx      context.Context
@@ -90,25 +93,30 @@ func (r *jobRegistry) start(in c.DiagnoseDayRequest, section c.DiagnoseSection) 
 			err:    &gatewayError{http.StatusConflict, c.CodeConflict, "该交易日已有正在运行的诊断任务"},
 		}, false
 	}
-	if job != nil && !job.metadata.Active && reqID != "" && job.metadata.JobID == reqID {
-		ctx, cancel := context.WithTimeout(shareTaskPrivacy(context.Background(), job.ctx), gatewayTimeout)
-		job.ctx = ctx
-		job.cancel = cancel
-		job.metadata.Active = true
-		job.metadata.UpdatedAt = now
-		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
-		job.done = make(chan struct{})
-		currentJob := job
-		go func() { <-ctx.Done(); r.stopIfCtx(currentJob, ctx) }()
-	} else if job == nil || !job.metadata.Active {
+	if job == nil || !job.metadata.Active {
 		assignedID := reqID
 		if assignedID == "" {
 			assignedID = "job_" + strings.TrimPrefix(newRunID(), "ai_")
 		}
-		ctx, cancel := context.WithTimeout(withTaskPrivacy(context.Background()), gatewayTimeout)
-		job = &diagnosisJob{metadata: c.DayDiagnosisJob{JobID: assignedID, WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}, ctx: ctx, cancel: cancel, sections: make(map[c.DiagnoseSection]*diagnosisResult)}
-		job.subscribers = make(map[chan c.AIStreamEvent]struct{})
-		job.done = make(chan struct{})
+		parent := withTaskPrivacy(context.Background())
+		metadata := c.DayDiagnosisJob{JobID: assignedID, WorkbookID: in.WorkbookID, TradingDay: in.TradingDay, Active: true, StartedAt: now, UpdatedAt: now}
+		sections := make(map[c.DiagnoseSection]*diagnosisResult)
+		var seq int64
+		if job != nil && reqID != "" && job.metadata.JobID == reqID {
+			// Carry only logical-job state across generations. Completed results
+			// are immutable; the maps, streams and cancellation lifetime are not shared.
+			parent = shareTaskPrivacy(parent, job.ctx)
+			metadata.StartedAt = job.metadata.StartedAt
+			seq = job.seq
+			for key, result := range job.sections {
+				sections[key] = result
+			}
+		}
+		ctx, cancel := context.WithTimeout(parent, gatewayTimeout)
+		job = &diagnosisJob{
+			metadata: metadata, ctx: ctx, cancel: cancel, sections: sections, seq: seq,
+			subscribers: make(map[chan c.AIStreamEvent]struct{}), done: make(chan struct{}),
+		}
 		r.jobs[key] = job
 		currentJob := job
 		go func() { <-ctx.Done(); r.stopIfCtx(currentJob, ctx) }()

@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync/atomic"
+	"sync"
 
 	"github.com/shopspring/decimal"
 )
@@ -21,7 +21,12 @@ var freeNumber = regexp.MustCompile(`[+-]?[0-9]+(?:\.[0-9]+)?(?:\s*[Rr%％])?`)
 
 type taskPrivacyKey struct{}
 
-type taskPrivacy struct{ zen atomic.Bool }
+// mu serializes privacy upgrades with the final database commit. Code holding
+// it must never acquire a database connection or wait for the database writer.
+type taskPrivacy struct {
+	mu  sync.Mutex
+	zen bool
+}
 
 // withTaskPrivacy creates one monotonically private task, or inherits its
 // parent's state. It never stores state on the service or a global context.
@@ -43,12 +48,24 @@ func shareTaskPrivacy(ctx, owner context.Context) context.Context {
 
 func retainTaskZen(ctx context.Context, observed bool) bool {
 	if state, ok := ctx.Value(taskPrivacyKey{}).(*taskPrivacy); ok {
-		if observed {
-			state.zen.Store(true)
-		}
-		return state.zen.Load()
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.zen = state.zen || observed
+		return state.zen
 	}
 	return observed
+}
+
+// withTaskPrivacyCommit requires a task context and an already acquired
+// database write transaction. write must Commit or Rollback before returning;
+// it must not call retainTaskZen/zenMode. The lexical lock scope includes both
+// the chosen privacy snapshot and the completed transaction.
+func withTaskPrivacyCommit(ctx context.Context, observed bool, write func(bool) error) error {
+	state := ctx.Value(taskPrivacyKey{}).(*taskPrivacy)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.zen = state.zen || observed
+	return write(state.zen)
 }
 
 func (s service) zenMode(ctx context.Context) (bool, error) {

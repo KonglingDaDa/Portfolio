@@ -158,72 +158,78 @@ func dayInputHash(raw []byte) string {
 	return evidenceHash(b)
 }
 func (s service) saveDayRun(ctx context.Context, in c.DiagnoseDayRequest, section c.DiagnoseSection, model string, evidence []byte, out *c.DiagnoseDayResponse) (err error) {
-	// Another section or observer may have latched privacy since generation
-	// completed. Apply that state before selecting/merging persisted chapters.
-	if retainTaskZen(ctx, out.ZenRedacted) && !out.ZenRedacted {
-		raw, err := json.Marshal(out)
-		if err != nil {
-			return err
-		}
-		checked, err := verifyNarrativeNumbers(raw, evidence, true)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(checked, out); err != nil {
-			return err
-		}
-		out.ZenRedacted = true
-	}
+	ctx = withTaskPrivacy(ctx)
 	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// Acquire SQLite's write lock before reading the previous chapter result.
+	// Lock order is database writer -> task privacy, never the reverse.
+	// A privacy upgrade remains free to finish while we wait for the connection
+	// or SQLite writer; the snapshot below therefore includes that upgrade.
 	if _, err = tx.ExecContext(ctx, "UPDATE app_settings SET value_json=value_json WHERE key='ai_config'"); err != nil {
 		return err
 	}
-	hash := out.EvidenceHash
-	if hash == "" {
-		hash = evidenceHash(evidence)
-	}
-	if section != c.DiagnoseSectionAll {
-		var raw, previousHash string
-		err = tx.QueryRowContext(ctx, `SELECT output_json,evidence_hash FROM ai_runs WHERE workbook_id=? AND trading_day=? AND scope='DAY_DIAGNOSIS' AND zen_redacted=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, in.WorkbookID, in.TradingDay, out.ZenRedacted).Scan(&raw, &previousHash)
-		previous := c.DiagnoseDayResponse{MarketPhasesInsufficientEvidence: true}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	return withTaskPrivacyCommit(ctx, out.ZenRedacted, func(zen bool) error {
+		// Rollback on any error before the privacy callback releases its lock.
+		defer tx.Rollback()
+		// This same snapshot governs chapter selection, merge, redaction, flags and
+		// commit. A concurrent upgrade is ordered either before this entire write
+		// or after its commit/rollback, never halfway through it.
+		out.ZenRedacted = zen
+		hash := out.EvidenceHash
+		if hash == "" {
+			hash = evidenceHash(evidence)
+		}
+		if section != c.DiagnoseSectionAll {
+			var raw, previousHash string
+			err = tx.QueryRowContext(ctx, `SELECT output_json,evidence_hash FROM ai_runs WHERE workbook_id=? AND trading_day=? AND scope='DAY_DIAGNOSIS' AND zen_redacted=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, in.WorkbookID, in.TradingDay, out.ZenRedacted).Scan(&raw, &previousHash)
+			previous := c.DiagnoseDayResponse{MarketPhasesInsufficientEvidence: true}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil && previousHash == hash {
+				if err = json.Unmarshal([]byte(raw), &previous); err != nil {
+					return err
+				}
+			}
+			switch section {
+			case c.DiagnoseSectionOverviewConclusion:
+				out.ExecutionNotes = previous.ExecutionNotes
+				out.TradeDrafts = previous.TradeDrafts
+			case c.DiagnoseSectionExecutionDiscipline:
+				previous.ExecutionNotes = out.ExecutionNotes
+				copyRunMetadata(&previous, *out)
+				*out = previous
+			case c.DiagnoseSectionKeyTrades:
+				previous.TradeDrafts = out.TradeDrafts
+				copyRunMetadata(&previous, *out)
+				*out = previous
+			}
+		}
+		out.RunID = newRunID()
+		out.EvidenceHash = hash
+		raw, err := json.Marshal(out)
+		if err != nil {
 			return err
 		}
-		if err == nil && previousHash == hash {
-			if err = json.Unmarshal([]byte(raw), &previous); err != nil {
+		if zen {
+			// Sanitize the entire merged output under the same commit snapshot,
+			// including any retained chapter, and return exactly what is persisted.
+			raw, err = verifyNarrativeNumbers(raw, evidence, true)
+			if err != nil {
+				return err
+			}
+			if err = json.Unmarshal(raw, out); err != nil {
 				return err
 			}
 		}
-		switch section {
-		case c.DiagnoseSectionOverviewConclusion:
-			out.ExecutionNotes = previous.ExecutionNotes
-			out.TradeDrafts = previous.TradeDrafts
-		case c.DiagnoseSectionExecutionDiscipline:
-			previous.ExecutionNotes = out.ExecutionNotes
-			copyRunMetadata(&previous, *out)
-			*out = previous
-		case c.DiagnoseSectionKeyTrades:
-			previous.TradeDrafts = out.TradeDrafts
-			copyRunMetadata(&previous, *out)
-			*out = previous
+		_, err = tx.ExecContext(ctx, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,model,prompt_version,evidence_hash,zen_redacted,output_json) VALUES (?,'DAY_DIAGNOSIS',?,?,?,'v2',?,?,?)`, out.RunID, in.WorkbookID, in.TradingDay, model, hash, out.ZenRedacted, string(raw))
+		if err != nil {
+			return err
 		}
-	}
-	out.RunID = newRunID()
-	out.EvidenceHash = hash
-	raw, err := json.Marshal(out)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,model,prompt_version,evidence_hash,zen_redacted,output_json) VALUES (?,'DAY_DIAGNOSIS',?,?,?,'v2',?,?,?)`, out.RunID, in.WorkbookID, in.TradingDay, model, hash, out.ZenRedacted, string(raw))
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+		return tx.Commit()
+	})
 }
 func copyRunMetadata(dst *c.DiagnoseDayResponse, src c.DiagnoseDayResponse) {
 	dst.ZenRedacted = src.ZenRedacted

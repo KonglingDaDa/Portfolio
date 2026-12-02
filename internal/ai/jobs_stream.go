@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -71,26 +72,39 @@ func (r *jobRegistry) closeStreamLocked(job *diagnosisJob) {
 	close(job.done)
 }
 
+// A subscription captures one generation and all of its stream boundaries
+// under the registry lock. It never follows a later generation of the JobID.
+type diagnosisSubscription struct {
+	job    *diagnosisJob
+	ctx    context.Context
+	done   <-chan struct{}
+	replay []c.AIStreamEvent
+	events chan c.AIStreamEvent
+}
+
 // Snapshot and registration are atomic: a publication belongs either to the
 // replay or to the live channel, never neither (or both).
-func (r *jobRegistry) subscribe(workbook, day string) (*diagnosisJob, []c.AIStreamEvent, chan c.AIStreamEvent) {
+func (r *jobRegistry) subscribe(workbook, day string) *diagnosisSubscription {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	job := r.jobs[jobKey(workbook, day)]
 	if job == nil || !job.metadata.Active {
-		return nil, nil, nil
+		return nil
 	}
 	ch := make(chan c.AIStreamEvent, 64)
 	job.subscribers[ch] = struct{}{}
-	return job, append([]c.AIStreamEvent(nil), job.replay...), ch
+	return &diagnosisSubscription{
+		job: job, ctx: job.ctx, done: job.done,
+		replay: append([]c.AIStreamEvent(nil), job.replay...), events: ch,
+	}
 }
 
-func (r *jobRegistry) unsubscribe(job *diagnosisJob, ch chan c.AIStreamEvent) {
+func (r *jobRegistry) unsubscribe(sub *diagnosisSubscription) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(job.subscribers, ch)
-	for len(ch) > 0 {
-		<-ch
+	delete(sub.job.subscribers, sub.events)
+	for len(sub.events) > 0 {
+		<-sub.events
 	}
 }
 
@@ -127,17 +141,18 @@ func (s service) streamDiagnosisDay(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	done := func() { write("event: done\ndata: {\"active\":false}\n\n") }
-	job, replay, ch := s.jobs.subscribe(workbook, day)
-	if job == nil {
+	sub := s.jobs.subscribe(workbook, day)
+	if sub == nil {
 		done()
 		return
 	}
-	defer s.jobs.unsubscribe(job, ch)
+	defer s.jobs.unsubscribe(sub)
+	replay, ch := sub.replay, sub.events
 	// The live setting is checked for every write, including replay queued while
 	// privacy was off. Such chunks may start/end halfway through a monetary token;
 	// conservative digit masking is required at this last boundary.
 	private := false
-	privacyCtx := shareTaskPrivacy(r.Context(), job.ctx)
+	privacyCtx := shareTaskPrivacy(r.Context(), sub.ctx)
 	send := func(event c.AIStreamEvent) bool {
 		zen, err := s.zenMode(privacyCtx)
 		if err != nil {
@@ -170,7 +185,7 @@ func (s service) streamDiagnosisDay(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			idle.Reset(15 * time.Second)
-		case <-job.done:
+		case <-sub.done:
 			// Completion is published after the last delta. Drain the bounded
 			// queue so selecting done cannot race away the final content chunk.
 			for {

@@ -923,8 +923,9 @@ func TestDiagnosisStreamBoundsCancellationAndValidation(t *testing.T) {
 	in := c.DiagnoseDayRequest{WorkbookID: "wb_default_live", TradingDay: "2026-06-01"}
 	job, result, _ := s.jobs.start(in, c.DiagnoseSectionAll)
 	defer s.jobs.stop(job, context.Canceled)
-	_, _, slow := s.jobs.subscribe(in.WorkbookID, in.TradingDay)
-	defer s.jobs.unsubscribe(job, slow)
+	sub := s.jobs.subscribe(in.WorkbookID, in.TradingDay)
+	defer s.jobs.unsubscribe(sub)
+	slow := sub.events
 	for i := 0; i < 500; i++ {
 		s.jobs.publish(job, c.DiagnoseSectionAll, c.AIStreamKindContent, fmt.Sprintf("line %d\n", i))
 	}
