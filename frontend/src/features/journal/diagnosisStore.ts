@@ -5,6 +5,7 @@ import type {
 } from '../../contracts/types';
 import { contentHash, mergeAI, pendingKeys, stableStringify } from './aiMerge';
 import { describeError, isAbort } from './labels';
+import { closeLiveStream, openLiveStream } from './liveStream';
 
 /*
  * Journal AI diagnosis store: one module-level singleton for the whole SPA lifetime.
@@ -209,7 +210,11 @@ function patchEntry(key: string, patch: Partial<DayDiagnosisEntry> | ((entry: Da
   const current = entries.get(key) ?? { key, workbookId, day, run: null, outputs: [], lastNotice: null, undo: null };
   const change = typeof patch === 'function' ? patch(current) : patch;
   if (!change) return;
-  entries.set(key, { ...current, ...change });
+  const next = { ...current, ...change };
+  entries.set(key, next);
+  // The live ticker exists exactly while the day has a run: no run, no connection and no buffered text.
+  if (next.run && !current.run) openLiveStream(key, workbookId, day);
+  else if (!next.run && current.run) closeLiveStream(key);
   emit();
 }
 
