@@ -8,6 +8,7 @@ import type {
 } from '../../contracts/types';
 import { AIField, ReadEditText } from './aiDraft';
 import type { AIBinding } from './aiDraft';
+import { AILiveStreamWindow } from './AILiveStreamWindow';
 import {
   acceptAll, acceptKey, applySuggestion, canFill, deriveSuggestions, discardKey, draftState, mergeAI, pendingKeys, pruneProvenance,
   sectionOfKey,
@@ -426,6 +427,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         onSave={() => void save()} onFocusTrade={openTradeInTimeline}
         aiControls={<AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
           onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />} />
+      {aiRun && <AILiveStreamWindow key={key} streamKey={key} zen={zen} />}
       <AIStatusBar run={aiRun} pending={pending.length} suggestions={suggestions.size} tradeDrafts={tradeDrafts.size} latest={latestRun} fillable={fillable}
         onAcceptAll={() => updateDraft(acceptAll)}
         onFill={() => { const output = latestRun?.output; if (output) { setUndo(key, draft); updateDraft((value) => mergeAI(value, output, latestRun.id)); } }}

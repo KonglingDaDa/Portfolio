@@ -661,6 +661,52 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .jr-ai-sections span { display: inline-flex; align-items: center; gap: .25rem; padding: .05rem .5rem; border-radius: 999px; background: var(--surface); font-size: .74rem; }
 .jr-ai-sections .is-error { color: var(--negative); }
 .jr-ai-sections .is-cancelled { color: var(--quiet); }
+
+/* live diagnosis ticker: full-width, ~3 rows, read-only; tokens flow in at the bottom and fade out at the top */
+.jr-ls {
+  --ls-tool: #d9b26a;
+  --ls-tool-tag: #5fc2b4;
+  --ls-think: #a9a6d6;
+  --ls-content: var(--hero-text);
+  --ls-system: var(--hero-quiet);
+  position: relative; inline-size: 100%; min-inline-size: 0; block-size: 4.1rem; margin-block-start: -.45rem;
+  border: 1px solid var(--hero-border); border-radius: var(--radius-sm); background:
+    radial-gradient(120% 140% at 0% 100%, color-mix(in oklab, var(--hero-compare) 9%, transparent), transparent 60%),
+    var(--hero-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .04);
+  overflow: hidden; pointer-events: none; user-select: none; contain: content;
+}
+.jr-ls::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: 0; block-size: 1px; background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--hero-compare) 55%, transparent), transparent); background-size: 40% 100%; background-repeat: no-repeat; }
+.jr-ls-viewport {
+  box-sizing: border-box; block-size: 100%; overflow: hidden; padding: .4rem .9rem 0; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 28%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 28%, #000 100%);
+}
+.jr-ls-viewport::-webkit-scrollbar { display: none; }
+/* bottom breathing room inside the scrollable overflow (block-end padding is not scrolled into view) */
+.jr-ls-viewport::after { content: ""; display: block; block-size: .45rem; }
+.jr-ls-line { display: flex; align-items: baseline; gap: .55rem; margin: 0; font-family: var(--font-mono); font-size: .74rem; line-height: 1.5; color: var(--ls-content); font-variant-numeric: tabular-nums; }
+.jr-ls-tag { display: inline-flex; flex: none; align-items: baseline; gap: .3rem; min-inline-size: 5.6rem; font-size: .66rem; letter-spacing: .04em; color: var(--hero-quiet); }
+.jr-ls-line.is-cont .jr-ls-tag { visibility: hidden; }
+.jr-ls-kind { padding: 0 .3rem; border-radius: .25rem; line-height: 1.35; background: rgb(255 255 255 / .05); }
+.jr-ls-text { flex: 1; min-inline-size: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jr-ls-line.is-tool .jr-ls-kind { color: var(--ls-tool-tag); background: color-mix(in oklab, var(--ls-tool-tag) 14%, transparent); }
+.jr-ls-line.is-tool .jr-ls-text { color: var(--ls-tool); }
+.jr-ls-line.is-think .jr-ls-kind { color: var(--ls-think); background: color-mix(in oklab, var(--ls-think) 14%, transparent); }
+.jr-ls-line.is-think .jr-ls-text { color: color-mix(in oklab, var(--ls-think) 82%, transparent); font-style: italic; }
+.jr-ls-line.is-content .jr-ls-kind { color: var(--hero-text); background: rgb(255 255 255 / .09); }
+.jr-ls-line.is-system .jr-ls-text { color: var(--ls-system); }
+.jr-ls-caret { display: inline-block; margin-inline-start: .1rem; color: var(--hero-compare); font-style: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  .jr-ls { animation: jr-ls-in .32s cubic-bezier(.2, .7, .2, 1) both; }
+  .jr-ls::after { animation: jr-ls-scan 2.4s ease-in-out infinite; }
+  .jr-ls-caret { animation: jr-ls-breathe 1.05s ease-in-out infinite; }
+  .jr-ls-line:last-child { animation: jr-ls-rise .22s ease-out both; }
+}
+@keyframes jr-ls-in { from { opacity: 0; transform: translateY(-4px); clip-path: inset(0 0 100% 0 round var(--radius-sm)); } to { clip-path: inset(0 0 0 0 round var(--radius-sm)); } }
+@keyframes jr-ls-scan { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@keyframes jr-ls-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
+@keyframes jr-ls-rise { from { opacity: .35; } }
 .jr-ai-stale { display: inline-flex; align-items: center; gap: .3rem; color: var(--warning); }
 .jr-ai-dot { display: inline-block; inline-size: .42rem; block-size: .42rem; margin-inline-start: .3rem; vertical-align: .15em; border-radius: 50%; background: var(--violet); box-shadow: 0 0 0 2px color-mix(in oklab, var(--violet) 22%, transparent); }
 /* In-flight diagnosis: a ring with a moving arc, distinct from the static pending-draft dot. */
