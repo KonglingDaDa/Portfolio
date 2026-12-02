@@ -24,6 +24,10 @@ export interface AIRun {
   controller: AbortController | null;
   jobId: string | null;
   cancelling?: boolean;
+  /** True while ?async=1 start requests are still in flight; polls cannot finalize an unacknowledged launch. */
+  launching?: boolean;
+  /** Latest dispatched poll sequence at the moment launch ACKs completed; earlier in-flight polls cannot finalize this run. */
+  ackPollSeq?: number;
   started: number;
   sections: Partial<Record<DiagnoseSection, SectionStatus>>;
   /** True when the run is tracked by polling the server job list (F5 reconnect). */
@@ -266,11 +270,14 @@ export function startDiagnosis({ workbookId, day, sections = DIAGNOSE_SECTIONS, 
   if (hasOtherLocalRun) {
     // Browsers cap HTTP/1.1 to 6 sockets per origin. Firing parallel days via detached ?async=1
     // keeps sockets free for navigation and live SSE while Go runs all chapters concurrently.
-    const run: AIRun = { controller: null, jobId, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
+    const run: AIRun = { controller: null, jobId, launching: true, started: Date.now(), sections: Object.fromEntries(sections.map((section) => [section, 'pending'])), remote: true };
     patchEntry(key, { run, lastNotice: null, undo });
     void Promise.all(sections.map((section) =>
       api.startDayDiagnosisAsync({ job_id: jobId, workbook_id: workbookId, trading_day: day, section, ...(useSearch ? { use_external_search: true } : {}) })
     )).then(() => {
+      patchEntry(key, (entry) => entry.run?.jobId === jobId
+        ? { run: { ...entry.run, launching: false, ackPollSeq: pollDispatchedSeq } }
+        : null);
       schedulePoll();
     }, async (reason: unknown) => {
       const pendingCancel = cancelPromises.get(cancelKeyOf(key, jobId));
@@ -362,6 +369,7 @@ function sectionsOf(job: DayDiagnosisJob): AIRun['sections'] {
 let resumeInFlight: Promise<void> | null = null;
 let pollTimer: number | null = null;
 let pollFailures = 0;
+let pollDispatchedSeq = 0;
 
 function adoptJobs(jobs: readonly DayDiagnosisJob[]) {
   for (const job of jobs) {
@@ -374,35 +382,46 @@ function adoptJobs(jobs: readonly DayDiagnosisJob[]) {
   schedulePoll();
 }
 
-const hasRemoteRuns = () => [...entries.values()].some((entry) => entry.run?.remote);
+const hasRemoteRuns = () => [...entries.values()].some((entry) => entry.run?.remote && !entry.run.launching);
 
 function schedulePoll() {
   if (pollTimer !== null || !hasRemoteRuns()) return;
   pollTimer = window.setTimeout(() => {
     pollTimer = null;
+    if (!hasRemoteRuns()) return;
+    const seq = ++pollDispatchedSeq;
     api.listDayDiagnosisJobs().then((jobs) => {
       pollFailures = 0;
-      syncRemote(jobs);
+      syncRemote(jobs, seq);
     }, (reason: unknown) => {
       pollFailures += 1;
       console.error('[journal] 轮询后台 AI 诊断作业失败', reason);
       if (pollFailures >= POLL_GIVE_UP) {
         pollFailures = 0;
         for (const entry of [...entries.values()]) {
-          if (entry.run?.remote) patchEntry(entry.key, { run: null, lastNotice: { tone: 'error', text: describeError(reason, '追踪后台 AI 诊断进度') } });
+          if (entry.run?.remote && !entry.run.launching) {
+            patchEntry(entry.key, { run: null, lastNotice: { tone: 'error', text: describeError(reason, '追踪后台 AI 诊断进度') } });
+          }
         }
       }
     }).finally(schedulePoll);
   }, POLL_MS);
 }
 
-function syncRemote(jobs: readonly DayDiagnosisJob[]) {
+function syncRemote(jobs: readonly DayDiagnosisJob[], seq: number) {
   for (const entry of [...entries.values()]) {
     const run = entry.run;
-    if (!run?.remote) continue;
+    if (!run?.remote || run.launching) continue;
     const job = jobs.find((candidate) => dayKey(candidate.workbook_id, candidate.trading_day) === entry.key && (!run.jobId || candidate.job_id === run.jobId));
-    if (job?.active) patchEntry(entry.key, (current) => current.run === run ? { run: { ...run, jobId: job.job_id || run.jobId, sections: sectionsOf(job) } } : null);
-    else void finalizeRemote(entry.key, run, job ?? null);
+    if (job?.active) {
+      patchEntry(entry.key, (current) => current.run?.jobId === run.jobId && current.run?.started === run.started
+        ? { run: { ...current.run, jobId: job.job_id || current.run.jobId, sections: sectionsOf(job) } }
+        : null);
+      continue;
+    }
+    // An older poll dispatched before this run's launch ACKs settled may not include the newly created server job yet.
+    if (!job && run.ackPollSeq !== undefined && seq <= run.ackPollSeq) continue;
+    void finalizeRemote(entry.key, run, job ?? null);
   }
   adoptJobs(jobs);
 }

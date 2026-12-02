@@ -175,12 +175,16 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
 	}
-	var walk func(any) (any, error)
-	walk = func(x any) (any, error) {
+	isIdentifierKey := func(k string) bool {
+		k = strings.ToLower(k)
+		return k == "id" || k == "run_id" || k == "job_id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids")
+	}
+	var walk func(any, string) (any, error)
+	walk = func(x any, key string) (any, error) {
 		switch v := x.(type) {
 		case map[string]any:
 			for k, a := range v {
-				n, e := walk(a)
+				n, e := walk(a, k)
 				if e != nil {
 					return nil, e
 				}
@@ -188,13 +192,16 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 			}
 		case []any:
 			for i, a := range v {
-				n, e := walk(a)
+				n, e := walk(a, key)
 				if e != nil {
 					return nil, e
 				}
 				v[i] = n
 			}
 		case string:
+			if isIdentifierKey(key) && !currencyText.MatchString(v) && !strings.Contains(v, "$") {
+				return v, nil
+			}
 			var invalid bool
 			v = currencyText.ReplaceAllStringFunc(v, func(token string) string {
 				if zen {
@@ -212,7 +219,15 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 				}
 				return "⟦$:" + sign + d.StringFixed(2) + "⟧"
 			})
-			for _, token := range rText.FindAllString(v, -1) {
+			for _, loc := range rText.FindAllStringIndex(v, -1) {
+				// Base32 trade IDs like tr_ABC47R contain ASCII letters/underscores immediately before digits+R.
+				if loc[0] > 0 {
+					prev := v[loc[0]-1]
+					if (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z') || prev == '_' {
+						continue
+					}
+				}
+				token := v[loc[0]:loc[1]]
 				n := strings.TrimSpace(strings.TrimRight(token, "Rr"))
 				d, e := decimal.NewFromString(n)
 				if e != nil || !rs[d.String()] {
@@ -226,7 +241,7 @@ func verifyNarrativeNumbers(raw []byte, evidence []byte, zen bool) ([]byte, erro
 		}
 		return x, nil
 	}
-	checked, err := walk(out)
+	checked, err := walk(out, "")
 	if err != nil {
 		return nil, err
 	}

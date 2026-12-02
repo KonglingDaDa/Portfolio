@@ -1037,10 +1037,10 @@ func TestJobIDGenerationSafeCancelAndRedLineNarrative(t *testing.T) {
 		t.Fatalf("late chapter after pre-cancel was not tombstoned: ex=%v err=%v", lateEx, lateRes.err)
 	}
 
-	// Nested red_lines thresholds + unsigned magnitude of negative PnL must verify cleanly.
+	// Nested red_lines thresholds + unsigned magnitude of negative PnL + base32 trade_id ending in <digit>R must verify cleanly.
 	checked, err := verifyNarrativeNumbers(
-		[]byte(`{"danger_note":"单笔亏损 $93.25 未触及日亏红线 $500，符合 1R 纪律"}`),
-		[]byte(`{"net_pnl":"-93.25","red_lines":{"max_daily_loss":{"enabled":true,"threshold":"500"}}}`),
+		[]byte(`{"trade_id":"tr_Q2W3E4R5T6Y7U47R","danger_note":"交易 tr_Q2W3E4R5T6Y7U47R 单笔亏损 $93.25 未触及日亏红线 $500，符合 1R 纪律"}`),
+		[]byte(`{"id":"tr_Q2W3E4R5T6Y7U47R","net_pnl":"-93.25","red_lines":{"max_daily_loss":{"enabled":true,"threshold":"500"}}}`),
 		false,
 	)
 	if err != nil || !strings.Contains(string(checked), "⟦$:+93.25⟧") || !strings.Contains(string(checked), "⟦$:+500.00⟧") {

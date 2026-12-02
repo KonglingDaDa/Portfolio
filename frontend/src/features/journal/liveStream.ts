@@ -34,6 +34,7 @@ interface LiveStream {
   key: string;
   url: string;
   controller: AbortController;
+  connGen: number;
   openedAt: number;
   lines: LiveLine[];
   nextId: number;
@@ -205,12 +206,13 @@ function finish(stream: LiveStream) {
 }
 
 /** Dispatches one complete SSE message; returns false once the stream is done. */
-function dispatch(stream: LiveStream, name: string, data: string): boolean {
+function dispatch(stream: LiveStream, gen: number, signal: AbortSignal, name: string, data: string): boolean {
+  if (streams.get(stream.key) !== stream || stream.connGen !== gen || signal.aborted) return false;
   if (name === 'done') {
     // GET /stream is opened in the same tick as POST /diagnose-day and may arrive 1ms before the job registers.
     if (stream.lastSeq < 0 && Date.now() - stream.openedAt < 2500) {
       stream.retryTimer = window.setTimeout(() => {
-        if (streams.get(stream.key) === stream && !stream.controller.signal.aborted) run(stream);
+        if (streams.get(stream.key) === stream && stream.connGen === gen && !signal.aborted) run(stream);
       }, 60);
       return false;
     }
@@ -237,8 +239,7 @@ function sameOriginStreamURL(raw: string): string {
   return url.href;
 }
 
-async function connect(stream: LiveStream) {
-  const { signal } = stream.controller;
+async function connect(stream: LiveStream, signal: AbortSignal, gen: number) {
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (stream.lastSeq >= 0) headers['Last-Event-ID'] = String(stream.lastSeq);
   const endpoint = sameOriginStreamURL(stream.url);
@@ -256,7 +257,7 @@ async function connect(stream: LiveStream) {
     buffer = rows.pop() ?? '';
     for (const row of rows) {
       if (row === '') {
-        const more = dispatch(stream, name, data.join('\n'));
+        const more = dispatch(stream, gen, signal, name, data.join('\n'));
         name = 'message';
         data = [];
         if (!more) { await reader.cancel().catch(() => {}); return; }
@@ -274,17 +275,22 @@ async function connect(stream: LiveStream) {
 
 function run(stream: LiveStream) {
   stream.retryTimer = null;
-  connect(stream).then(() => {
-    if (!stream.finished && stream.retryTimer === null && !stream.controller.signal.aborted) retry(stream, '流式通道已断开');
+  const controller = stream.controller;
+  const { signal } = controller;
+  if (signal.aborted) return;
+  const gen = ++stream.connGen;
+  connect(stream, signal, gen).then(() => {
+    if (streams.get(stream.key) !== stream || stream.connGen !== gen || stream.finished || stream.retryTimer !== null || signal.aborted) return;
+    retry(stream, gen, signal, '流式通道已断开');
   }, (reason: unknown) => {
-    if (stream.controller.signal.aborted) return;
-    retry(stream, `实时流暂不可用（${reason instanceof Error ? reason.message : String(reason)}）`);
+    if (streams.get(stream.key) !== stream || stream.connGen !== gen || signal.aborted) return;
+    retry(stream, gen, signal, `实时流暂不可用（${reason instanceof Error ? reason.message : String(reason)}）`);
   });
 }
 
 /** Reconnects with backoff while the run is alive; the ring buffer replays, `seq` drops duplicates. */
-function retry(stream: LiveStream, why: string) {
-  if (streams.get(stream.key) !== stream) return;
+function retry(stream: LiveStream, gen: number, signal: AbortSignal, why: string) {
+  if (streams.get(stream.key) !== stream || stream.connGen !== gen || signal.aborted) return;
   stream.failures += 1;
   if (!stream.troubled) {
     stream.troubled = true;
@@ -292,7 +298,9 @@ function retry(stream: LiveStream, why: string) {
     systemLine(stream, `${why}，诊断仍在后台进行，正在重连…`);
   }
   const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(stream.failures - 1, 6));
-  stream.retryTimer = window.setTimeout(() => run(stream), delay);
+  stream.retryTimer = window.setTimeout(() => {
+    if (streams.get(stream.key) === stream && stream.connGen === gen && !signal.aborted) run(stream);
+  }, delay);
 }
 
 /* ---------------------------------------------------------------- display */
@@ -343,7 +351,7 @@ export function ensureZenStreamClean(key: string, zen: boolean, wasZen: boolean)
 export function openLiveStream(key: string, workbookId: string, day: string) {
   if (streams.has(key)) return;
   const stream: LiveStream = {
-    key, url: dayDiagnosisStreamURL(workbookId, day), controller: new AbortController(), openedAt: Date.now(), lines: [], nextId: 0, hotId: 0,
+    key, url: dayDiagnosisStreamURL(workbookId, day), controller: new AbortController(), connGen: 0, openedAt: Date.now(), lines: [], nextId: 0, hotId: 0,
     lastSeq: -1, finished: false, failures: 0, troubled: false, retryTimer: null, snapshot: null, dirty: true, unpurgedForZen: false,
   };
   streams.set(key, stream);
@@ -353,6 +361,7 @@ export function openLiveStream(key: string, workbookId: string, day: string) {
 }
 
 function pauseSocket(stream: LiveStream) {
+  stream.connGen += 1;
   stream.controller.abort();
   if (stream.retryTimer !== null) { window.clearTimeout(stream.retryTimer); stream.retryTimer = null; }
 }
