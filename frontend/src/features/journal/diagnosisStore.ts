@@ -419,8 +419,8 @@ function syncRemote(jobs: readonly DayDiagnosisJob[], seq: number) {
         : null);
       continue;
     }
-    // An older poll dispatched before this run's launch ACKs settled may not include the newly created server job yet.
-    if (!job && run.ackPollSeq !== undefined && seq <= run.ackPollSeq) continue;
+    // Any poll dispatched before all launch ACKs settled on the server cannot treat an absent or mid-launch job as terminal.
+    if (run.ackPollSeq !== undefined && seq <= run.ackPollSeq) continue;
     void finalizeRemote(entry.key, run, job ?? null);
   }
   adoptJobs(jobs);
