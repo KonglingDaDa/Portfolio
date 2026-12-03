@@ -53,32 +53,43 @@ def stream_lines(pipe, out_queue: queue.Queue[str | None]) -> None:
         out_queue.put(None)
 
 
+def process_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def stop_process_tree(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        if os.name == "posix":
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-        return
     if os.name == "posix":
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGTERM)
-    else:
-        proc.terminate()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=3)
+        deadline = time.monotonic() + 0.3
+        while process_group_alive(proc.pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if process_group_alive(proc.pid):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            proc.kill()
+            kill_deadline = time.monotonic() + 3.0
+            while process_group_alive(proc.pid) and time.monotonic() < kill_deadline:
+                time.sleep(0.02)
         proc.wait(timeout=5)
+        return
+
+    subprocess.run(
+        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait(timeout=5)
 
 
 def main() -> int:
