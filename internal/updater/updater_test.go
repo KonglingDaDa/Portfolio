@@ -342,16 +342,25 @@ func TestPrivateReleaseAPI(t *testing.T) {
 	calls := 0
 	e.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.Header.Get("Authorization") != "Bearer test-secret" || r.Header.Get("Accept") != "application/octet-stream" {
-			t.Error("private asset headers missing")
+		if r.Header.Get("Authorization") != "Bearer test-secret" {
+			t.Error("private authorization header missing")
 		}
 		var body string
 		switch r.URL.String() {
 		case base + "latest":
+			if r.Header.Get("Accept") != "application/vnd.github+json" {
+				return &http.Response{StatusCode: 415, Body: io.NopCloser(strings.NewReader("unsupported media type")), Header: make(http.Header)}, nil
+			}
 			body = `{"assets":[{"name":"latest.json","url":"` + base + `assets/1"},{"name":"latest.json.sig","url":"` + base + `assets/2"},{"name":"p.zip","url":"` + base + `assets/3"}]}`
 		case base + "assets/1":
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				t.Error("asset download must request application/octet-stream")
+			}
 			body = string(raw)
 		case base + "assets/2":
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				t.Error("signature download must request application/octet-stream")
+			}
 			body = sig
 		default:
 			t.Error(r.URL)

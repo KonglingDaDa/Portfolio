@@ -44,18 +44,18 @@ func WithTestSource(raw string, key ed25519.PublicKey) Option {
 }
 
 type Engine struct {
-	db                         *sql.DB
-	stateDir                   string
-	opts                       Options
-	publicKey                  ed25519.PublicKey
-	testSource                 string
-	client                     *http.Client
-	op                         sync.Mutex
-	mu                         sync.Mutex
-	status                     c.UpdateStatus
-	staged, verifiedHash, etag string
-	cached                     *Manifest
-	downloaded, total          atomic.Int64
+	db                                  *sql.DB
+	stateDir                            string
+	opts                                Options
+	publicKey                           ed25519.PublicKey
+	testSource                          string
+	client                              *http.Client
+	op                                  sync.Mutex
+	mu                                  sync.Mutex
+	status                              c.UpdateStatus
+	staged, verifiedHash, etag, etagURL string
+	cached                              *Manifest
+	downloaded, total                   atomic.Int64
 	// Writers hold a shared gate for their entire request, including AI job
 	// registration. Apply holds the exclusive gate before its active-job check.
 	gate         sync.RWMutex

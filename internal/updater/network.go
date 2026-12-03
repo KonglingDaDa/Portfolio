@@ -131,6 +131,10 @@ func (e *Engine) newClient() *http.Client {
 	}}
 }
 func (e *Engine) request(ctx context.Context, raw, token, etag string) (*http.Response, error) {
+	return e.requestAccept(ctx, raw, token, etag, "application/octet-stream")
+}
+
+func (e *Engine) requestAccept(ctx context.Context, raw, token, etag, accept string) (*http.Response, error) {
 	if err := e.allowedURL(raw, false); err != nil {
 		return nil, err
 	}
@@ -139,7 +143,7 @@ func (e *Engine) request(ctx context.Context, raw, token, etag string) (*http.Re
 		return nil, errors.New("invalid release request")
 	}
 	req.Header.Set("User-Agent", "Portfolio-Updater")
-	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("Accept", accept)
 	if token != "" {
 		u, _ := url.Parse(raw)
 		if u.Host == "api.github.com" {
@@ -170,7 +174,11 @@ func readBounded(r io.Reader, n int64) ([]byte, error) {
 	return b, nil
 }
 func (e *Engine) fetch(ctx context.Context, raw, token string, n int64) ([]byte, error) {
-	resp, err := e.request(ctx, raw, token, "")
+	return e.fetchAccept(ctx, raw, token, "application/octet-stream", n)
+}
+
+func (e *Engine) fetchAccept(ctx context.Context, raw, token, accept string, n int64) ([]byte, error) {
+	resp, err := e.requestAccept(ctx, raw, token, "", accept)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +209,9 @@ func (e *Engine) latest(ctx context.Context, cfg Config, token string) (*Manifes
 		if e.testSource != "" {
 			return nil, nil, errors.New("test source does not accept credentials")
 		}
-		raw, err := e.fetch(ctx, "https://api.github.com/repos/"+strings.TrimPrefix(cfg.RepoURL, "https://github.com/")+"/releases/latest", token, 1<<20)
+		slug := strings.TrimPrefix(repo, "https://github.com/")
+		// GitHub REST API rejects Accept: application/octet-stream on release metadata with HTTP 415.
+		raw, err := e.fetchAccept(ctx, "https://api.github.com/repos/"+slug+"/releases/latest", token, "application/vnd.github+json", 1<<20)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -213,7 +223,7 @@ func (e *Engine) latest(ctx context.Context, cfg Config, token string) (*Manifes
 		}
 		for _, a := range release.Assets {
 			u, err := url.Parse(a.URL)
-			if err != nil || u.Host != "api.github.com" || u.Scheme != "https" || u.RawQuery != "" || u.User != nil || !strings.HasPrefix(u.Path, "/repos/"+strings.TrimPrefix(cfg.RepoURL, "https://github.com/")+"/releases/assets/") {
+			if err != nil || u.Host != "api.github.com" || u.Scheme != "https" || u.RawQuery != "" || u.User != nil || !strings.HasPrefix(u.Path, "/repos/"+slug+"/releases/assets/") {
 				return nil, nil, errors.New("invalid private asset URL")
 			}
 			if _, ok := privateAssets[a.Name]; ok {
@@ -228,8 +238,12 @@ func (e *Engine) latest(ctx context.Context, cfg Config, token string) (*Manifes
 		}
 	}
 	e.mu.Lock()
-	etag := e.etag
-	cached := e.cached
+	etag := ""
+	var cached *Manifest
+	if e.etagURL == manifestURL {
+		etag = e.etag
+		cached = e.cached
+	}
 	e.mu.Unlock()
 	resp, err := e.request(ctx, manifestURL, token, etag)
 	if err != nil {
@@ -264,6 +278,7 @@ func (e *Engine) latest(ctx context.Context, cfg Config, token string) (*Manifes
 	}
 	e.mu.Lock()
 	e.etag = resp.Header.Get("ETag")
+	e.etagURL = manifestURL
 	e.cached = &m
 	e.mu.Unlock()
 	return &m, privateAssets, nil

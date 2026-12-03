@@ -3,12 +3,13 @@ GO ?= go
 APP := ./cmd/portfolio
 VERSION ?= v0.1.0
 GO_BUILD := $(GO) build -trimpath -ldflags "-X portfolio/internal/buildinfo.Version=$(VERSION)"
+LINUX_ARCHES := amd64 arm64
 MAC_ARCHES := arm64 amd64
 WINDOWS_ARCHES := amd64 arm64
 ADDR ?= 127.0.0.1:8791
 WEB_PORT ?= 5174
 
-.PHONY: dev test test-e2e verify build build-native build-web build-windows build-macos windows-binaries macos-bundles
+.PHONY: dev test test-e2e verify build build-native build-web build-linux build-windows build-macos linux-binaries windows-binaries macos-bundles
 
 dev:
 	./frontend/scripts/build.sh --deps-only
@@ -37,6 +38,12 @@ build: build-web
 build-native:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO_BUILD) -o bin/portfolio $(APP)
+
+build-linux: build-web
+	$(MAKE) linux-binaries
+
+linux-binaries:
+	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh linux $(LINUX_ARCHES)
 
 build-windows: build-web
 	$(MAKE) windows-binaries

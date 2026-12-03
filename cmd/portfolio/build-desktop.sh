@@ -13,6 +13,10 @@ ldflags="-X portfolio/internal/buildinfo.Version=$version"
 for arch in "$@"; do
     printf 'Building %s/%s\n' "$platform" "$arch"
     case "$platform" in
+        linux)
+            mkdir -p "bin/linux-$arch"
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 "${GO:-go}" build -trimpath -ldflags "$ldflags" -o "bin/linux-$arch/portfolio" ./cmd/portfolio
+            ;;
         windows)
             mkdir -p "bin/windows-$arch"
             GOOS=windows GOARCH="$arch" CGO_ENABLED=0 "${GO:-go}" build -trimpath -ldflags "$ldflags" -o "bin/windows-$arch/portfolio.exe" ./cmd/portfolio

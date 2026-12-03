@@ -133,7 +133,7 @@ func (e *Engine) token() (string, error) {
 	if len(b) > 4096 {
 		return "", errors.New("invalid update token")
 	}
-	return string(b), nil
+	return strings.TrimSpace(string(b)), nil
 }
 func (e *Engine) configView(cfg Config) c.UpdateConfig {
 	v := c.UpdateConfig{RepoURL: cfg.RepoURL, CheckIntervalHours: cfg.CheckIntervalHours, AutoDownload: cfg.AutoDownload, AutoApplyIdle: cfg.AutoApplyIdle}
@@ -231,6 +231,7 @@ func (e *Engine) invalidate(cfg Config) {
 	e.verifiedHash = ""
 	e.cached = nil
 	e.etag = ""
+	e.etagURL = ""
 	e.mu.Unlock()
 	select {
 	case e.reschedule <- struct{}{}:
