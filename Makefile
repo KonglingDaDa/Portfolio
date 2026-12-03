@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 GO ?= go
 APP := ./cmd/portfolio
-VERSION ?= v0.1.0
+VERSION ?= v0.1.1
 GO_BUILD := $(GO) build -trimpath -ldflags "-X portfolio/internal/buildinfo.Version=$(VERSION)"
 LINUX_ARCHES := amd64 arm64
 MAC_ARCHES := arm64 amd64

@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 
 platform=$1
 shift
-version=${VERSION:-v0.1.0}
+version=${VERSION:-v0.1.1}
 if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
     printf 'Invalid VERSION\n' >&2
     exit 2
