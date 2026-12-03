@@ -125,7 +125,7 @@ jobs:
             binary: unpacked/portfolio.exe
           - os: macos-latest
             label: macOS (arm64)
-            archive: portfolio-macos-arm64.zip
+            archive: portfolio-darwin-arm64.zip
             binary: >-
               unpacked/Portfolio.app/Contents/MacOS/portfolio-service
     steps:
