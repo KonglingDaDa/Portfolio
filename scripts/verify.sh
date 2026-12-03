@@ -10,15 +10,17 @@ if [[ -n "$unformatted" ]]; then
 fi
 (cd internal/contracts && go run ./cmd/gen-types -check -out ../../frontend/src/contracts/types.ts)
 
+printf '\n== Frontend typecheck, unit tests (Vitest), and bundle ==\n'
+./frontend/scripts/build.sh
+npm --prefix frontend run test
+
 printf '\n== Go vet and tests ==\n'
 go vet ./...
 go test ./...
 
-printf '\n== Frontend typecheck and bundle ==\n'
-./frontend/scripts/build.sh
-
 printf '\n== Embedded native and cross-platform builds ==\n'
-make build-native windows-binaries macos-bundles
+make build-native linux-binaries windows-binaries macos-bundles
+python3 ./scripts/smoke-native.py ./bin/portfolio
 
 printf '\n== Git whitespace ==\n'
 git diff --check

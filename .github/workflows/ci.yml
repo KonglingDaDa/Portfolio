@@ -1,0 +1,128 @@
+name: CI Guardrails
+
+on:
+  push:
+    branches: ['main', 'master']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: >-
+    ${{ github.ref != 'refs/heads/main' &&
+    github.ref != 'refs/heads/master' }}
+
+jobs:
+  linux-gate-and-e2e:
+    name: Linux Contracts, Race, Vitest & Playwright E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Layer 1 — Go formatting, DTO parity & whitespace
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [[ -n "$unformatted" ]]; then
+            printf 'Unformatted Go files:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+          (
+            cd internal/contracts &&
+            go run ./cmd/gen-types -check \
+              -out ../../frontend/src/contracts/types.ts
+          )
+          git diff --check
+      - name: Build embedded frontend & run Vitest
+        run: |
+          ./frontend/scripts/build.sh
+          npm --prefix frontend run test
+      - name: Layer 2 & 3 — Go vet & race suite
+        run: |
+          go vet ./...
+          CGO_ENABLED=1 go test -race ./...
+      - name: Build native binary, cross-compile & smoke
+        run: |
+          make build-native linux-binaries windows-binaries macos-bundles
+          python3 ./scripts/smoke-native.py ./bin/portfolio
+      - name: Layer 4 — Playwright Chromium & full-stack E2E
+        run: |
+          npx --prefix frontend playwright install --with-deps chromium
+          npm --prefix frontend run test:e2e
+      - name: Upload Playwright report and trace on failure
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-diagnostics-linux
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+
+  native-os-matrix:
+    name: Native ${{ matrix.label }} Smoke & Self-Update Gate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows (amd64)
+            platform: windows
+            arch: amd64
+            binary: bin/windows-amd64/portfolio.exe
+          - os: macos-latest
+            label: macOS (arm64)
+            platform: darwin
+            arch: arm64
+            binary: >-
+              bin/macos-arm64/Portfolio.app/Contents/MacOS/portfolio-service
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build embedded frontend & run Vitest
+        shell: bash
+        run: |
+          bash ./frontend/scripts/build.sh
+          npm --prefix frontend run test
+      - name: Build native package & run HTTP ledger smoke
+        shell: bash
+        run: |
+          bash ./cmd/portfolio/build-desktop.sh \
+            "${{ matrix.platform }}" "${{ matrix.arch }}"
+          PY="$(command -v python3 || command -v python)"
+          "$PY" ./scripts/smoke-native.py "${{ matrix.binary }}"
+      - name: Layer 5 — Native SQLite, Frozen DB, Rapid & Updater
+        shell: bash
+        run: |
+          go test -v \
+            ./internal/db \
+            ./internal/settings \
+            ./internal/intraday \
+            ./internal/stocks \
+            ./internal/analytics \
+            ./internal/updater

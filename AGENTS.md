@@ -1,7 +1,7 @@
 # Portfolio — Investment & Trading（美股 & 期货本地交易复盘管理平台）
 
 > 常驻意图：`docs/INTENT.md` ｜ 需求与架构：`docs/REQUIREMENTS.md`、`docs/ARCH_AND_BENCHMARKS.md` ｜ 视觉参考：`docs/REFERENCE_SCREENSHOTS.md`
-> 规格与任务真源：`openspec/changes/`（`portfolio-v1-platform`、`dashboard-design-polish`、`journal-ai-memory-v2`、`github-self-updater`）
+> 规格与任务真源：`openspec/changes/`（`portfolio-v1-platform`、`dashboard-design-polish`、`journal-ai-memory-v2`、`github-self-updater`、`release-testing-guardrails`）
 
 ## 开发命令（快车道）
 
@@ -12,12 +12,13 @@ make dev
 go run ./cmd/portfolio --addr "127.0.0.1:${PASEO_PORT:-8791}"
 cd frontend && npm run dev -- --host 127.0.0.1 --port "${PASEO_PORT:-5174}"
 
-# test（后端单测 + 核算/契约/自更新真实二进制回退集成测试）
-go test ./...
-# 无头浏览器端到端回归（29 项）
+# test（后端单测 + Rapid 属性测试 + v0.1.0 冻结库兼容 + Vitest 前端单测）
+go test -race ./...
+npm --prefix frontend run test
+# 模块化 Playwright 全栈浏览器回归（8 个 spec 文件，独立回环端口与临时 SQLite）
 ./scripts/verify-e2e.sh
 
-# check（全量门禁：gofmt + Go/TS 契约校验 + go vet + 单测 + 前端构建 + 三端交叉编译 + 空白检查）
+# check（全量门禁：gofmt + Go/TS 契约校验 + Vitest + go vet + 单测 + 三端交叉编译 + 原生冒烟）
 ./scripts/verify.sh
 
 # 契约重生成与一键签名发版

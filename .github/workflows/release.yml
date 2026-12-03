@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify-and-package:
+    name: Full Gate, Cross-Compile & Sign Release
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 35
     env:
       VERSION: ${{ github.event.inputs.version || github.ref_name }}
     steps:
@@ -39,20 +39,43 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Validate tag
+      - name: Validate tag, formatting & DTO contract parity
         shell: bash
         run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "$VERSION")"
-      - name: Build embedded frontend
-        run: make build-web
-      - name: Test backend and real update handover
-        run: go test ./...
-      - name: Cross-compile release binaries
+          test -z "$(gofmt -l cmd internal)"
+          (
+            cd internal/contracts &&
+            go run ./cmd/gen-types -check \
+              -out ../../frontend/src/contracts/types.ts
+          )
+      - name: Build embedded frontend & run Vitest
+        run: |
+          make build-web
+          npm --prefix frontend run test
+      - name: Run Go vet & backend race suite
+        run: |
+          go vet ./...
+          CGO_ENABLED=1 go test -race ./...
+      - name: Build native & cross-compiled release binaries
         run: >-
-          make linux-binaries windows-binaries macos-bundles
+          make build-native linux-binaries windows-binaries macos-bundles
           VERSION="$VERSION"
-      - name: Package, sign and verify
+      - name: Run modular Playwright full-stack E2E suite
+        run: |
+          npx --prefix frontend playwright install --with-deps chromium
+          npm --prefix frontend run test:e2e
+      - name: Upload Playwright diagnostics on failure
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-playwright-diagnostics
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+      - name: Package, sign and verify release archives
         env:
           PORTFOLIO_RELEASE_PRIVATE_KEY: >-
             ${{ secrets.PORTFOLIO_RELEASE_PRIVATE_KEY }}
@@ -73,6 +96,98 @@ jobs:
             --version "$VERSION" \
             --repo "$REPO_URL" \
             --notes-file dist/notes.txt
+      - name: Upload signed release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release-dist
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 3
+
+  native-os-release-gate:
+    name: Native ${{ matrix.label }} Release Gate
+    needs: verify-and-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux (amd64)
+            archive: portfolio-linux-amd64.zip
+            binary: unpacked/portfolio
+          - os: windows-latest
+            label: Windows (amd64)
+            archive: portfolio-windows-amd64.zip
+            binary: unpacked/portfolio.exe
+          - os: macos-latest
+            label: macOS (arm64)
+            archive: portfolio-macos-arm64.zip
+            binary: >-
+              unpacked/Portfolio.app/Contents/MacOS/portfolio-service
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.version || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Download signed release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: signed-release-dist
+          path: dist/release
+      - name: Unpack signed archive & run native smoke
+        shell: bash
+        env:
+          ARCHIVE: dist/release/${{ matrix.archive }}
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          "$PY" - <<'PY'
+          import os, zipfile
+          with zipfile.ZipFile(os.environ["ARCHIVE"]) as zf:
+              zf.extractall("unpacked")
+          PY
+          if [[ "${{ runner.os }}" != "Windows" ]]; then
+            chmod +x "${{ matrix.binary }}"
+          fi
+          "$PY" ./scripts/smoke-native.py "${{ matrix.binary }}" "$VERSION"
+      - name: Verify native OS Frozen DB & Self-Update Rollback
+        if: ${{ runner.os != 'Linux' }}
+        shell: bash
+        run: |
+          bash ./frontend/scripts/build.sh
+          go test -v ./internal/db ./internal/updater
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify-and-package, native-os-release-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.version || github.ref }}
+          persist-credentials: false
+      - name: Download verified signed release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: signed-release-dist
+          path: dist/release
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

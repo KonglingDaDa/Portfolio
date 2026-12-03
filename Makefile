@@ -9,7 +9,7 @@ WINDOWS_ARCHES := amd64 arm64
 ADDR ?= 127.0.0.1:8791
 WEB_PORT ?= 5174
 
-.PHONY: dev test test-e2e verify build build-native build-web build-linux build-windows build-macos linux-binaries windows-binaries macos-bundles
+.PHONY: dev test test-race test-web test-e2e verify build build-native build-web build-linux build-windows build-macos linux-binaries windows-binaries macos-bundles release-package publish-release
 
 dev:
 	./frontend/scripts/build.sh --deps-only
@@ -22,6 +22,13 @@ dev:
 
 test:
 	$(GO) test ./...
+
+test-race:
+	$(GO) test -race ./...
+
+test-web:
+	./frontend/scripts/build.sh --deps-only
+	npm --prefix frontend run test
 
 test-e2e:
 	./scripts/verify-e2e.sh
@@ -57,7 +64,6 @@ build-macos: build-web
 macos-bundles:
 	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
 
-.PHONY: release-package publish-release
 release-package:
 	$(GO) run ./cmd/portfolio-release package --version "$(VERSION)"
 
