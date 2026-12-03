@@ -1,8 +1,11 @@
 import { InfoTip } from '../../components/ui/InfoTip';
 import { useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { ArrowUpRight, BarChart3, Triangle, X } from 'lucide-react';
-import type { Last100RBar, Theme } from '../../contracts/types';
+import type { AnalyticsDimension, AnalyticsFilter, DimensionBucket, Last100RBar, Theme } from '../../contracts/types';
 import type { TradeRef, TradeTarget } from './index';
+import { AttributionPanel, attributionOptions } from './AttributionPanel';
+import type { AttributionDimension } from './AttributionPanel';
 import { cmp, div, fromInt, parseDec, sign, sumDecimals, toFixed } from './shared/decimal';
 import type { Dec } from './shared/decimal';
 import { useEChart } from './shared/echarts';
@@ -12,18 +15,27 @@ import { alpha, escapeHTML, useThemeColors } from './shared/hooks';
 import { Empty, ErrorBanner, GradeBadge, Loading, Segmented } from './shared/ui';
 
 export type RWindow = 50 | 100 | 0;
+type View = 'r' | 'attr';
 interface Props {
   bars: Last100RBar[] | null; loading: boolean; error: string | null; onRetry: () => void;
   window: RWindow; onWindow: (w: RWindow) => void; zen: boolean; theme: Theme; asOf: string | null;
   onOpenTrade: (target: TradeTarget, trade: TradeRef) => void;
+  /** Second view of the same card: the current filter's P&L by one dimension, drilling into #history. */
+  attribution: { query: AnalyticsFilter; caption: string; onDrill: (dimension: AnalyticsDimension, bucket: DimensionBucket) => void };
 }
 
 /** Two clicks on the same bar within this window count as a double-click (ECharts only reports clicks here). */
 const DOUBLE_CLICK_MS = 400;
+const VIEWS: readonly View[] = ['r', 'attr'];
+const tabId = (v: View) => `ix-lastr-tab-${v}`;
+const panelId = (v: View) => `ix-lastr-panel-${v}`;
 
-export function LastRCard({ bars, loading, error, onRetry, window: size, onWindow, zen, theme, asOf, onOpenTrade }: Props) {
+export function LastRCard({ bars, loading, error, onRetry, window: size, onWindow, zen, theme, asOf, onOpenTrade, attribution }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const colors = useThemeColors(host, theme);
+  const [view, setView] = useState<View>('r');
+  const [dimension, setDimension] = useState<AttributionDimension>('SETUP');
+  const tabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
   const [pick, setPick] = useState<{ data: Last100RBar[]; index: number } | null>(null);
   const lastClick = useRef<{ index: number; at: number } | null>(null);
   const data = useMemo(() => bars ?? [], [bars]);
@@ -152,16 +164,43 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
     setFocused(dataIndex);
   });
   const picked = focused === null ? null : data[focused] ?? null;
+  const rTitle = size === 0 ? '全部有效 R 单盈亏比' : `近 ${size} 单盈亏比`;
+  const labels: Record<View, string> = { r: rTitle, attr: '区间盈亏归因' };
+  // Tabs pattern: one Tab stop, arrows / Home / End move and select.
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = VIEWS.indexOf(view);
+    const targets: Record<string, View | undefined> = {
+      ArrowRight: VIEWS[(at + 1) % VIEWS.length], ArrowLeft: VIEWS[(at + VIEWS.length - 1) % VIEWS.length], Home: VIEWS[0], End: VIEWS.at(-1),
+    };
+    const next = targets[event.key];
+    if (!next) return;
+    event.preventDefault();
+    setView(next);
+    tabs.current[next]?.focus();
+  };
 
   return (
     <section className="ix-card ix-lastr" aria-labelledby="ix-lastr-title" ref={host}>
       <div className="ix-card-head">
-        <div>
-          <h2 id="ix-lastr-title"><BarChart3 size={17} aria-hidden="true" />近 {size === 0 ? '全部有效 R' : `${size}`} 单盈亏比统计<InfoTip content={`逐单 Realized R（以 0R 为基准），滚动 20 单期望值与胜率。${asOf ? `截至 ${asOf}` : '全部区间'}。单击柱子 / 三角看摘要，双击直达当日复盘。`} /></h2>
+        <div className="ix-lastr-headline">
+          <h2 id="ix-lastr-title" className="ix-visually-hidden">{labels[view]}</h2>
+          <BarChart3 size={17} aria-hidden="true" />
+          <div className="ix-view-tabs" role="tablist" aria-label="底部卡片视图" onKeyDown={onTabKey}>
+            {VIEWS.map((v) => <button key={v} ref={(el) => { tabs.current[v] = el; }} type="button" role="tab" id={tabId(v)} aria-controls={panelId(v)}
+              aria-selected={view === v} tabIndex={view === v ? 0 : -1} onClick={() => setView(v)}>{labels[v]}</button>)}
+          </div>
+          {view === 'r'
+            ? <InfoTip content={`逐单 Realized R（以 0R 为基准），滚动 20 单期望值与胜率。${asOf ? `截至 ${asOf}` : '全部区间'}。单击柱子 / 三角看摘要，双击直达当日复盘。`} />
+            : <InfoTip content={`${attribution.caption} · 按当前品种与多空筛选分组，净盈亏从高到低排列；形态为多值，同一笔可计入多个形态。行底细条为相对最大组的金额占比，n < 5 为小样本置灰。点任一行到交易历史看明细。`} />}
         </div>
-        <Segmented<RWindow> label="样本窗口" value={size} onChange={onWindow} size="sm" options={[
-          { value: 50, label: '近 50 单' }, { value: 100, label: '近 100 单' }, { value: 0, label: '全部有效 R 单' }]} />
+        {view === 'r'
+          ? <Segmented<RWindow> label="样本窗口" value={size} onChange={onWindow} size="sm" options={[
+            { value: 50, label: '近 50 单' }, { value: 100, label: '近 100 单' }, { value: 0, label: '全部有效 R 单' }]} />
+          : <Segmented<AttributionDimension> label="归因维度" value={dimension} onChange={setDimension} size="sm" options={attributionOptions} />}
       </div>
+      {view === 'attr' && <AttributionPanel id={panelId('attr')} labelledBy={tabId('attr')} query={attribution.query} dimension={dimension} zen={zen} onDrill={attribution.onDrill} />}
+      {/* The R view stays mounted (hidden) so its chart instance survives a round trip through the attribution view. */}
+      <div id={panelId('r')} role="tabpanel" aria-labelledby={tabId('r')} hidden={view !== 'r'}>
       {data.length > 0 && <dl className="ix-rstats">
         <div><dt>样本</dt><dd>{data.length} 单</dd></div>
         <div><dt>合计</dt><dd className={toneClass(stats.total)}>{fmtR(stats.total)}</dd></div>
@@ -192,6 +231,7 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
         <div className={`ix-echart ix-echart-lg${loading && bars ? ' ix-busy' : ''}`} ref={chartRef} role="img"
           aria-label={`近 ${data.length} 单盈亏比柱状图，合计 ${fmtR(stats.total)}，胜率 ${fmtPct(stats.winRate)}`} />
         {!loading && data.length === 0 && !error && <Empty title="暂无有效 R 样本">录单时填写初始止损价，或开启「手填 R」，即可在这里看到逐单盈亏比分布。</Empty>}
+      </div>
       </div>
     </section>
   );

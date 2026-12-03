@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AreaSeries, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers } from 'lightweight-charts';
-import type { IChartApi, MouseEventParams, SeriesMarker, Time, UTCTimestamp } from 'lightweight-charts';
+import type { IChartApi, ISeriesMarkersPluginApi, MouseEventParams, SeriesMarker, Time, UTCTimestamp } from 'lightweight-charts';
 import { Activity, ArrowUpRight, X } from 'lucide-react';
 import type { DailyPnLPoint, EquityPoint, Theme, Unit } from '../../contracts/types';
 import type { TradeRef, TradeTarget } from './index';
 import { parseDec, sub, toFixed } from './shared/decimal';
-import { fmtUnit, num, toneClass, weekdayLabel } from './shared/format';
+import { fmtUnit, num, tone, toneClass, weekdayLabel } from './shared/format';
 import { alpha, useThemeColors } from './shared/hooks';
+import type { ChartColors } from './shared/hooks';
 import { Empty, Segmented } from './shared/ui';
 
 import { InfoTip } from '../../components/ui/InfoTip';
@@ -19,6 +20,8 @@ interface Props {
   onOpenTrade: (target: TradeTarget, trade: TradeRef) => void;
   onOpenDay: (day: string) => void;
   onOpenDayHistory: (day: string) => void;
+  /** Trading days to spotlight (the calendar's F violation days); null when nothing is spotlit. */
+  highlightDays: ReadonlySet<string> | null;
 }
 
 interface Hover { x: number; y: number; title: string; rows: [string, string, string?][] }
@@ -28,8 +31,28 @@ interface Pin { mode: Mode; index: number; x: number; y: number; left: number; t
 const t = (i: number) => (i + 1) as UTCTimestamp; // SAFETY: lightweight-charts needs ascending numeric time; index+1 keeps one slot per sample.
 const idx = (time: Time) => (typeof time === 'number' ? time - 1 : -1);
 const PIN_WIDTH = 248;
+/** Above this many samples the per-trade excluded dots turn into noise; spotlight dots are always drawn. */
+const MARKER_LIMIT = 400;
 
-export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTrade, onOpenDay, onOpenDayHistory }: Props) {
+/**
+ * Markers of the current mode, in time order: spotlit F-day samples as large amber dots (they replace the small
+ * violet "excluded" dot, since every F trade is excluded), otherwise the violet dots on the cumulative curve.
+ */
+function buildMarkers(mode: Mode, equity: EquityPoint[], daily: DailyPnLPoint[], colors: ChartColors, days: ReadonlySet<string> | null): SeriesMarker<Time>[] {
+  const spot = (i: number, value: string): SeriesMarker<Time> => mode === 'cumulative'
+    ? { time: t(i), position: 'inBar', shape: 'circle', color: colors.heroWarning, size: 1.35 }
+    : { time: t(i), position: tone(value) === 'negative' ? 'belowBar' : 'aboveBar', shape: 'circle', color: colors.heroWarning, size: 0.9 };
+  if (mode === 'daily') return days ? daily.flatMap((d, i) => days.has(d.trading_day) ? [spot(i, d.value)] : []) : [];
+  return equity.flatMap((p, i) => {
+    if (days?.has(p.trading_day)) return [spot(i, p.trade_value)];
+    if (mode === 'cumulative' && p.excluded && equity.length <= MARKER_LIMIT) {
+      return [{ time: t(i), position: 'inBar' as const, shape: 'circle' as const, color: colors.violet, size: 0.4 }];
+    }
+    return [];
+  });
+}
+
+export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTrade, onOpenDay, onOpenDayHistory, highlightDays }: Props) {
   const [mode, setMode] = useState<Mode>('cumulative');
   const [axis, setAxis] = useState<Axis>('index');
   const [hover, setHover] = useState<Hover | null>(null);
@@ -37,13 +60,17 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
   const host = useRef<HTMLDivElement>(null);
   const colors = useThemeColors(host, theme);
   const hidden = zen && unit === '$';
+  // The spotlight only repaints markers; it never rebuilds the chart.
+  const markers = useRef<{ api: ISeriesMarkersPluginApi<Time>; build: (days: ReadonlySet<string> | null) => SeriesMarker<Time>[] } | null>(null);
+  const spotlight = useRef(highlightDays);
+  spotlight.current = highlightDays;
 
   const summary = useMemo(() => {
     const last = equity.at(-1);
     if (!last) return null;
     const a = parseDec(last.actual), f = parseDec(last.filtered);
     const diff = a && f ? toFixed(sub(f, a), 6) : null;
-    return { actual: last.actual, filtered: last.filtered, diff, excluded: equity.filter((p) => p.excluded).length };
+    return { filtered: last.filtered, diff, gain: tone(diff) === 'positive', excluded: equity.filter((p) => p.excluded).length };
   }, [equity]);
 
   useEffect(() => {
@@ -59,7 +86,7 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
 
     const chart: IChartApi = createChart(element, {
       width: element.clientWidth, height: element.clientHeight,
-      layout: { background: { color: 'transparent' }, textColor: colors.muted, fontSize: 11, panes: { separatorColor: colors.border, enableResize: false } },
+      layout: { background: { color: 'transparent' }, textColor: colors.muted, fontSize: 11, attributionLogo: false, panes: { separatorColor: colors.border, enableResize: false } },
       grid: { vertLines: { color: alpha(colors.border, 0.35) }, horzLines: { color: alpha(colors.border, 0.6) } },
       rightPriceScale: { visible: !hidden, borderColor: colors.border, scaleMargins: { top: 0.08, bottom: 0.06 } },
       timeScale: { borderColor: colors.border, tickMarkFormatter: (time: Time) => label(time), fixLeftEdge: true, fixRightEdge: true, rightOffset: 2 },
@@ -78,11 +105,8 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
       const filtered = chart.addSeries(LineSeries, { ...common, color: colors.violet, lineWidth: 2, lineStyle: LineStyle.Dashed });
       actual.setData(equity.map((p, i) => ({ time: t(i), value: num(p.actual) ?? 0 })));
       filtered.setData(equity.map((p, i) => ({ time: t(i), value: num(p.filtered) ?? 0 })));
-      if (equity.length <= 400) {
-        const markers: SeriesMarker<Time>[] = equity.flatMap((p, i) => p.excluded
-          ? [{ time: t(i), position: 'inBar' as const, shape: 'circle' as const, color: colors.violet, size: 0.4 }] : []);
-        createSeriesMarkers(actual, markers);
-      }
+      const build = (days: ReadonlySet<string> | null) => buildMarkers('cumulative', equity, daily, colors, days);
+      markers.current = { api: createSeriesMarkers(actual, build(spotlight.current)), build };
       const drawdown = chart.addSeries(AreaSeries, {
         ...common, lineColor: colors.negative, lineWidth: 1, topColor: alpha(colors.negative, 0.12), bottomColor: alpha(colors.negative, 0.42),
         invertFilledArea: true,
@@ -97,6 +121,9 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
         const n = num(v) ?? 0;
         return { time: t(i), value: n, color: n >= 0 ? alpha(colors.positive, 0.85) : alpha(colors.negative, 0.85) };
       }));
+      const barMode = mode;
+      const build = (days: ReadonlySet<string> | null) => buildMarkers(barMode, equity, daily, colors, days);
+      markers.current = { api: createSeriesMarkers(bars, build(spotlight.current)), build };
     }
     chart.timeScale().fitContent();
     // Fit the whole sample after the responsive grid changes width; keeping old bar spacing clips recent trades.
@@ -146,11 +173,17 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
       observer.disconnect();
       chart.unsubscribeCrosshairMove(onMove);
       chart.unsubscribeClick(onClick);
+      markers.current = null;
       chart.remove();
       setHover(null);
       setPin(null);
     };
   }, [colors, mode, axis, equity, daily, unit, zen, hidden]);
+
+  useEffect(() => {
+    const m = markers.current;
+    m?.api.setMarkers(m.build(highlightDays));
+  }, [highlightDays]);
 
   useEffect(() => {
     if (!pin) return;
@@ -173,12 +206,13 @@ export function EquityCard({ equity, daily, unit, zen, theme, caption, onOpenTra
             { value: 'index', label: '按笔数' }, { value: 'date', label: '按日期' }]} />}
         </div>
       </div>
-      {summary && mode === 'cumulative' && <div className="ix-legend">
-        <span className="ix-legend-item"><i className="ix-swatch ix-swatch-solid" />实际累计 <b className={toneClass(summary.actual)}>{fmtUnit(summary.actual, unit, zen)}</b></span>
-        <span className="ix-legend-item ix-legend-violet"><i className="ix-swatch ix-swatch-dash" />剔除 F 级 &amp; Scalp <em>{summary.excluded} 笔</em></span>
-        <span className="ix-legend-spacer" />
-        <span className="ix-quiet">剔除后 <b className={toneClass(summary.filtered)}>{fmtUnit(summary.filtered, unit, zen)}</b></span>
-        {summary.diff && <span className={`ix-diff ${toneClass(summary.diff)}`}>差额 {fmtUnit(summary.diff, unit, zen)}</span>}
+      {summary && mode === 'cumulative' && <div className="ix-legend" role="group" aria-label="曲线图例">
+        <span className="ix-legend-item"><i className="ix-swatch ix-swatch-solid" aria-hidden="true" />实际累计</span>
+        <span className="ix-legend-item ix-legend-violet"><i className="ix-swatch ix-swatch-dash" aria-hidden="true" />剔除 F 级 &amp; Scalp
+          <em>({summary.excluded} 笔 → <b className={toneClass(summary.filtered)}>{fmtUnit(summary.filtered, unit, zen)}</b>)</em></span>
+        {summary.diff && (summary.gain
+          ? <span className="ix-diff is-gain" title="剔除 F 级与 Scalp 交易后的累计减去实际累计：守纪本可多赚的部分">守纪可多赚 {fmtUnit(summary.diff, unit, zen)}</span>
+          : <span className={`ix-diff ${toneClass(summary.diff)}`} title="剔除后累计减去实际累计">差额 {fmtUnit(summary.diff, unit, zen)}</span>)}
       </div>}
       <div className="ix-chart-host" ref={host}>
         {isEmpty && <Empty art title="暂无可绘制的交易序列">{unit === 'R' ? '当前筛选下没有有效 R 单；可切换到 $ 或补填初始止损。' : '当前筛选下还没有已平仓交易。'}</Empty>}

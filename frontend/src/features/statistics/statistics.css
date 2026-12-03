@@ -5,10 +5,15 @@
 .ix-calendar { padding-block: .85rem; }
 .ix-calendar .ix-card-head { margin-block-end: .6rem; }
 .ix-kpi-tag { font-size: .7rem; font-weight: 550; color: var(--quiet); background: var(--surface); border-radius: 999px; padding: .02rem .5rem; }
+/* Period-over-period chip beside 净盈亏: same footprint as the unit tag, tinted by the sign of the change. */
+.ix-kpi-delta { font: 600 .7rem/1.35 var(--font-mono); letter-spacing: -.01em; border-radius: 999px; padding: .02rem .5rem; background: var(--surface); white-space: nowrap; }
+.ix-kpi-delta.ix-positive { background: var(--ix-pos-bg); }
+.ix-kpi-delta.ix-negative { background: var(--ix-neg-bg); }
+.ix-kpi-cushion { color: var(--quiet); }
 .ix-kpi-main { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-block-size: 2.9rem; min-inline-size: 0; }
 .ix-kpi-value { font-family: var(--font-mono); font-size: clamp(1.55rem, 2.3vw, 2.15rem); font-weight: 520; line-height: 1.05; letter-spacing: -.035em; white-space: nowrap; flex: none; }
 .ix-kpi-value small { font-size: .55em; font-weight: 450; color: var(--muted); letter-spacing: 0; }
-.ix-kpi-sub { font-size: .78rem; color: var(--quiet); display: flex; flex-wrap: wrap; gap: .25rem .4rem; align-items: baseline; }
+.ix-kpi-sub { font-size: .78rem; color: var(--quiet); display: flex; flex-wrap: wrap; gap: .25rem .3rem; align-items: baseline; }
 .ix-kpi-sub b { font-weight: 650; color: var(--text); }
 .ix-kpi-sub b.ix-positive { color: var(--positive); }
 .ix-kpi-sub b.ix-negative { color: var(--negative); }
@@ -38,17 +43,21 @@
 .ix-stats-main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 1rem; align-items: stretch; }
 .ix-stats-main > div { display: grid; gap: .6rem; min-inline-size: 0; }
 .ix-equity { display: flex; flex-direction: column; }
-.ix-stats .ix-head h1 { display: flex; align-items: center; gap: .5rem; margin-block-end: 0; }
 
 /* Equity — the obsidian hero card (tokens remapped by .hero-scope in styles.css). */
 .ix-equity.hero-scope { padding: 1.35rem 1.45rem 1.25rem; }
 .ix-equity.hero-scope .ix-card-head h2 svg { color: var(--hero-line); }
-.ix-equity.hero-scope .ix-legend { gap: .6rem 1.6rem; margin-block-end: .9rem; }
-.ix-equity.hero-scope .ix-legend-item { display: grid; gap: .1rem; font-size: .72rem; }
-.ix-equity.hero-scope .ix-legend-item b { font-family: var(--font-mono); font-size: clamp(1.35rem, 2vw, 1.8rem); font-weight: 520; letter-spacing: -.035em; line-height: 1.1; color: var(--text); }
-.ix-equity.hero-scope .ix-legend-item b.ix-positive { color: var(--positive); }
-.ix-equity.hero-scope .ix-legend-item b.ix-negative { color: var(--negative); }
-.ix-equity.hero-scope .ix-legend-item .ix-swatch { margin-block-end: .2rem; }
+/* One-line terminal legend: the KPI band already states the realised total, so the strip only keys the two curves. */
+.ix-equity.hero-scope .ix-legend {
+  gap: .3rem .65rem; margin-block-end: .75rem; padding: .28rem .3rem .28rem .65rem; border: 1px solid var(--border); border-radius: 1rem;
+  background: color-mix(in oklab, var(--raised) 55%, transparent); font: .7rem/1.3 var(--font-mono); letter-spacing: -.02em;
+}
+.ix-equity.hero-scope .ix-legend-item { white-space: nowrap; gap: .35rem; }
+.ix-equity.hero-scope .ix-swatch { inline-size: .9rem; }
+.ix-equity.hero-scope .ix-legend-violet { background: none; padding: 0; }
+.ix-equity.hero-scope .ix-legend-violet em { font-weight: 500; color: var(--muted); }
+.ix-equity.hero-scope .ix-legend-violet em b { font-weight: 650; }
+.ix-equity.hero-scope .ix-legend .ix-diff { margin-inline-start: auto; font-size: .7rem; padding: .12rem .5rem; }
 .ix-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .9rem; font-size: .78rem; margin-block-end: .5rem; }
 .ix-legend-item { display: inline-flex; align-items: center; gap: .4rem; color: var(--muted); }
 .ix-legend-item b { color: inherit; font-weight: 720; }
@@ -59,9 +68,11 @@
 .ix-legend-spacer { flex: 1; }
 .ix-swatch { display: inline-block; inline-size: 1.1rem; block-size: 0; border-block-start: 2px solid var(--positive); }
 .ix-swatch-dash { border-block-start: 2px dashed var(--ix-violet); }
-.ix-diff { font-size: .76rem; font-weight: 650; padding: .1rem .55rem; border-radius: 999px; background: var(--raised); }
+.ix-diff { font-size: .76rem; font-weight: 650; padding: .1rem .55rem; border-radius: 999px; background: var(--raised); white-space: nowrap; }
 .ix-diff.ix-negative { background: var(--ix-neg-bg); }
 .ix-diff.ix-positive { background: var(--ix-pos-bg); }
+/* Discipline left money on the table: amber, the chart's F-violation hue, never "good" green. */
+.ix-diff.is-gain { color: var(--warning); background: color-mix(in oklab, var(--warning) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warning) 35%, transparent); }
 .ix-chart-host { position: relative; block-size: clamp(15rem, 25vh, 19.5rem); min-block-size: 15rem; flex: 1; contain: size; touch-action: pan-y; }
 .ix-chart-host canvas { touch-action: pan-y; }
 .ix-chart-host .ix-empty { position: absolute; inset: 0; align-content: center; }
@@ -94,8 +105,32 @@
 /* Calendar */
 .ix-month-switch { display: inline-flex; align-items: center; gap: .2rem; font-size: .86rem; font-weight: 600; border: 0; margin: 0; min-inline-size: 0; border-radius: var(--radius-sm); padding: .15rem; background: var(--seg-track); }
 .ix-month-switch span { min-inline-size: 6.6rem; text-align: center; }
-.ix-discipline { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; font-size: .8rem; color: var(--muted); padding: .35rem .5rem; border-radius: var(--radius-sm); background: var(--sunken); margin-block-end: .55rem; }
+/* Browsing a month outside the statistics range: a calm tag, never a warning. */
+.ix-cal-browse { font-size: .7rem; font-weight: 600; color: var(--accent); background: var(--accent-bg); border-radius: 999px; padding: .1rem .55rem; white-space: nowrap; }
+.ix-discipline { display: grid; gap: .2rem; font-size: .8rem; color: var(--muted); padding: .3rem .5rem; border-radius: var(--radius-sm); background: var(--sunken); margin-block-end: .55rem; }
 .ix-discipline b { font-weight: 650; }
+.ix-cal-split { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+/* Quarter reconciliation tags: the three months that add up to the KPI, one click to browse each. */
+fieldset.ix-cal-months { display: flex; flex-wrap: wrap; gap: .3rem; border: 0; margin: 0; padding: 0 0 .2rem; min-inline-size: 0; border-block-end: 1px solid var(--border); }
+.ix-cal-month {
+  display: inline-flex; align-items: baseline; gap: .35rem; padding: .04rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 600; color: var(--quiet);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ix-cal-month b { font: 600 .74rem var(--font-mono); letter-spacing: -.01em; color: var(--quiet); }
+.ix-cal-month b.ix-positive { color: var(--positive); }
+.ix-cal-month b.ix-negative { color: var(--negative); }
+.ix-cal-month:hover { color: var(--text); background: var(--surface); }
+.ix-cal-month[aria-pressed="true"] { color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ix-cal-month[aria-pressed="true"]::before { content: ""; align-self: center; inline-size: .36rem; block-size: .36rem; border-radius: 50%; background: var(--accent); }
+/* F capsule: hover / keyboard focus previews the spotlight, a click locks it (aria-pressed). */
+.ix-f-capsule {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .08rem .55rem .08rem .2rem; border-radius: 999px; color: var(--muted);
+  background: color-mix(in oklab, var(--wine) 7%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--wine) 30%, transparent);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.ix-f-capsule:hover { background: var(--wine-bg); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--wine) 55%, transparent); }
+.ix-f-capsule[aria-pressed="true"] { color: var(--text); background: var(--wine-bg); box-shadow: inset 0 0 0 1.5px var(--wine); }
+.ix-f-dot { display: inline-grid; place-items: center; inline-size: 1.05rem; block-size: 1.05rem; border-radius: 50%; font: normal 700 .6rem/1 var(--font-sans); color: var(--surface); background: var(--wine); }
 /* Native table: five weekday columns plus the weekly total; spacing comes from border-spacing. */
 .ix-cal-table { inline-size: calc(100% + .6rem); margin: -.3rem; table-layout: fixed; border-collapse: separate; border-spacing: .3rem; }
 .ix-cal-table th { font-size: .75rem; font-weight: 550; text-align: center; color: var(--quiet); padding: .1rem 0 0; }
@@ -116,8 +151,19 @@
 .ix-cal-day.is-idle { background: transparent; outline: 1px dashed var(--border); outline-offset: -1px; }
 .ix-cal-day:hover { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ix-tone) 55%, transparent); }
 .ix-cal-day.is-selected { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ix-cal-day.is-violation { box-shadow: inset 0 0 0 2px var(--wine); }
+/* F violation day: a quiet wine warning ground with a fine hatch and a 1.5px wine frame, never the gain fill. */
+.ix-cal-day.ix-cal-violation {
+  --ix-tone: var(--wine);
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--wine) 10%, transparent) 0 1px, transparent 1px 6px), var(--wine-bg);
+}
+.ix-cal-day.ix-cal-violation .ix-cal-date, .ix-cal-day.ix-cal-violation .ix-cal-count { color: color-mix(in oklab, var(--wine) 55%, var(--text)); }
+.ix-cal-day.is-violation, .ix-cal-day.is-violation:hover { box-shadow: inset 0 0 0 1.5px var(--wine); }
+.ix-cal-day.is-violation:hover { box-shadow: inset 0 0 0 2px var(--wine); }
 .ix-cal-day.is-violation .ix-grade-f { color: var(--surface); background: var(--wine); border-color: var(--wine); }
+/* Spotlight from the F capsule: violation days lift, the rest of the month steps back. */
+.ix-calendar.is-f-focus .ix-cal-day:not(.is-violation, .is-idle) { opacity: .45; }
+.ix-calendar.is-f-focus .ix-cal-day.is-violation { box-shadow: inset 0 0 0 2px var(--wine), 0 0 0 3px color-mix(in oklab, var(--wine) 28%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .ix-cal-day { transition: background-color 140ms ease, box-shadow 140ms ease, opacity 160ms ease; } }
 .ix-cal-table td.ix-cal-future { padding: .3rem; }
 .ix-cal-future .ix-cal-date { color: var(--quiet); }
 .ix-cal-today { display: inline-grid; place-items: center; margin-inline-start: .15rem; font-size: .6rem; font-style: normal; color: var(--accent); }
@@ -142,13 +188,47 @@
 .ix-cal-key { display: inline-grid; place-items: center; inline-size: .9rem; block-size: .9rem; border-radius: 3px; font-size: .6rem; font-style: normal; }
 .ix-cal-key.is-gain { background: color-mix(in oklab, var(--positive) 15%, var(--surface)); }
 .ix-cal-key.is-loss { background: color-mix(in oklab, var(--negative) 15%, var(--surface)); }
-.ix-cal-key.is-violation { border: 2px solid var(--wine); color: var(--wine); }
+.ix-cal-key.is-violation {
+  color: var(--wine); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--wine);
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--wine) 12%, transparent) 0 1px, transparent 1px 4px), var(--wine-bg);
+}
 
-/* Last R */
-.ix-rstats { display: flex; flex-wrap: wrap; gap: .35rem 1.6rem; margin-block-end: .7rem; padding: .6rem .8rem; border-radius: var(--radius-sm); background: var(--sunken); }
-.ix-rstats div { display: grid; gap: .1rem; }
+/* Last R / attribution card: two title tabs share one card. */
+.ix-lastr-headline { display: flex; align-items: center; gap: .5rem; min-inline-size: 0; }
+.ix-lastr-headline > svg { color: var(--accent); flex: none; }
+.ix-view-tabs { display: flex; align-items: center; gap: .15rem; }
+.ix-view-tabs [role="tab"] {
+  position: relative; padding: .2rem .55rem; border-radius: var(--radius-sm); font-size: 1.02rem; font-weight: 650; color: var(--quiet); white-space: nowrap;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.ix-view-tabs [role="tab"]:first-child { padding-inline-start: .1rem; }
+.ix-view-tabs [role="tab"]:hover { color: var(--text); }
+.ix-view-tabs [role="tab"][aria-selected="true"] { color: var(--text); }
+.ix-view-tabs [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; inset-inline: .55rem; inset-block-end: -.3rem; block-size: 2px; border-radius: 2px; background: var(--accent); }
+.ix-view-tabs [role="tab"]:first-child[aria-selected="true"]::after { inset-inline-start: .1rem; }
+.ix-view-tabs [role="tab"] + [role="tab"]::before { content: ""; position: absolute; inset-inline-start: -.1rem; inset-block: .35rem; inline-size: 1px; background: var(--border-strong); }
+.ix-attr { min-block-size: clamp(14rem, 22vw, 19rem); }
+.ix-attr-list { columns: 2 24rem; column-gap: 2.2rem; }
+.ix-attr-list li { break-inside: avoid; }
+.ix-attr-row {
+  position: relative; display: grid; grid-template-columns: 1.4rem minmax(0, 1fr) auto 3.6rem minmax(6.5rem, auto); align-items: baseline; gap: .6rem;
+  inline-size: 100%; padding: .5rem .3rem .6rem; text-align: start; font-size: .8rem; border-radius: .45rem; transition: background-color 140ms ease;
+}
+.ix-attr-row:hover { background: var(--sunken); }
+.ix-attr-row.is-tiny { opacity: .62; }
+.ix-attr-rank { font: .7rem var(--font-mono); color: var(--quiet); text-align: end; }
+.ix-attr-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ix-attr-meta { font: .72rem var(--font-mono); color: var(--quiet); white-space: nowrap; text-align: end; }
+.ix-attr-net { font: 650 .82rem var(--font-mono); letter-spacing: -.015em; text-align: end; white-space: nowrap; }
+.ix-attr-bar { position: absolute; inset-inline: 2.3rem .3rem; inset-block-end: .2rem; block-size: 3px; border-radius: 3px; background: color-mix(in oklab, var(--raised) 70%, transparent); }
+.ix-attr-bar::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: var(--ix-share); border-radius: inherit; background: color-mix(in oklab, var(--positive) 72%, transparent); }
+.ix-attr-bar.is-neg::after { background: color-mix(in oklab, var(--negative) 72%, transparent); }
+
+/* Last R: one compact metrics line (was a two-row grey box). */
+.ix-rstats { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.4rem; margin-block-end: .6rem; padding: .4rem .8rem; border-radius: var(--radius-sm); background: var(--sunken); }
+.ix-rstats div { display: inline-flex; align-items: baseline; gap: .4rem; white-space: nowrap; }
 .ix-rstats dt { font-size: .72rem; color: var(--quiet); font-weight: 550; }
-.ix-rstats dd { font-size: .95rem; font-weight: 650; }
+.ix-rstats dd { font-size: .86rem; font-weight: 650; }
 .ix-rstats small { font-size: .72rem; color: var(--quiet); font-weight: 500; }
 .ix-f-mark { color: var(--warning); font-size: .72rem; display: inline-flex; align-items: center; gap: .2rem; }
 .ix-lastr-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem .8rem; margin-block-end: .6rem; padding: .45rem .5rem .45rem .8rem; border-radius: var(--radius-sm); background: var(--accent-bg); }
@@ -167,6 +247,8 @@
 @media (max-width: 70rem) { .ix-stats-main { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 36rem) {
+  .ix-attr-row { grid-template-columns: 1.2rem minmax(0, 1fr) auto minmax(5.5rem, auto); }
+  .ix-attr-row > .ix-attr-meta + .ix-attr-meta { display: none; }
   .ix-cal-table { border-spacing: .2rem; margin: -.2rem; inline-size: calc(100% + .4rem); }
   .ix-cal-table th.ix-cal-week-h { inline-size: 20%; }
   .ix-cal-table td.ix-cal-week { padding-inline-start: .35rem; }
