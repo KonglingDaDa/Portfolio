@@ -130,20 +130,25 @@ def main() -> int:
         reader.start()
 
         port: int | None = None
+        seen_stderr: list[str] = []
         deadline = time.monotonic() + startup_timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError(f"timed out after {startup_timeout}s waiting for Portfolio ready URL")
+                tail = "".join(seen_stderr[-20:]).strip()
+                raise TimeoutError(f"timed out after {startup_timeout}s waiting for Portfolio ready URL; stderr: {tail!r}")
             try:
                 line = line_queue.get(timeout=min(0.25, remaining))
             except queue.Empty:
                 if proc.poll() is not None:
-                    raise RuntimeError(f"portfolio exited early with code {proc.returncode}") from None
+                    tail = "".join(seen_stderr[-20:]).strip()
+                    raise RuntimeError(f"portfolio exited early with code {proc.returncode}; stderr: {tail!r}") from None
                 continue
             if line is None:
                 rc = proc.wait(timeout=2)
-                raise RuntimeError(f"portfolio closed stderr early (exit {rc})")
+                tail = "".join(seen_stderr[-20:]).strip()
+                raise RuntimeError(f"portfolio closed stderr early (exit {rc}); stderr: {tail!r}")
+            seen_stderr.append(line)
             match = re.search(r"url=http://127\.0\.0\.1:(\d+)", line)
             if match:
                 port = int(match.group(1))

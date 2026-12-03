@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,19 @@ type Engine struct {
 	activeDims  int
 }
 
+// sqlitePathURI builds an RFC 8089 file URI. Windows drive-letter paths need a
+// leading slash (/C:/...) so net/url emits file:///C:/... instead of an opaque URI.
+func sqlitePathURI(filePath string, windowsOS bool) url.URL {
+	slashed := filepath.ToSlash(filePath)
+	if windowsOS {
+		slashed = strings.ReplaceAll(slashed, "\\", "/")
+		if len(slashed) >= 2 && slashed[1] == ':' && slashed[0] != '/' {
+			slashed = "/" + slashed
+		}
+	}
+	return url.URL{Scheme: "file", Path: slashed}
+}
+
 func (e *Engine) recordEmbeddingModel(model string, dims int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -63,7 +77,7 @@ func New(stateDir string, opts ...Option) (*Engine, error) {
 		if err != nil {
 			return nil, err
 		}
-		u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
+		u := sqlitePathURI(p, runtime.GOOS == "windows")
 		name = u.String()
 	}
 	db, err := sql.Open("sqlite", name)
@@ -125,7 +139,7 @@ func (e *Engine) observe(ctx context.Context, db *sql.DB) (int64, error) {
 			return 0, err
 		}
 		if file != "" {
-			u := url.URL{Scheme: "file", Path: filepath.ToSlash(file)}
+			u := sqlitePathURI(file, runtime.GOOS == "windows")
 			q := u.Query()
 			q.Set("mode", "ro")
 			u.RawQuery = q.Encode()

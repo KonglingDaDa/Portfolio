@@ -454,3 +454,16 @@ func TestMemoryHTTPAndConcurrentReads(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSQLitePathURIWindowsDriveLetter(t *testing.T) {
+	u := sqlitePathURI(`D:\a\Portfolio\state\.search-fts.db`, true)
+	if got, want := u.String(), "file:///D:/a/Portfolio/state/.search-fts.db"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	q := u.Query()
+	q.Set("mode", "ro")
+	u.RawQuery = q.Encode()
+	if got, want := u.String(), "file:///D:/a/Portfolio/state/.search-fts.db?mode=ro"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
