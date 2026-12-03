@@ -1,0 +1,859 @@
+{
+  "/settings/instruments": [
+    {
+      "symbol": "QQQ",
+      "name": "Invesco QQQ Trust",
+      "asset_class": "ETF",
+      "root_symbol": "QQQ",
+      "multiplier": "1",
+      "tick_size": "0.01",
+      "default_fee_per_unit": "1",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "SPY",
+      "name": "SPDR S&P 500 ETF Trust",
+      "asset_class": "ETF",
+      "root_symbol": "SPY",
+      "multiplier": "1",
+      "tick_size": "0.01",
+      "default_fee_per_unit": "1",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "ES",
+      "name": "E-mini S&P 500",
+      "asset_class": "FUTURES",
+      "root_symbol": "ES",
+      "multiplier": "50",
+      "tick_size": "0.25",
+      "default_fee_per_unit": "2.5",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "FIX",
+      "name": "Frozen fixture future",
+      "asset_class": "FUTURES",
+      "root_symbol": "FIX",
+      "multiplier": "12.5",
+      "tick_size": "0.25",
+      "default_fee_per_unit": "0.37",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.248Z"
+    },
+    {
+      "symbol": "GC",
+      "name": "COMEX Gold",
+      "asset_class": "FUTURES",
+      "root_symbol": "GC",
+      "multiplier": "100",
+      "tick_size": "0.1",
+      "default_fee_per_unit": "2.5",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "MES",
+      "name": "Micro S&P 500",
+      "asset_class": "FUTURES",
+      "root_symbol": "MES",
+      "multiplier": "5",
+      "tick_size": "0.25",
+      "default_fee_per_unit": "0.85",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "MGC",
+      "name": "Micro Gold",
+      "asset_class": "FUTURES",
+      "root_symbol": "MGC",
+      "multiplier": "10",
+      "tick_size": "0.1",
+      "default_fee_per_unit": "0.85",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "MNQ",
+      "name": "Micro Nasdaq-100",
+      "asset_class": "FUTURES",
+      "root_symbol": "MNQ",
+      "multiplier": "2",
+      "tick_size": "0.25",
+      "default_fee_per_unit": "0.85",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "NQ",
+      "name": "E-mini Nasdaq-100",
+      "asset_class": "FUTURES",
+      "root_symbol": "NQ",
+      "multiplier": "20",
+      "tick_size": "0.25",
+      "default_fee_per_unit": "2.5",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "AAPL",
+      "name": "Apple",
+      "asset_class": "STOCK",
+      "root_symbol": "AAPL",
+      "multiplier": "1",
+      "tick_size": "0.01",
+      "default_fee_per_unit": "1",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "symbol": "FRZ",
+      "name": "FRZ",
+      "asset_class": "STOCK",
+      "root_symbol": "FRZ",
+      "multiplier": "1",
+      "tick_size": "0.01",
+      "default_fee_per_unit": "0",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.297Z"
+    },
+    {
+      "symbol": "NVDA",
+      "name": "NVIDIA",
+      "asset_class": "STOCK",
+      "root_symbol": "NVDA",
+      "multiplier": "1",
+      "tick_size": "0.01",
+      "default_fee_per_unit": "1",
+      "currency": "USD",
+      "is_active": true,
+      "created_at": "2026-12-03T16:37:24.224Z"
+    }
+  ],
+  "/settings/pattern-cards": [
+    {
+      "title": "Frozen second entry",
+      "category": "Trend",
+      "summary": "Wait for the second signal.",
+      "book_name": "Synthetic reference book",
+      "chapter_ref": "Chapter 2",
+      "print_page": "12",
+      "pdf_page": "18",
+      "is_book_explicit": true,
+      "attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+      "id": "pc_CKBFPBOJFVK674SL74OXK23QWA",
+      "created_at": "2026-12-03T16:37:24.263Z"
+    }
+  ],
+  "/journal/workbooks": [
+    {
+      "name": "实盘主账本",
+      "kind": "LIVE",
+      "include_in_stats": true,
+      "sort_order": 0,
+      "is_archived": false,
+      "id": "wb_default_live",
+      "created_at": "2026-12-03T16:37:24.224Z"
+    },
+    {
+      "name": "Frozen LIVE",
+      "kind": "LIVE",
+      "include_in_stats": true,
+      "sort_order": 2,
+      "is_archived": false,
+      "id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+      "created_at": "2026-12-03T16:37:24.267Z"
+    }
+  ],
+  "/intraday/trades": {
+    "trades": [
+      {
+        "revision": 1,
+        "lesson_summary_md": "",
+        "signal_bar_quality": "",
+        "entry_order_type": "",
+        "open_type": "",
+        "ref_aligned": 0,
+        "is_key_trade": true,
+        "key_trade_reasons": [
+          "单笔最大盈利",
+          "分批加仓"
+        ],
+        "id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+        "workbook_id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+        "symbol": "FIX",
+        "raw_symbol": "FIX",
+        "trading_day": "2026-11-02",
+        "opened_at": "2026-11-02T15:00:00.000000001Z",
+        "closed_at": "2026-11-02T15:10:00.000000003Z",
+        "weekday": 1,
+        "direction": "LONG",
+        "trade_style": "SWING",
+        "total_qty": "3",
+        "avg_entry_price": "100.333333333333333333333333",
+        "avg_exit_price": "102",
+        "initial_stop_price": "99",
+        "target_price": null,
+        "multiplier_snapshot": "12.5",
+        "gross_pnl": "62.5",
+        "total_fees": "2.22",
+        "net_pnl": "60.28",
+        "initial_risk_1r": "25",
+        "planned_r": null,
+        "realized_r": "2.4112",
+        "is_manual_r": false,
+        "mae_price": null,
+        "mfe_price": null,
+        "mae_r": null,
+        "mfe_r": null,
+        "market_cycle": "",
+        "always_in": "",
+        "setup_tags": [],
+        "mistake_tags": [],
+        "plan_adherence": "UNRATED",
+        "grade": "NONE",
+        "notes_md": "Frozen executions",
+        "screenshot_attachment_id": null,
+        "attachment_count": 0,
+        "import_batch_id": null
+      },
+      {
+        "revision": 1,
+        "lesson_summary_md": "",
+        "signal_bar_quality": "",
+        "entry_order_type": "",
+        "open_type": "",
+        "ref_aligned": 0,
+        "is_key_trade": true,
+        "key_trade_reasons": [
+          "单笔最大盈利"
+        ],
+        "id": "tr_KZPRNS3LR4GSZT66TWCGG4Z4QK",
+        "workbook_id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+        "symbol": "FIX",
+        "raw_symbol": "FIX",
+        "trading_day": "2026-11-01",
+        "opened_at": "2026-11-01T05:30:00.123456789Z",
+        "closed_at": "2026-11-01T05:30:00.123456789Z",
+        "weekday": 0,
+        "direction": "LONG",
+        "trade_style": "SWING",
+        "total_qty": "2",
+        "avg_entry_price": "100.25",
+        "avg_exit_price": "102.75",
+        "initial_stop_price": "99.25",
+        "target_price": null,
+        "multiplier_snapshot": "12.5",
+        "gross_pnl": "62.5",
+        "total_fees": "1.48",
+        "net_pnl": "37.123456789",
+        "initial_risk_1r": "25",
+        "planned_r": null,
+        "realized_r": "1.48493827156",
+        "is_manual_r": false,
+        "mae_price": null,
+        "mfe_price": null,
+        "mae_r": null,
+        "mfe_r": null,
+        "market_cycle": "",
+        "always_in": "",
+        "setup_tags": [],
+        "mistake_tags": [],
+        "plan_adherence": "UNRATED",
+        "grade": "NONE",
+        "notes_md": "Frozen quick 亚秒",
+        "screenshot_attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+        "attachment_count": 1,
+        "import_batch_id": null
+      }
+    ],
+    "total": 2,
+    "history_summary": {
+      "net_pnl": "97.403456789",
+      "realized_r": "3.89613827156",
+      "trade_count": 2,
+      "valid_r_count": 2,
+      "wins": 2,
+      "losses": 0,
+      "break_even": 0,
+      "missing_r_count": 0,
+      "screenshot_count": 1
+    }
+  },
+  "/analytics/overview": {
+    "unit": "$",
+    "kp_is": {
+      "trade_count": 2,
+      "valid_r_count": 2,
+      "missing_r_count": 0,
+      "missing_r_net_pnl": "0",
+      "wins": 2,
+      "losses": 0,
+      "break_even": 0,
+      "net_pnl": "97.403456789",
+      "max_drawdown": "0",
+      "win_rate": "100",
+      "daily_win_rate": "100",
+      "payoff_ratio": null,
+      "profit_factor": null,
+      "daily_payoff_ratio": null,
+      "avg_win": "48.7017283945",
+      "avg_loss": null,
+      "expectancy": "48.7017283945"
+    },
+    "equity": [
+      {
+        "trade_id": "tr_KZPRNS3LR4GSZT66TWCGG4Z4QK",
+        "trading_day": "2026-11-01",
+        "closed_at": "2026-11-01T05:30:00.123456789Z",
+        "trade_value": "37.123456789",
+        "actual": "37.123456789",
+        "filtered": "37.123456789",
+        "drawdown": "0",
+        "filtered_drawdown": "0",
+        "excluded": false
+      },
+      {
+        "trade_id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+        "trading_day": "2026-11-02",
+        "closed_at": "2026-11-02T15:10:00.000000003Z",
+        "trade_value": "60.28",
+        "actual": "97.403456789",
+        "filtered": "97.403456789",
+        "drawdown": "0",
+        "filtered_drawdown": "0",
+        "excluded": false
+      }
+    ],
+    "daily_pnl": [
+      {
+        "trading_day": "2026-11-01",
+        "value": "37.123456789",
+        "filtered": "37.123456789",
+        "trade_count": 1
+      },
+      {
+        "trading_day": "2026-11-02",
+        "value": "60.28",
+        "filtered": "60.28",
+        "trade_count": 1
+      }
+    ]
+  },
+  "/analytics/breakdown?dimension=SYMBOL": {
+    "unit": "$",
+    "dimension": "SYMBOL",
+    "buckets": [
+      {
+        "key": "FIX",
+        "trade_count": 2,
+        "wins": 2,
+        "losses": 0,
+        "break_even": 0,
+        "win_rate": "100",
+        "avg_win": "48.7017283945",
+        "avg_loss": null,
+        "payoff_ratio": null,
+        "profit_factor": null,
+        "expectancy": "48.7017283945",
+        "net_pnl": "97.403456789"
+      }
+    ],
+    "streaks": {
+      "max_win_streak": 2,
+      "max_loss_streak": 0,
+      "current_streak": 2,
+      "avg_mfe_r": null,
+      "avg_mae_r": null,
+      "avg_capture_ratio": null
+    }
+  },
+  "/journal/workbooks/wb_cc4d704832b276cf4a9f2f3270e43f71/days/2026-11-02": {
+    "overview": {
+      "daily_grade": "A",
+      "grade_comment": "Frozen grade",
+      "executive_summary": "Frozen overview 总览",
+      "edge_note": "Frozen edge",
+      "danger_note": "Frozen danger",
+      "market_phases": [
+        {
+          "title": "Open",
+          "narrative": "Frozen opening range"
+        }
+      ]
+    },
+    "reference": {
+      "my_chart_attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+      "ref_chart_attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+      "ref_source_title": "Frozen reference",
+      "ref_source_url": "https://example.com/fixture",
+      "ref_english_text": "Wait for confirmation.",
+      "ref_chinese_translation": "等待确认。"
+    },
+    "execution": {
+      "notes": [
+        {
+          "category": "Timing",
+          "comment": "Frozen execution"
+        }
+      ]
+    },
+    "conclusion": {
+      "worked_items": [
+        {
+          "title": "Frozen patience",
+          "detail": ""
+        }
+      ],
+      "didnt_items": [
+        {
+          "title": "Frozen haste",
+          "detail": ""
+        }
+      ],
+      "reflection_prompts": [],
+      "what_worked": [
+        "Frozen patience"
+      ],
+      "what_didnt": [
+        "Frozen haste"
+      ],
+      "lessons": [
+        {
+          "title": "Frozen lesson",
+          "action": "Wait two bars"
+        }
+      ],
+      "linked_pattern_i_ds": [
+        "pc_CKBFPBOJFVK674SL74OXK23QWA"
+      ]
+    },
+    "scratchpad": {
+      "markdown": "Frozen scratchpad 随手记"
+    },
+    "revision": 2,
+    "ai_provenance": {},
+    "macro_events": [],
+    "latest_ai_run": null,
+    "workbook_id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+    "trading_day": "2026-11-02",
+    "has_review": true,
+    "updated_at": "2026-12-03T16:37:24.280847503Z",
+    "performance": {
+      "deepest_net_loss": "-1.11",
+      "net_pnl": "60.28",
+      "realized_r": "2.4112",
+      "trade_count": 1,
+      "win_rate": "100",
+      "best_trade_id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+      "pnl_sequence": [
+        "60.28"
+      ]
+    },
+    "trades": [
+      {
+        "revision": 1,
+        "lesson_summary_md": "",
+        "signal_bar_quality": "",
+        "entry_order_type": "",
+        "open_type": "",
+        "ref_aligned": 0,
+        "is_key_trade": true,
+        "key_trade_reasons": [
+          "单笔最大盈利",
+          "分批加仓"
+        ],
+        "id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+        "workbook_id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+        "symbol": "FIX",
+        "raw_symbol": "FIX",
+        "trading_day": "2026-11-02",
+        "opened_at": "2026-11-02T15:00:00.000000001Z",
+        "closed_at": "2026-11-02T15:10:00.000000003Z",
+        "weekday": 1,
+        "direction": "LONG",
+        "trade_style": "SWING",
+        "total_qty": "3",
+        "avg_entry_price": "100.333333333333333333333333",
+        "avg_exit_price": "102",
+        "initial_stop_price": "99",
+        "target_price": null,
+        "multiplier_snapshot": "12.5",
+        "gross_pnl": "62.5",
+        "total_fees": "2.22",
+        "net_pnl": "60.28",
+        "initial_risk_1r": "25",
+        "planned_r": null,
+        "realized_r": "2.4112",
+        "is_manual_r": false,
+        "mae_price": null,
+        "mfe_price": null,
+        "mae_r": null,
+        "mfe_r": null,
+        "market_cycle": "",
+        "always_in": "",
+        "setup_tags": [],
+        "mistake_tags": [],
+        "plan_adherence": "UNRATED",
+        "grade": "NONE",
+        "notes_md": "Frozen executions",
+        "screenshot_attachment_id": null,
+        "attachment_count": 0,
+        "import_batch_id": null,
+        "executions": [
+          {
+            "id": "leg_DAHVQYXWC7HDQ6M7SS6YFGERFZ",
+            "trade_id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+            "executed_at": "2026-11-02T15:00:00.000000001Z",
+            "action": "BUY",
+            "qty": "2",
+            "price": "100",
+            "fee": "0.74",
+            "leg_note": "",
+            "sort_order": 0
+          },
+          {
+            "id": "leg_TM2JX6FRLIUDUDDM3EZ45SK3XH",
+            "trade_id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+            "executed_at": "2026-11-02T15:05:00.000000002Z",
+            "action": "BUY",
+            "qty": "1",
+            "price": "101",
+            "fee": "0.37",
+            "leg_note": "",
+            "sort_order": 1
+          },
+          {
+            "id": "leg_522NV22PON7ZU7GR7TXFMJ3JBV",
+            "trade_id": "tr_OZ67EF5JT253SAH6WM32CQG2IJ",
+            "executed_at": "2026-11-02T15:10:00.000000003Z",
+            "action": "SELL",
+            "qty": "3",
+            "price": "102",
+            "fee": "1.11",
+            "leg_note": "",
+            "sort_order": 2
+          }
+        ],
+        "attachments": []
+      }
+    ],
+    "discipline": {
+      "suggested_grade": "A",
+      "compliance_rate": "100",
+      "red_lines": [
+        {
+          "key": "max_daily_loss",
+          "threshold": "500",
+          "actual": "0",
+          "ratio_pct": "0",
+          "status": "OK",
+          "trade_i_ds": []
+        },
+        {
+          "key": "max_single_loss",
+          "threshold": "300",
+          "actual": "0",
+          "ratio_pct": "0",
+          "status": "OK",
+          "trade_i_ds": []
+        },
+        {
+          "key": "max_position_qty",
+          "threshold": "10",
+          "actual": "3",
+          "ratio_pct": "30",
+          "status": "OK",
+          "trade_i_ds": []
+        },
+        {
+          "key": "max_profit_drawback_pct",
+          "threshold": "50",
+          "actual": "0",
+          "ratio_pct": "0",
+          "status": "OK",
+          "trade_i_ds": []
+        },
+        {
+          "key": "max_consecutive_losses",
+          "threshold": "3",
+          "actual": "0",
+          "ratio_pct": "0",
+          "status": "OK",
+          "trade_i_ds": []
+        },
+        {
+          "key": "max_daily_trades",
+          "threshold": "5",
+          "actual": "1",
+          "ratio_pct": "20",
+          "status": "OK",
+          "trade_i_ds": []
+        }
+      ],
+      "mistake_recurrences": []
+    },
+    "execution_grades": {
+      "a": 0,
+      "b": 0,
+      "c": 0,
+      "f": 0,
+      "none": 1
+    },
+    "pattern_cards": [
+      {
+        "title": "Frozen second entry",
+        "category": "Trend",
+        "summary": "Wait for the second signal.",
+        "book_name": "Synthetic reference book",
+        "chapter_ref": "Chapter 2",
+        "print_page": "12",
+        "pdf_page": "18",
+        "is_book_explicit": true,
+        "attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+        "id": "pc_CKBFPBOJFVK674SL74OXK23QWA",
+        "created_at": "2026-12-03T16:37:24.263Z"
+      }
+    ]
+  },
+  "/stocks/accounts": [
+    {
+      "name": "Frozen brokerage",
+      "currency": "USD",
+      "is_archived": false,
+      "id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+      "created_at": "2026-12-03T16:37:24.289Z"
+    },
+    {
+      "name": "美股主账户",
+      "currency": "USD",
+      "is_archived": false,
+      "id": "acc_us_main",
+      "created_at": "2026-12-03T16:37:24.224Z"
+    }
+  ],
+  "/stocks/activities": {
+    "type_totals": [
+      {
+        "activity_type": "BUY",
+        "count": 2,
+        "net_amount": "-160.03",
+        "fee": "0"
+      },
+      {
+        "activity_type": "DEPOSIT",
+        "count": 1,
+        "net_amount": "10000",
+        "fee": "0"
+      },
+      {
+        "activity_type": "DIVIDEND",
+        "count": 1,
+        "net_amount": "1.23",
+        "fee": "0"
+      },
+      {
+        "activity_type": "SELL",
+        "count": 1,
+        "net_amount": "174.97",
+        "fee": "0"
+      },
+      {
+        "activity_type": "SPLIT",
+        "count": 1,
+        "net_amount": "0",
+        "fee": "0"
+      },
+      {
+        "activity_type": "WITHDRAWAL",
+        "count": 1,
+        "net_amount": "-50",
+        "fee": "0"
+      }
+    ],
+    "symbol_counts": [
+      {
+        "symbol": "FRZ",
+        "count": 5
+      }
+    ],
+    "activities": [
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": null,
+        "activity_type": "WITHDRAWAL",
+        "occurred_at": "2026-11-05T15:00:00Z",
+        "qty": null,
+        "price": null,
+        "fee": "0",
+        "net_amount": "-50",
+        "split_ratio": null,
+        "notes_md": "Frozen WITHDRAWAL",
+        "id": "sa_ASKIDKGW5624JWVAR43T2LKTLI",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.315445233Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "activity_type": "DIVIDEND",
+        "occurred_at": "2026-11-04T15:00:00Z",
+        "qty": null,
+        "price": null,
+        "fee": "0",
+        "net_amount": "1.23",
+        "split_ratio": null,
+        "notes_md": "Frozen DIVIDEND",
+        "id": "sa_Q4F257T5PXK4IOTLPS35SAY5ML",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.312116013Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "activity_type": "SELL",
+        "occurred_at": "2026-11-03T15:00:00Z",
+        "qty": "25",
+        "price": "7",
+        "fee": "0",
+        "net_amount": "174.97",
+        "split_ratio": null,
+        "notes_md": "Frozen SELL",
+        "id": "sa_QHUDAIDJ6T3WWCMPQXABNQQ6M6",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.30874769Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "activity_type": "SPLIT",
+        "occurred_at": "2026-11-02T15:00:00Z",
+        "qty": null,
+        "price": null,
+        "fee": "0",
+        "net_amount": "0",
+        "split_ratio": "2",
+        "notes_md": "Frozen SPLIT",
+        "id": "sa_AFYUHGEGYUVCBUNZSOIBPL5OGP",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.305199471Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "activity_type": "BUY",
+        "occurred_at": "2026-11-01T06:30:00.12345679Z",
+        "qty": "5",
+        "price": "12",
+        "fee": "0",
+        "net_amount": "-60.02",
+        "split_ratio": null,
+        "notes_md": "Frozen BUY",
+        "id": "sa_5G5IMPKIELU7EXRCRPTDG73R4N",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.301662362Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "activity_type": "BUY",
+        "occurred_at": "2026-11-01T05:30:00.123456789Z",
+        "qty": "10",
+        "price": "10",
+        "fee": "0",
+        "net_amount": "-100.01",
+        "split_ratio": null,
+        "notes_md": "Frozen BUY",
+        "id": "sa_SUECEMDRB2PMXVCFSCLJUAYQWT",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.297894011Z"
+      },
+      {
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": null,
+        "activity_type": "DEPOSIT",
+        "occurred_at": "2026-10-01T14:00:00Z",
+        "qty": null,
+        "price": null,
+        "fee": "0",
+        "net_amount": "10000",
+        "split_ratio": null,
+        "notes_md": "Frozen DEPOSIT",
+        "id": "sa_HEUC7DKBQ56OKSEAGPSZT4AIBL",
+        "import_batch_id": null,
+        "created_at": "2026-12-03T16:37:24.293796206Z"
+      }
+    ],
+    "total": 7
+  },
+  "/stocks/holdings": [
+    {
+      "prev_close": null,
+      "day_change_pct": null,
+      "day_pnl": null,
+      "portfolio_weight_pct": "0.399753352181703888700672",
+      "first_opened_at": "2026-11-01T05:30:00.123456789Z",
+      "last_activity_at": "2026-11-04T15:00:00Z",
+      "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+      "symbol": "FRZ",
+      "name": "FRZ",
+      "status": "OPEN",
+      "qty": "5",
+      "avg_cost": "6.002",
+      "cost_basis": "30.01",
+      "latest_price": "8",
+      "quote": {
+        "quote_date": "2026-11-05",
+        "close_price": "8",
+        "currency": "USD",
+        "symbol": "FRZ",
+        "source": "MANUAL",
+        "updated_at": "2026-12-03T16:37:24.318685798Z"
+      },
+      "market_value": "40",
+      "unrealized_pnl": "9.99",
+      "unrealized_pct": "33.288903698767077640786405",
+      "realized_pnl": "44.95",
+      "realized_pct": "34.571604368558683279495462",
+      "net_dividends": "1.23",
+      "tax_withheld": "0",
+      "weight_pct": "100",
+      "stop_distance_pct": "25",
+      "target_distance_pct": "12.5",
+      "plan": {
+        "stop_price": "6",
+        "target_price": "9",
+        "notes_md": "Frozen holding plan",
+        "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+        "symbol": "FRZ",
+        "updated_at": "2026-12-03T16:37:24.322638523Z"
+      },
+      "lots": [
+        {
+          "id": "sa_5G5IMPKIELU7EXRCRPTDG73R4N",
+          "open_activity_id": "sa_5G5IMPKIELU7EXRCRPTDG73R4N",
+          "opened_at": "2026-11-01T06:30:00.12345679Z",
+          "original_qty": "10",
+          "remaining_qty": "5",
+          "cost_basis": "30.01",
+          "unit_cost": "6.002"
+        }
+      ]
+    }
+  ]
+}

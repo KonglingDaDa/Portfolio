@@ -5,6 +5,7 @@ go 1.24.0
 require (
 	github.com/shopspring/decimal v1.4.0
 	modernc.org/sqlite v1.44.3
+	pgregory.net/rapid v1.3.0
 )
 
 require (

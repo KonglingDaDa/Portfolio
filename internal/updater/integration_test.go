@@ -36,9 +36,6 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real multi-binary integration test")
 	}
-	if runtime.GOOS != "linux" {
-		t.Skip("process integration runs on Linux; Windows/macOS are cross-compiled separately")
-	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +83,7 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 		source = strings.Replace(source, needle, replacement, 1)
 		runStart := "func run(ctx context.Context, addr, stateDir string, desktop bool) (err error) {"
 		// PID belongs only to this isolated test state directory and is used for cleanup.
-		extra := "\n_ = os.WriteFile(stateDir+\"/test-pid\", []byte(strconv.Itoa(os.Getpid())), 0600)\n"
+		extra := "\n_ = os.WriteFile(stateDir+string(os.PathSeparator)+\"test-pid\", []byte(strconv.Itoa(os.Getpid())), 0600)\n"
 		switch fault {
 		case "crash", "poisoned-worker":
 			extra += "return errors.New(\"injected startup crash\")\n"
@@ -113,7 +110,7 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 		mapping, _ := json.Marshal(map[string]any{"Replace": map[string]string{filepath.Join(root, "cmd/portfolio/main.go"): overlaySource}})
 		overlay := filepath.Join(buildDir, name+"-overlay.json")
 		os.WriteFile(overlay, mapping, 0600)
-		target := filepath.Join(buildDir, name)
+		target := filepath.Join(buildDir, name+exeSuffix())
 		cmd := exec.Command("go", "build", "-overlay", overlay, "-trimpath", "-ldflags", "-X portfolio/internal/buildinfo.Version="+version+" -X portfolio/internal/buildinfo.PublicKeyHex="+hex.EncodeToString(public), "-o", target, "./cmd/portfolio")
 		cmd.Dir = root
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -159,7 +156,7 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			database.Close()
-			install := filepath.Join(t.TempDir(), "portfolio")
+			install := filepath.Join(t.TempDir(), "portfolio"+exeSuffix())
 			if err = copyFile(old, install, 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -174,28 +171,54 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer logFile.Close()
 			process := exec.Command(install, "--addr", addr, "--state-dir", state)
 			process.Stdout = logFile
 			process.Stderr = logFile
 			if err = process.Start(); err != nil {
+				logFile.Close()
 				t.Fatal(err)
 			}
 			exited := make(chan error, 1)
 			go func() { exited <- process.Wait(); close(exited) }()
 			defer func() {
+				// The detached replacement is not process.Process; reap the original
+				// and wait for the replacement before TempDir tries to remove its files.
+				pid := process.Process.Pid
 				if raw, err := os.ReadFile(filepath.Join(state, "test-pid")); err == nil {
-					if pid, err := strconv.Atoi(string(raw)); err == nil {
-						p, _ := os.FindProcess(pid)
-						_ = p.Kill()
+					if parsed, err := strconv.Atoi(string(raw)); err == nil && parsed > 0 {
+						pid = parsed
+						if p, err := os.FindProcess(pid); err == nil {
+							_ = p.Kill()
+							_ = p.Release()
+						}
 					}
 				}
 				_ = process.Process.Kill()
 				select {
 				case <-exited:
-				case <-time.After(3 * time.Second):
+				case <-time.After(5 * time.Second):
+					t.Error("original server process did not exit")
 				}
-				until(t, 3*time.Second, func() bool { return portFree(addr) })
+				// Close even when an assertion below fails.
+				defer logFile.Close()
+				until(t, 5*time.Second, func() bool { return !processAlive(pid) && portFree(addr) })
+				if err := logFile.Close(); err != nil {
+					t.Error(err)
+				}
+				if runtime.GOOS == "windows" {
+					until(t, 5*time.Second, func() bool {
+						workers, err := filepath.Glob(filepath.Join(state, ".update-stage", "worker-*.exe"))
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, worker := range workers {
+							if err := os.Remove(worker); err != nil && !errors.Is(err, os.ErrNotExist) {
+								return false
+							}
+						}
+						return true
+					})
+				}
 			}()
 			var initial c.Health
 			until(t, 8*time.Second, func() bool { return getJSON(base+"/api/v1/health", &initial) == nil && initial.Version == "v0.1.0" })
@@ -205,7 +228,7 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 			}
 			var z bytes.Buffer
 			zw := zip.NewWriter(&z)
-			h := &zip.FileHeader{Name: "portfolio", Method: zip.Deflate}
+			h := &zip.FileHeader{Name: "portfolio" + exeSuffix(), Method: zip.Deflate}
 			h.SetMode(0755)
 			w, _ := zw.CreateHeader(h)
 			w.Write(binary)
@@ -297,10 +320,14 @@ func TestRealBinaryUpgradeAndRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer check.Close()
 			var pnl, notes string
 			var count int
-			if err = check.QueryRow("SELECT count(*),net_pnl,notes_md FROM trades WHERE id='trade-update-proof'").Scan(&count, &pnl, &notes); err != nil || count != 1 || pnl != "123.456789" || notes != "preserve every byte" {
+			err = check.QueryRow("SELECT count(*),net_pnl,notes_md FROM trades WHERE id='trade-update-proof'").Scan(&count, &pnl, &notes)
+			closeErr := check.Close()
+			if closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil || count != 1 || pnl != "123.456789" || notes != "preserve every byte" {
 				t.Fatal("ledger data changed", count, pnl, notes, err)
 			}
 		})

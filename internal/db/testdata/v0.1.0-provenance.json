@@ -1,0 +1,11 @@
+{
+  "release": "v0.1.0",
+  "url": "https://github.com/KonglingDaDa/Portfolio/releases/download/v0.1.0/portfolio-linux-amd64.zip",
+  "binary_sha256": "ac73aee2b3c7205277a07312a37aac3a7875d9e2f22d69035bc82b1fc542a865",
+  "ledger_sha256": "8efc442b9d40f41b1e6b0b6627c4dde001ff91dd04e6cf7ccd4e3780c948312a",
+  "backup_sha256": "0e0ab36d46b8bef5fbf46d33d448cf0ce84c472c34894d6b1ac99ea7b6b7d655",
+  "workbook_id": "wb_cc4d704832b276cf4a9f2f3270e43f71",
+  "account_id": "acc_C4TICOSOMJLXKYQUXWXHTMGZRJ",
+  "attachment_id": "att_6YZAEISNAET44FW53UWB65BMRM",
+  "page_size": 512
+}
