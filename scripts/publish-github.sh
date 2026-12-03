@@ -25,9 +25,11 @@ git -C "$BRIDGE" config user.name "$(git -C "$ROOT" config user.name || echo Kon
 git -C "$BRIDGE" config user.email "$(git -C "$ROOT" config user.email || echo noreply@github.com)"
 git -C "$BRIDGE" remote add origin "$REPO_URL"
 
-# Export full local master history into the SHA-256 repository cleanly.
-git -C "$ROOT" fast-export master | sed 's#refs/heads/master#refs/heads/main#g' | git -C "$BRIDGE" fast-import --quiet
+# Export full local master history into the SHA-256 repository without mutating binary blob streams.
+git -C "$ROOT" fast-export master | git -C "$BRIDGE" fast-import --quiet
+git -C "$BRIDGE" branch -f main refs/heads/master
 git -C "$BRIDGE" checkout -f main >/dev/null
+git -C "$BRIDGE" branch -D master >/dev/null
 
 # Preserve linear lineage on top of remote main if remote already exists.
 if git -C "$BRIDGE" fetch --quiet origin main 2>/dev/null; then
