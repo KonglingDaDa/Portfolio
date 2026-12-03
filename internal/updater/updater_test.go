@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -103,9 +104,7 @@ func TestConfigTokenIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0600 {
-		t.Fatal(st.Mode())
-	}
+	assertOwnerFileMode(t, st, 0600)
 	got := e.Status().Config
 	if !got.HasToken || got.TokenPreview != "••••abcd" || got.CheckIntervalHours != 6 {
 		t.Fatalf("config: %+v", got)
@@ -219,10 +218,11 @@ func TestZIPExtractionBoundaries(t *testing.T) {
 	if string(b) != "valid" {
 		t.Fatal(string(b))
 	}
-	st, _ := os.Stat(exec)
-	if st.Mode().Perm() != 0700 {
-		t.Fatal(st.Mode())
+	st, err := os.Stat(exec)
+	if err != nil {
+		t.Fatal(err)
 	}
+	assertOwnerFileMode(t, st, 0700)
 }
 func TestApplyActiveJobAndTOCTOU(t *testing.T) {
 	e := testEngine(t)
@@ -317,14 +317,33 @@ func TestBackupRetention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, _ := os.Stat(name)
-		if st.Mode().Perm() != 0600 {
-			t.Fatal(st.Mode())
+		st, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
 		}
+		assertOwnerFileMode(t, st, 0600)
 	}
 	files, _ := filepath.Glob(filepath.Join(e.stateDir, "backups", "pre-update-*.db"))
 	if len(files) != 5 {
 		t.Fatal(len(files))
+	}
+}
+
+// Windows os.Stat synthesizes 0666 for writable regular files (os/types_windows.go);
+// Unix platforms preserve exact owner-only mode bits.
+func assertOwnerFileMode(t *testing.T, st os.FileInfo, wantUnix os.FileMode) {
+	t.Helper()
+	if !st.Mode().IsRegular() {
+		t.Fatalf("expected regular file, got %v", st.Mode())
+	}
+	if runtime.GOOS == "windows" {
+		if st.Mode().Perm()&0200 == 0 {
+			t.Fatalf("expected writable file on windows, got %v", st.Mode())
+		}
+		return
+	}
+	if st.Mode().Perm() != wantUnix {
+		t.Fatalf("mode=%v want %v", st.Mode().Perm(), wantUnix)
 	}
 }
 

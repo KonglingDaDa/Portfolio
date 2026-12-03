@@ -133,7 +133,13 @@ func TestPropertyFIFOConservationAndNotesEdits(t *testing.T) {
 					if rapid.Bool().Draw(rt, "partial-sale") {
 						qty = qty.Div(decimal.NewFromInt(2))
 					}
-					net = qty.Mul(price).Sub(decimal.RequireFromString("0.01"))
+					gross := qty.Mul(price)
+					fee := decimal.RequireFromString("0.01")
+					if gross.GreaterThanOrEqual(fee) {
+						net = gross.Sub(fee)
+					} else {
+						net = gross
+					}
 				}
 			case "SPLIT":
 				ratio = decimal.RequireFromString(rapid.SampledFrom([]string{"2", "0.5"}).Draw(rt, "split-ratio"))
@@ -202,6 +208,9 @@ func TestPropertyFIFOConservationAndNotesEdits(t *testing.T) {
 			ledgerBefore, _ := json.Marshal(page)
 			var invalid c.ErrorResponse
 			call("POST", "/activities", map[string]any{"account_id": "acc_us_main", "activity_type": "SELL", "symbol": "AAA", "occurred_at": "2026-11-02T10:00:00-05:00", "qty": model["AAA"].shares.Add(number("oversell", 1, 9)).String(), "price": "100", "fee": "0", "net_amount": "100"}, &invalid, 400)
+			if model["AAA"].shares.IsPositive() {
+				call("POST", "/activities", map[string]any{"account_id": "acc_us_main", "activity_type": "SELL", "symbol": "AAA", "occurred_at": "2026-11-02T10:00:01-05:00", "qty": model["AAA"].shares.String(), "price": "1", "fee": "999999", "net_amount": "-0.01"}, &invalid, 400)
+			}
 			call("GET", "/activities?limit=500", nil, &page, 200)
 			ledgerAfter, _ := json.Marshal(page)
 			holdings = readHoldings()

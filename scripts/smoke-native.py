@@ -2,14 +2,18 @@
 """Cross-platform native binary smoke test (Linux / Windows / macOS)."""
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 
@@ -40,6 +44,43 @@ def http_loopback_json(port: int, path: str, method: str = "GET", payload: dict 
         conn.close()
 
 
+def stream_lines(pipe, out_queue: queue.Queue[str | None]) -> None:
+    try:
+        with contextlib.suppress(ValueError):
+            for line in iter(pipe.readline, ""):
+                out_queue.put(line)
+    finally:
+        out_queue.put(None)
+
+
+def stop_process_tree(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        return
+    if os.name == "posix":
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            proc.kill()
+        proc.wait(timeout=5)
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: smoke-native.py <binary> [expected_version]", file=sys.stderr)
@@ -48,6 +89,7 @@ def main() -> int:
     if not os.path.isfile(binary):
         raise FileNotFoundError(f"binary not found: {binary}")
     expected_version = sys.argv[2] if len(sys.argv) > 2 else None
+    startup_timeout = float(os.environ.get("PORTFOLIO_SMOKE_TIMEOUT_SEC", "20"))
 
     ver = subprocess.check_output([binary, "--version"], text=True, timeout=15).strip()
     if expected_version and ver != expected_version:
@@ -66,22 +108,35 @@ def main() -> int:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=(os.name == "posix"),
     )
+    reader: threading.Thread | None = None
     try:
-        port: int | None = None
-        deadline = time.monotonic() + 20.0
         if proc.stderr is None:
             raise RuntimeError("stderr pipe unavailable")
-        while time.monotonic() < deadline:
-            line = proc.stderr.readline()
-            if not line and proc.poll() is not None:
-                raise RuntimeError(f"portfolio exited early with code {proc.returncode}")
+        line_queue: queue.Queue[str | None] = queue.Queue()
+        reader = threading.Thread(target=stream_lines, args=(proc.stderr, line_queue), daemon=True)
+        reader.start()
+
+        port: int | None = None
+        deadline = time.monotonic() + startup_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"timed out after {startup_timeout}s waiting for Portfolio ready URL")
+            try:
+                line = line_queue.get(timeout=min(0.25, remaining))
+            except queue.Empty:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"portfolio exited early with code {proc.returncode}") from None
+                continue
+            if line is None:
+                rc = proc.wait(timeout=2)
+                raise RuntimeError(f"portfolio closed stderr early (exit {rc})")
             match = re.search(r"url=http://127\.0\.0\.1:(\d+)", line)
             if match:
                 port = int(match.group(1))
                 break
-        if port is None:
-            raise TimeoutError("timed out waiting for Portfolio ready URL")
 
         health = http_loopback_json(port, "/api/v1/health")
         if health.get("status") != "ok":
@@ -115,13 +170,10 @@ def main() -> int:
         print(f"Native smoke PASS: {binary} ({ver}) on {sys.platform}")
         return 0
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        if proc.stderr is not None:
+        stop_process_tree(proc)
+        if reader is not None:
+            reader.join(timeout=1)
+        if proc.stderr is not None and (reader is None or not reader.is_alive()):
             proc.stderr.close()
         for _ in range(10):
             try:

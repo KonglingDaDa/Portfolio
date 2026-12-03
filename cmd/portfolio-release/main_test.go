@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -34,8 +35,15 @@ func TestKeygenPrivateKeyNeverPrinted(t *testing.T) {
 	if bytes.Contains(out.Bytes(), bytes.TrimSpace(raw)) {
 		t.Fatal("private key leaked to terminal")
 	}
-	st, _ := os.Stat(name)
-	if st.Mode().Perm() != 0600 {
+	st, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if !st.Mode().IsRegular() || st.Mode().Perm()&0200 == 0 {
+			t.Fatal(st.Mode())
+		}
+	} else if st.Mode().Perm() != 0600 {
 		t.Fatal(st.Mode())
 	}
 	if !strings.Contains(out.String(), hex.EncodeToString(ed25519.PrivateKey(key).Public().(ed25519.PublicKey))) {
