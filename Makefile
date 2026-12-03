@@ -57,6 +57,9 @@ build-macos: build-web
 macos-bundles:
 	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
 
-.PHONY: release-package
+.PHONY: release-package publish-release
 release-package:
 	$(GO) run ./cmd/portfolio-release package --version "$(VERSION)"
+
+publish-release:
+	./scripts/publish-github.sh "$(VERSION)"
