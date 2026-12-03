@@ -121,6 +121,8 @@ jobs:
         run: |
           go test -v \
             ./internal/db \
+            ./internal/memory \
+            ./internal/server \
             ./internal/settings \
             ./internal/intraday \
             ./internal/stocks \

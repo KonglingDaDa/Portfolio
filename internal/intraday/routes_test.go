@@ -32,7 +32,16 @@ func harness(t *testing.T) (*httptest.Server, *sql.DB) {
 			t.Error(err)
 		}
 	})
-	s := httptest.NewServer(server.NewRouter(sqlDB, dir))
+	router, closeRouter, err := server.NewRouterWithCleanup(sqlDB, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := closeRouter(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := httptest.NewServer(router)
 	t.Cleanup(s.Close)
 	return s, sqlDB
 }

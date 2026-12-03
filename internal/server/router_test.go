@@ -25,7 +25,16 @@ func newLedgerServer(t *testing.T) *httptest.Server {
 			t.Error(err)
 		}
 	})
-	srv := httptest.NewServer(server.NewRouter(database, dir))
+	router, closeRouter, err := server.NewRouterWithCleanup(database, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := closeRouter(); err != nil {
+			t.Error(err)
+		}
+	})
+	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	return srv
 }

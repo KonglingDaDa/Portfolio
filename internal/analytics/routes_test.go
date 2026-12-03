@@ -28,7 +28,16 @@ func openAnalytics(t *testing.T) (*httptest.Server, *sql.DB) {
 			t.Error(err)
 		}
 	})
-	s := httptest.NewServer(server.NewRouter(d, dir))
+	router, closeRouter, err := server.NewRouterWithCleanup(d, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := closeRouter(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := httptest.NewServer(router)
 	t.Cleanup(s.Close)
 	return s, d
 }
