@@ -18,4 +18,4 @@
 
 - [x] 3.1 更新 `Makefile`、`scripts/verify.sh`（纳入 `Vitest` 与 `smoke-native.py`）与 `scripts/verify-e2e.sh`（移除 `/tmp` 依赖，改调 `npm --prefix frontend run test:e2e`）
 - [x] 3.2 新增 `.gitattributes`、`.github/workflows/ci.yml` 并升级 `.github/workflows/release.yml`（`actions/checkout@v7`、`go test -race`、Playwright Trace 产物归档、Linux/Windows/macOS 三端原生冒烟与进程自更新门禁），同步更新 `AGENTS.md` 与 `README.md`
-- [ ] 3.3 完成本机全量门禁、`HardReview · GPT-6 Astra` 独立审查，推送 GitHub `main` 并实测验证云端三端 CI 全绿
+- [x] 3.3 完成本机全量门禁、`HardReview · GPT-6 Astra` 独立审查，推送 GitHub `main` 并实测验证云端三端 CI 全绿
