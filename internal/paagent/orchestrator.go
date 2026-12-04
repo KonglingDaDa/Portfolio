@@ -196,6 +196,14 @@ func (e *Engine) execute(j *runJob, base *c.AgentRunDetail, playbook string) err
 }
 
 func (e *Engine) executeStage2(j *runJob, d c.AgentRunDetail, playbook string) error {
+	if d.Stage1 != nil && len(d.MountedContext.KnowledgeSnippets) == 0 && len(d.MountedContext.ExperienceCases) == 0 {
+		if err := e.mountEvidence(j.ctx, &d); err != nil {
+			return err
+		}
+		if err := e.update(j, "routing", c.AgentStreamEventRoutingDone, func(v *c.AgentRunDetail) { v.MountedContext = d.MountedContext }); err != nil {
+			return err
+		}
+	}
 	if err := e.update(j, "stage2", c.AgentStreamEventStage, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateStage2Running }); err != nil {
 		return err
 	}

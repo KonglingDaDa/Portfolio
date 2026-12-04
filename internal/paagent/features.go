@@ -154,13 +154,13 @@ func (e *Engine) buildHTFContext(ctx context.Context, r c.AgentCreateRunRequest,
 }
 
 func summarizeHTF(s c.AgentHTFSummary, bars []c.KlineBar, window int, asOf int64) c.AgentHTFSummary {
-	s.ClosedBarCount = len(bars)
-	if len(bars) < 5 {
+	d := c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Interval: s.Interval}}
+	computeFeatures(&d, bars, window, asOf)
+	s.ClosedBarCount = len(d.Bars)
+	if len(d.Bars) < 5 || len(d.BarGeometry) == 0 {
 		s.Note = appendNote(s.Note, "已收盘高周期 K 线不足 5 根")
 		return s
 	}
-	d := c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Interval: s.Interval}}
-	computeFeatures(&d, bars, window, asOf)
 	last := d.Bars[len(d.Bars)-1]
 	w := d.WindowFeatures
 	s.Status = c.AgentHTFStatusReady
@@ -176,7 +176,7 @@ func summarizeHTF(s c.AgentHTFSummary, bars []c.KlineBar, window int, asOf int64
 		s.NearestResistance = &w.Resistances[0]
 	}
 	var recent []string
-	for i := len(d.BarGeometry) - 1; i >= len(d.BarGeometry)-5; i-- {
+	for i := len(d.BarGeometry) - 1; i >= max(0, len(d.BarGeometry)-5); i-- {
 		g := d.BarGeometry[i]
 		recent = append(recent, kref(g.Seq)+":"+g.BarType)
 	}
