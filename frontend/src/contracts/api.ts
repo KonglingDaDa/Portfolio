@@ -213,5 +213,6 @@ export const api = {
   getAgentRun: (id: string, signal?: AbortSignal) => request<DTO.AgentRunDetail>('GET', `/agent/runs/${segment(id)}`, undefined, signal),
   deleteAgentRun: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/agent/runs/${segment(id)}`, undefined, signal, 'void'),
   cancelAgentRun: (id: string, signal?: AbortSignal) => request<DTO.AgentCancelResponse>('POST', `/agent/runs/${segment(id)}/cancel`, undefined, signal),
+  forceAgentStage2: (id: string, signal?: AbortSignal) => request<DTO.AgentRunDetail>('POST', `/agent/runs/${segment(id)}/stage2`, undefined, signal),
   sendAgentChat: (id: string, input: DTO.AgentChatRequest, signal?: AbortSignal) => request<DTO.AgentFollowupTurn>('POST', `/agent/runs/${segment(id)}/chat`, input, signal),
 };

@@ -154,6 +154,9 @@ export interface AgentContextPreview {
   latest_closed_open_time: number | null;
   forming_bar_open_time: number | null;
   server_now_ms: number;
+  data_lag_seconds: number;
+  data_delayed: boolean;
+  htf_context: List<AgentHTFSummary>;
   incremental_available: boolean;
   base_run_id: string | null;
   new_closed_bars: number;
@@ -180,6 +183,7 @@ export interface AgentCreateRunRequest {
   bar_count: number;
   stance: AgentStance;
   submit_mode: AgentSubmitMode;
+  bypass_gate?: boolean;
   workbook_id?: string;
 }
 
@@ -239,6 +243,8 @@ export interface AgentFollowupTurn {
   question: string;
   reasoning: string;
   answer_md: string;
+  refreshed_snapshot: boolean;
+  new_closed_bars: number;
   zen_redacted: boolean;
   created_at: Timestamp;
 }
@@ -252,6 +258,29 @@ export interface AgentForecastBlock {
 }
 
 export type AgentGateResult = "proceed" | "wait";
+
+export type AgentHTFRole = "TREND" | "BACKGROUND";
+
+export type AgentHTFStatus = "READY" | "MISSING";
+
+export interface AgentHTFSummary {
+  role: AgentHTFRole;
+  interval: KlineInterval;
+  status: AgentHTFStatus;
+  closed_bar_count: number;
+  latest_closed_open_time?: number;
+  latest_close?: Decimal;
+  latest_ema20?: Decimal;
+  latest_atr14?: Decimal;
+  ema_relation?: string;
+  swing_structure?: string;
+  zone?: string;
+  congestion_score?: Decimal;
+  nearest_support?: Decimal;
+  nearest_resistance?: Decimal;
+  recent_sequence?: string;
+  note?: string;
+}
 
 export interface AgentIncrementalDelta {
   anchor_open_time: number;
@@ -289,6 +318,7 @@ export interface AgentRunDetail extends AgentRunSummary {
   ema20: List<EmaPoint>;
   bar_geometry: List<AgentBarGeometry>;
   window_features: AgentWindowFeatures;
+  htf_context: List<AgentHTFSummary>;
   stage1: AgentStage1Diagnosis | null;
   stage2: AgentStage2Decision | null;
   mounted_context: AgentMountedContext;
@@ -317,6 +347,11 @@ export interface AgentRunSummary {
   bar_count: number;
   stance: AgentStance;
   submit_mode: AgentSubmitMode;
+  bypass_gate?: boolean;
+  base_run_id?: string;
+  workbook_id?: string;
+  data_lag_seconds: number;
+  data_delayed: boolean;
   is_incremental: boolean;
   new_bars_count: number;
   state: AgentRunState;

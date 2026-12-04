@@ -85,8 +85,8 @@ describe('layoutDecisionFlow (binary tree coordinates)', () => {
 describe('agent model', () => {
   const preview = (patch: Partial<AgentContextPreview>): AgentContextPreview => ({
     symbol: 'MES', provider_symbol: 'MES=F', interval: '5m', closed_bar_count: 120, latest_closed_open_time: 600, forming_bar_open_time: 900,
-    server_now_ms: 0, incremental_available: false, base_run_id: null, new_closed_bars: 0, playbook_active: false, playbook_name: '',
-    memory_entry_count: 0, matching_case_count: 0, fetch_notice: '', ...patch,
+    server_now_ms: 0, data_lag_seconds: 0, data_delayed: false, htf_context: [], incremental_available: false, base_run_id: null, new_closed_bars: 0,
+    playbook_active: false, playbook_name: '', memory_entry_count: 0, matching_case_count: 0, fetch_notice: '', ...patch,
   });
 
   it('offers ⚡ incremental only with an aligned anchor and new closed bars', () => {

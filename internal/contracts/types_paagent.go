@@ -310,15 +310,50 @@ type AgentDebugStage struct {
 	DurationMs     int64  `json:"duration_ms"`
 }
 
+type AgentHTFStatus string
+
+const (
+	AgentHTFStatusReady   AgentHTFStatus = "READY"
+	AgentHTFStatusMissing AgentHTFStatus = "MISSING"
+)
+
+type AgentHTFRole string
+
+const (
+	AgentHTFRoleTrend      AgentHTFRole = "TREND"
+	AgentHTFRoleBackground AgentHTFRole = "BACKGROUND"
+)
+
+type AgentHTFSummary struct {
+	Role                 AgentHTFRole   `json:"role"`
+	Interval             KlineInterval  `json:"interval"`
+	Status               AgentHTFStatus `json:"status"`
+	ClosedBarCount       int            `json:"closed_bar_count"`
+	LatestClosedOpenTime *int64         `json:"latest_closed_open_time,omitempty"`
+	LatestClose          *Decimal       `json:"latest_close,omitempty"`
+	LatestEMA20          *Decimal       `json:"latest_ema20,omitempty"`
+	LatestATR14          *Decimal       `json:"latest_atr14,omitempty"`
+	EMARelation          string         `json:"ema_relation,omitempty"`
+	SwingStructure       string         `json:"swing_structure,omitempty"`
+	Zone                 string         `json:"zone,omitempty"`
+	CongestionScore      *Decimal       `json:"congestion_score,omitempty"`
+	NearestSupport       *Decimal       `json:"nearest_support,omitempty"`
+	NearestResistance    *Decimal       `json:"nearest_resistance,omitempty"`
+	RecentSequence       string         `json:"recent_sequence,omitempty"`
+	Note                 string         `json:"note,omitempty"`
+}
+
 type AgentFollowupTurn struct {
-	ID          string    `json:"id"`
-	RunID       string    `json:"run_id"`
-	Turn        int       `json:"turn"`
-	Question    string    `json:"question"`
-	Reasoning   string    `json:"reasoning"`
-	AnswerMD    string    `json:"answer_md"`
-	ZenRedacted bool      `json:"zen_redacted"`
-	CreatedAt   Timestamp `json:"created_at"`
+	ID                string    `json:"id"`
+	RunID             string    `json:"run_id"`
+	Turn              int       `json:"turn"`
+	Question          string    `json:"question"`
+	Reasoning         string    `json:"reasoning"`
+	AnswerMD          string    `json:"answer_md"`
+	RefreshedSnapshot bool      `json:"refreshed_snapshot"`
+	NewClosedBars     int       `json:"new_closed_bars"`
+	ZenRedacted       bool      `json:"zen_redacted"`
+	CreatedAt         Timestamp `json:"created_at"`
 }
 
 type AgentRunSummary struct {
@@ -330,6 +365,11 @@ type AgentRunSummary struct {
 	BarCount           int               `json:"bar_count"`
 	Stance             AgentStance       `json:"stance"`
 	SubmitMode         AgentSubmitMode   `json:"submit_mode"`
+	BypassGate         bool              `json:"bypass_gate,omitempty"`
+	BaseRunID          *string           `json:"base_run_id,omitempty"`
+	WorkbookID         *string           `json:"workbook_id,omitempty"`
+	DataLagSeconds     int64             `json:"data_lag_seconds"`
+	DataDelayed        bool              `json:"data_delayed"`
 	IsIncremental      bool              `json:"is_incremental"`
 	NewBarsCount       int               `json:"new_bars_count"`
 	State              AgentRunState     `json:"state"`
@@ -353,6 +393,7 @@ type AgentRunDetail struct {
 	EMA20          List[EmaPoint]          `json:"ema20"`
 	BarGeometry    List[AgentBarGeometry]  `json:"bar_geometry"`
 	WindowFeatures AgentWindowFeatures     `json:"window_features"`
+	HTFContext     List[AgentHTFSummary]   `json:"htf_context"`
 	Stage1         *AgentStage1Diagnosis   `json:"stage1"`
 	Stage2         *AgentStage2Decision    `json:"stage2"`
 	MountedContext AgentMountedContext     `json:"mounted_context"`
@@ -374,21 +415,24 @@ type AgentContextPreviewQuery struct {
 }
 
 type AgentContextPreview struct {
-	Symbol               string        `json:"symbol"`
-	ProviderSymbol       string        `json:"provider_symbol"`
-	Interval             KlineInterval `json:"interval"`
-	ClosedBarCount       int           `json:"closed_bar_count"`
-	LatestClosedOpenTime *int64        `json:"latest_closed_open_time"`
-	FormingBarOpenTime   *int64        `json:"forming_bar_open_time"`
-	ServerNowMs          int64         `json:"server_now_ms"`
-	IncrementalAvailable bool          `json:"incremental_available"`
-	BaseRunID            *string       `json:"base_run_id"`
-	NewClosedBars        int           `json:"new_closed_bars"`
-	PlaybookActive       bool          `json:"playbook_active"`
-	PlaybookName         string        `json:"playbook_name"`
-	MemoryEntryCount     int           `json:"memory_entry_count"`
-	MatchingCaseCount    int           `json:"matching_case_count"`
-	FetchNotice          string        `json:"fetch_notice"`
+	Symbol               string                `json:"symbol"`
+	ProviderSymbol       string                `json:"provider_symbol"`
+	Interval             KlineInterval         `json:"interval"`
+	ClosedBarCount       int                   `json:"closed_bar_count"`
+	LatestClosedOpenTime *int64                `json:"latest_closed_open_time"`
+	FormingBarOpenTime   *int64                `json:"forming_bar_open_time"`
+	ServerNowMs          int64                 `json:"server_now_ms"`
+	DataLagSeconds       int64                 `json:"data_lag_seconds"`
+	DataDelayed          bool                  `json:"data_delayed"`
+	HTFContext           List[AgentHTFSummary] `json:"htf_context"`
+	IncrementalAvailable bool                  `json:"incremental_available"`
+	BaseRunID            *string               `json:"base_run_id"`
+	NewClosedBars        int                   `json:"new_closed_bars"`
+	PlaybookActive       bool                  `json:"playbook_active"`
+	PlaybookName         string                `json:"playbook_name"`
+	MemoryEntryCount     int                   `json:"memory_entry_count"`
+	MatchingCaseCount    int                   `json:"matching_case_count"`
+	FetchNotice          string                `json:"fetch_notice"`
 }
 
 type AgentCreateRunRequest struct {
@@ -398,6 +442,7 @@ type AgentCreateRunRequest struct {
 	BarCount   int             `json:"bar_count"`
 	Stance     AgentStance     `json:"stance"`
 	SubmitMode AgentSubmitMode `json:"submit_mode"`
+	BypassGate bool            `json:"bypass_gate,omitempty"`
 	WorkbookID *string         `json:"workbook_id,omitempty"`
 }
 
