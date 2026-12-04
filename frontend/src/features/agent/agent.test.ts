@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import type { AgentContextPreview, AgentTraceNode } from '../../contracts/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentContextPreview, AgentRunDetail, AgentStreamEvent, AgentTraceNode } from '../../contracts/types';
 import { answerSide, asPercent } from './agentLabels';
-import { cacheSeries, entryDraftFrom, planDirection, planLevels, submitModel } from './agentModel';
-import { applyDelta, parseAgentEvent, reconcileLive, shouldAcceptSnapshot } from './agentStore';
+import { cacheSeries, entryDraftFrom, fmtRatio, planDirection, planLevels, submitModel } from './agentModel';
+import {
+  applyDelta, forceStage2, forcedEntry, forgetRun, getAgentEntry, overlayLive, parseAgentEvent, reconcileLive, shouldAcceptSnapshot, skipBeforeForce, watchRun,
+} from './agentStore';
+import type { AgentRunEntry } from './agentStore';
 import { clockSkewMs, countdownAnchor, formatCountdown, newBarClosed, secondsUntilBarCloses } from './barCloseWait';
+import { focusLabel, nodeFocus, parseBarRange, splitBarRefs } from './barRefs';
+
+const mocks = vi.hoisted(() => ({ getAgentRun: vi.fn(), forceAgentStage2: vi.fn() }));
+vi.mock('../../contracts/api', async (original) => ({ ...await original<typeof import('../../contracts/api')>(), api: mocks }));
 import { DX, ROW, layoutDecisionFlow } from './decisionFlowLayout';
 import { maskPrices, redactDeep } from './privacy';
 
@@ -164,5 +171,184 @@ describe('privacy masking', () => {
   it('redacts decimal strings deeply for 复制 JSON while keeping numbers', () => {
     expect(redactDeep({ entry: '6012.25', note: '入场 6012.25', seq: 3, list: ['5990'] }, true))
       .toEqual({ entry: '••••', note: '入场 ••••', seq: 3, list: ['••••'] });
+  });
+});
+
+describe('data_lag_seconds countdown calibration', () => {
+  const open = Date.UTC(2026, 11, 3, 14, 35) / 1000; // forming 5m bar opening 09:35 ET on the feed clock
+
+  it('shifts the phase by the feed lag so a 10-minute delayed source counts down to its own close', () => {
+    // Wall clock 09:47:00 ET; the feed is 600 s behind, so it sits at 09:37:00 → 180 s left of the 09:35 bar.
+    const now = (open + 12 * 60) * 1000;
+    expect(secondsUntilBarCloses(now, open, '5m', 600)).toBe(180);
+    expect(secondsUntilBarCloses(now, open, '5m')).toBe(180 - 600 + 2 * 300); // unlagged: the 09:45 wall-clock bar
+    expect(secondsUntilBarCloses(now, open, '5m', 0)).toBe(secondsUntilBarCloses(now, open, '5m'));
+    expect(secondsUntilBarCloses(now, open, '5m', -5)).toBe(secondsUntilBarCloses(now, open, '5m'));
+    expect(secondsUntilBarCloses(now, open, '5m', Number.NaN)).toBe(secondsUntilBarCloses(now, open, '5m'));
+  });
+
+  it('combines clock skew and lag: nowMs + skew − lag', () => {
+    const local = (open + 10) * 1000, skew = 50_000; // server is 50 s ahead of the local clock
+    expect(secondsUntilBarCloses(local + skew, open, '1m', 30)).toBe(60 - ((10 + 50 - 30) % 60));
+  });
+});
+
+describe('K# bar references', () => {
+  it('parses single bars and ranges with -, –, ~, 至, 到 and keeps the text verbatim', () => {
+    const parts = splitBarRefs('K12 收阳，K1-K5 回踩，K44–K34 通道，K3 至 K1 与 K7~9');
+    expect(parts.filter((p) => p.kind === 'ref').map((p) => p.kind === 'ref' && [p.text, p.focus.fromSeq, p.focus.toSeq])).toEqual([
+      ['K12', 12, 12], ['K1-K5', 1, 5], ['K44–K34', 44, 34], ['K3 至 K1', 3, 1], ['K7~9', 7, 9],
+    ]);
+    expect(parts.map((p) => p.text).join('')).toBe('K12 收阳，K1-K5 回踩，K44–K34 通道，K3 至 K1 与 K7~9');
+  });
+
+  it('ignores K0, words such as OK12 or K1a, and labels ranges canonically', () => {
+    expect(splitBarRefs('OK12 K0 K1a').every((p) => p.kind === 'text')).toBe(true);
+    expect(focusLabel(5, 1)).toBe('K5–K1');
+    expect(focusLabel(3, 3)).toBe('K3');
+  });
+
+  it('parses only after privacy masking so a chip never carries a price', () => {
+    const masked = maskPrices('K2 收在 6012.25，K1-K3 区间', true);
+    expect(masked).toBe('K2 收在 ••••，K1-K3 区间');
+    expect(splitBarRefs(masked).filter((p) => p.kind === 'ref').map((p) => p.text)).toEqual(['K2', 'K1-K3']);
+  });
+
+  it('derives a node focus from bar_from / bar_to first, then bar_range', () => {
+    expect(nodeFocus({ bar_from: 5, bar_to: 1, bar_range: 'K9' })).toEqual({ fromSeq: 5, toSeq: 1, label: 'K5–K1' });
+    expect(nodeFocus({ bar_from: 4, bar_to: null, bar_range: '' })).toEqual({ fromSeq: 4, toSeq: 4, label: 'K4' });
+    expect(nodeFocus({ bar_from: null, bar_to: null, bar_range: 'K1-K5' })).toEqual({ fromSeq: 1, toSeq: 5, label: 'K1–K5' });
+    expect(nodeFocus({ bar_from: null, bar_to: null, bar_range: '—' })).toBeNull();
+    expect(parseBarRange('依据 K3')).toEqual({ fromSeq: 3, toSeq: 3, label: 'K3' });
+  });
+});
+
+const runDetail = (patch: Record<string, unknown> = {}): AgentRunDetail => ({
+  id: 'r1', symbol: 'MES', interval: '5m', state: 'DONE', gate_short_circuited: true, followups: [], events: [],
+  stage1_thinking: 'S1 思考', stage1_content: '{"s1":1}', stage2_thinking: '', stage2_content: '',
+  stage1: { market_state: 'tight_channel', direction: 'bullish' }, stage2: { gate_short_circuited: true, decision: { order_type: 'NO_ORDER' } },
+  ...patch,
+} as unknown as AgentRunDetail);
+
+describe('forceStage2 state flow', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('window', { location: { origin: 'http://127.0.0.1' }, setTimeout, clearTimeout });
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))); // the SSE connection stays pending
+  });
+  afterEach(() => { forgetRun('r1'); vi.unstubAllGlobals(); });
+
+  it('moves a finished short-circuited run to ROUTING, keeps stage 1, clears stage 2 and opens the stream', async () => {
+    mocks.getAgentRun.mockResolvedValueOnce(runDetail());
+    await watchRun('r1');
+    expect(getAgentEntry('r1')?.state).toBe('DONE');
+    mocks.forceAgentStage2.mockResolvedValueOnce(runDetail({ stage2_thinking: 'old', stage2_content: 'old' }));
+    await forceStage2('r1');
+    const entry = getAgentEntry('r1');
+    expect(mocks.forceAgentStage2).toHaveBeenCalledWith('r1');
+    expect(entry?.state).toBe('ROUTING');
+    expect(entry?.detail?.state).toBe('ROUTING');
+    expect(entry?.detail?.gate_short_circuited).toBe(false);
+    expect(entry?.live).toMatchObject({ stage1Thinking: 'S1 思考', stage2Thinking: '', stage2Content: '' });
+    expect(entry?.streaming).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a GET that was in flight before the force (it would carry the stale DONE)', async () => {
+    mocks.getAgentRun.mockResolvedValueOnce(runDetail());
+    await watchRun('r1');
+    let late: (d: AgentRunDetail) => void = () => {};
+    mocks.getAgentRun.mockReturnValueOnce(new Promise<AgentRunDetail>((resolve) => { late = resolve; }));
+    const stale = watchRun('r1');
+    mocks.forceAgentStage2.mockResolvedValueOnce(runDetail({ state: 'STAGE2_RUNNING' }));
+    await forceStage2('r1');
+    late(runDetail());
+    await stale;
+    expect(getAgentEntry('r1')?.state).toBe('STAGE2_RUNNING');
+    // The terminal→running guard still protects ordinary snapshots.
+    expect(shouldAcceptSnapshot('DONE', 'ROUTING')).toBe(false);
+  });
+
+  it('does nothing while the run is still running', async () => {
+    mocks.getAgentRun.mockResolvedValueOnce(runDetail({ state: 'STAGE1_RUNNING' }));
+    await watchRun('r1');
+    await forceStage2('r1');
+    expect(mocks.forceAgentStage2).not.toHaveBeenCalled();
+  });
+
+  it('builds the forced entry patch and filters replayed pre-force events', () => {
+    const prev = { events: [{ seq: 7, kind: 'DONE', text: '分析完成' }] } as unknown as AgentRunEntry;
+    const patch = forcedEntry(prev, runDetail(), 'ROUTING');
+    expect(patch.events?.at(-1)).toMatchObject({ kind: 'STAGE', text: '已请求强制深入阶段二推演' });
+    const event = (at: string) => ({ seq: 1, kind: 'DONE', occurred_at: at } as AgentStreamEvent);
+    const t = Date.parse('2026-12-03T15:00:00Z');
+    expect(skipBeforeForce(t, event('2026-12-03T14:59:00Z'))).toBe(true);
+    expect(skipBeforeForce(t, event('2026-12-03T15:00:01Z'))).toBe(false);
+    expect(skipBeforeForce(null, event('2026-12-03T14:59:00Z'))).toBe(false);
+    expect(skipBeforeForce(t, event(''))).toBe(false);
+    const base = { stage1Thinking: 'A', stage1Content: 'B', stage2Thinking: '', stage2Content: '' };
+    expect(overlayLive(base, { stage1Thinking: '', stage1Content: '', stage2Thinking: 'X', stage2Content: '' }))
+      .toEqual({ stage1Thinking: 'A', stage1Content: 'B', stage2Thinking: 'X', stage2Content: '' });
+  });
+});
+
+describe('entryDraftFrom (#agent → #entry full fields)', () => {
+  const trade = (marketState: string, direction: string) => runDetail({
+    gate_short_circuited: false,
+    stage1: { market_state: marketState, direction },
+    stage2: { gate_short_circuited: false, decision: {
+      order_type: 'LIMIT', order_direction: 'LONG', entry_price: '6012.25', stop_loss_price: '6008', take_profit_price: '6020', take_profit_price_2: '6028.5',
+      risk_reward_ratio: '1.5', planned_rr_2: '3.666', entry_basis_bar: 'K1', entry_rule: '回踩 K1 下沿挂限价', invalidation_condition: 'K1 低点被跌破',
+      watch_points: ['EMA20 支撑', '成交量'], overlay_carried: false,
+    } },
+  });
+
+  it('hands over order type, market cycle, always-in, prices and a structured plan note', () => {
+    const draft = entryDraftFrom(trade('tight_channel', 'bullish'), false);
+    expect(draft).toMatchObject({
+      symbol: 'MES', direction: 'LONG', entryOrder: 'LIMIT', marketCycle: 'Tight Channel', alwaysIn: 'Always In Long',
+      entry: '6012.25', stop: '6008', target: '6020', source: 'MES 5m · 限价单',
+    });
+    expect(draft?.notes).toContain('TP2 延伸目标：6028.5');
+    expect(draft?.notes).toContain('入场规则（依据 K1）：回踩 K1 下沿挂限价');
+    expect(draft?.notes).toContain('失效条件：K1 低点被跌破');
+    expect(draft?.notes).toContain('RR1 1.50 · RR2 3.67');
+  });
+
+  it('maps every market state and direction onto the entry vocabulary', () => {
+    const cycle = (s: string) => entryDraftFrom(trade(s, 'neutral'), false)?.marketCycle;
+    expect(['strong_trend', 'high_vol_spike'].map(cycle)).toEqual(['Breakout', 'Breakout']);
+    expect(['normal_channel', 'broad_channel'].map(cycle)).toEqual(['Broad Channel', 'Broad Channel']);
+    expect(['trending_range', 'trading_range', 'tight_congestion'].map(cycle)).toEqual(['Trading Range', 'Trading Range', 'Trading Range']);
+    expect(cycle('unknown')).toBeUndefined();
+    expect(['bullish', 'bearish', 'neutral'].map((d) => entryDraftFrom(trade('trading_range', d), false)?.alwaysIn))
+      .toEqual(['Always In Long', 'Always In Short', 'Neutral']);
+  });
+
+  it('in privacy mode carries no price and no free-text note, but keeps the non-monetary context', () => {
+    const draft = entryDraftFrom(trade('tight_channel', 'bullish'), true);
+    expect(draft).toEqual({ symbol: 'MES', direction: 'LONG', entryOrder: 'LIMIT', marketCycle: 'Tight Channel', alwaysIn: 'Always In Long', source: 'MES 5m · 限价单' });
+    expect(JSON.stringify(draft)).not.toMatch(/6012|6008|6020|6028/);
+  });
+
+  it('formats ratios with two decimals', () => {
+    expect([fmtRatio('1.5'), fmtRatio(2), fmtRatio('3.666'), fmtRatio(null), fmtRatio('x')]).toEqual(['1.50', '2.00', '3.67', '—', '—']);
+  });
+
+  it('round-trips through the sessionStorage hand-off and drops malformed fields', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    const { peekAgentEntryDraft, setAgentEntryDraft } = await import('../statistics/shared/handoff');
+    const draft = entryDraftFrom(trade('tight_channel', 'bullish'), false);
+    if (!draft) throw new Error('draft expected');
+    setAgentEntryDraft(draft);
+    expect(peekAgentEntryDraft()).toEqual(draft);
+    store.set('portfolio.agent.entry-draft', JSON.stringify({ ...draft, entryOrder: 'ICEBERG', marketCycle: 'Spike', alwaysIn: 'Maybe', entry: '6e3' }));
+    const cleaned = peekAgentEntryDraft();
+    expect(cleaned).not.toHaveProperty('entryOrder');
+    expect(cleaned).not.toHaveProperty('marketCycle');
+    expect(cleaned).not.toHaveProperty('alwaysIn');
+    expect(cleaned).not.toHaveProperty('entry');
+    vi.unstubAllGlobals();
   });
 });

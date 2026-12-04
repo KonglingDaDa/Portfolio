@@ -26,8 +26,8 @@ export function AgentToolbar({ value, onChange, symbols, countdown, waiting, sub
         {(['PUBLIC', 'LOCAL'] as const).map((s) => <button key={s} type="button" aria-pressed={value.source === s} disabled={locked}
           onClick={() => onChange({ source: s })}>{SOURCE_LABEL[s]}</button>)}
       </fieldset>
-      {value.source === 'LOCAL' && <button type="button" className="ag-btn" onClick={onImport} disabled={locked || zen}
-        title={zen ? '隐私模式下锁定 CSV 导入' : '导入 OHLCV CSV 到本地缓存'}><FileUp size={14} aria-hidden="true" />导入 CSV</button>}
+      <button type="button" className="ag-btn" onClick={onImport} disabled={locked || zen} data-testid="agent-import-csv-btn"
+        title={zen ? '隐私模式下锁定 CSV 导入' : '导入 OHLCV CSV 到本地缓存；导入后自动切到「本地缓存」'}><FileUp size={14} aria-hidden="true" />导入 CSV</button>
       <label className="ag-field">品种
         <input className="ag-input ag-symbol" list="ag-symbols" value={value.symbol} spellCheck={false} autoComplete="off" disabled={locked}
           onChange={(e) => onChange({ symbol: e.target.value.toUpperCase().trim() })} data-testid="agent-symbol-input" />

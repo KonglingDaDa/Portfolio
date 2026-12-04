@@ -1,11 +1,13 @@
 import { Suspense, lazy, useMemo, useState } from 'react';
-import { ArrowRight, CandlestickChart, Loader2, RefreshCw, ScanLine } from 'lucide-react';
+import { ArrowRight, CandlestickChart, Crosshair, Loader2, Radio, RefreshCw, ScanLine, X } from 'lucide-react';
 import type { KlineInterval } from '../../contracts/types';
 import {
-  agentOverlayLines, buildPriceLines, candleData, directionMarker, emaData, legendFor, mergeMarkers, pricePrecision, sequenceMarkers, volumeData,
+  agentOverlayLines, barFocusWindow, buildPriceLines, candleData, directionMarker, emaData, focusMarkers, legendFor, mergeMarkers, pricePrecision,
+  sequenceMarkers, volumeData,
 } from '../../components/charts/klineReplayModel';
 import type { AgentPlanLevels } from '../../components/charts/klineReplayModel';
 import type { ChartSeries } from './agentModel';
+import type { BarFocus } from './barRefs';
 import '../../components/charts/klineReplay.css';
 
 const KlineReplayHost = lazy(() => import('../../components/charts/KlineReplayHost'));
@@ -15,21 +17,33 @@ interface Props {
   plan: AgentPlanLevels | null; direction: 'LONG' | 'SHORT' | null;
   loading: boolean; refreshing: boolean; caption: string;
   onRefresh: () => void; onPrefill: (() => void) | null;
+  /** Close of K1, so S1 / R1 match the 「最近支撑 / 阻力」 summary cells. */
+  reference: number | null;
+  /** K# focus from any text chip, bar row or tree node; `nonce` re-applies the same range. */
+  focus: (BarFocus & { nonce: number }) | null; onClearFocus: () => void;
+  /** Shown while a finished run's frozen snapshot is on the canvas: switch back to the live cache. */
+  onLive: (() => void) | null;
 }
 
 /** Left half of #agent: the frozen (or live) snapshot with EMA20, odd bar numbers and the plan's dashed levels. */
-export function AgentChart({ series, interval, symbol, zen, plan, direction, loading, refreshing, caption, onRefresh, onPrefill }: Props) {
+export function AgentChart(props: Props) {
+  const { series, interval, symbol, zen, plan, direction, loading, refreshing, caption, onRefresh, onPrefill, reference, focus, onClearFocus, onLive } = props;
   const [hover, setHover] = useState<number | null>(null);
   const [viewKey, setViewKey] = useState(0);
   const candles = useMemo(() => candleData(series.bars), [series.bars]);
   const volume = useMemo(() => volumeData(series.bars), [series.bars]);
   const ema = useMemo(() => emaData(series.ema), [series.ema]);
   const places = useMemo(() => pricePrecision(series.bars), [series.bars]);
+  const focusWindow = useMemo(() => (focus ? barFocusWindow(series.seq, focus.fromSeq, focus.toSeq) : null), [focus, series.seq]);
+  const hostFocus = useMemo(() => (focus && focusWindow ? { key: `${focus.fromSeq}-${focus.toSeq}-${focus.nonce}`, from: focusWindow.from, to: focusWindow.to } : null), [focus, focusWindow]);
   const markers = useMemo(() => {
     const arrow = plan ? directionMarker(series.seq, direction) : null;
-    return mergeMarkers(sequenceMarkers(series.seq), arrow ? [arrow] : []);
-  }, [series.seq, plan, direction]);
-  const lines = useMemo(() => buildPriceLines(null, plan ? agentOverlayLines(plan) : []), [plan]);
+    const highlighted = focus && focusWindow ? focusMarkers(series.seq, focus.fromSeq, focus.toSeq) : [];
+    // A focused bar's quiet "#n" label would collide with its focus label; the focus marker wins.
+    const taken = new Set(highlighted.map((m) => m.time));
+    return mergeMarkers(sequenceMarkers(series.seq).filter((m) => !taken.has(m.time)), arrow ? [arrow] : [], highlighted);
+  }, [series.seq, plan, direction, focus, focusWindow]);
+  const lines = useMemo(() => buildPriceLines(null, plan ? agentOverlayLines(plan, reference) : []), [plan, reference]);
   const legend = useMemo(() => legendFor(series.bars, series.ema, hover, interval, zen, places), [series, hover, interval, zen, places]);
 
   return (
@@ -37,7 +51,10 @@ export function AgentChart({ series, interval, symbol, zen, plan, direction, loa
       <header className="kr-head">
         <h2 className="kr-title"><CandlestickChart size={16} aria-hidden="true" />K 线快照<small>{symbol} · {interval} · {caption}</small></h2>
         <div className="kr-bar">
-          <button type="button" className="kr-btn" onClick={() => setViewKey((v) => v + 1)} disabled={candles.length === 0}>
+          {onLive && <button type="button" className="kr-btn" onClick={onLive} data-testid="agent-live-btn" title="离开本次分析的冻结快照，回到实时缓存盘面">
+            <Radio size={14} aria-hidden="true" />查看实时盘面
+          </button>}
+          <button type="button" className="kr-btn" onClick={() => { onClearFocus(); setViewKey((v) => v + 1); }} disabled={candles.length === 0}>
             <ScanLine size={14} aria-hidden="true" />恢复视图
           </button>
           <button type="button" className="kr-btn" onClick={onRefresh} disabled={refreshing} data-testid="agent-refresh-btn">
@@ -50,6 +67,10 @@ export function AgentChart({ series, interval, symbol, zen, plan, direction, loa
         </div>
       </header>
       <div className="kr-legend" data-testid="agent-chart-legend">
+        {focus && <span className="ag-focus-chip" role="status" data-testid="agent-chart-focus">
+          <Crosshair size={13} aria-hidden="true" />{focusWindow ? `已定位 ${focus.label}` : `${focus.label} 不在当前图表范围`}
+          <button type="button" className="ag-link" onClick={onClearFocus} aria-label={`清除 ${focus.label} 定位`}><X size={12} aria-hidden="true" />清除</button>
+        </span>}
         {legend ? <>
           <span>{legend.time}</span>
           <span>O <b>{legend.open}</b></span><span>H <b>{legend.high}</b></span><span>L <b>{legend.low}</b></span><span>C <b>{legend.close}</b></span>
@@ -60,7 +81,7 @@ export function AgentChart({ series, interval, symbol, zen, plan, direction, loa
       <div className="kr-stage ag-stage">
         {candles.length > 0 && <Suspense fallback={<div className="kr-loading" role="status"><Loader2 size={18} className="kr-spin" aria-hidden="true" />图表引擎加载中…</div>}>
           <KlineReplayHost key={viewKey} candles={candles} volume={volume} ema={ema} markers={markers} lines={lines} interval={interval} places={places}
-            zen={zen} focus={null} label={`${symbol} ${interval} 盘面快照`} onHover={setHover} barSequenceNumbers formingBar={series.forming} />
+            zen={zen} focus={hostFocus} label={`${symbol} ${interval} 盘面快照`} onHover={setHover} barSequenceNumbers formingBar={series.forming} />
         </Suspense>}
         {loading && candles.length === 0 && <div className="kr-loading" role="status"><Loader2 size={18} className="kr-spin" aria-hidden="true" />正在读取 K 线…</div>}
         {!loading && candles.length === 0 && <div className="kr-empty" data-testid="agent-chart-empty">

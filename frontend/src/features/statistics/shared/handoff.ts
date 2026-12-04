@@ -87,7 +87,25 @@ export interface AgentEntryDraft {
   entry?: string; stop?: string; target?: string;
   /** Short provenance shown in the entry banner, e.g. "MES 5m · 限价单". */
   source: string;
+  /** Pending-order type → the form's 入场方式 facet. */
+  entryOrder?: AgentEntryOrder;
+  /** Stage-1 context mapped onto the entry vocabulary (市场周期 / Always-In). */
+  marketCycle?: AgentMarketCycle;
+  alwaysIn?: AgentAlwaysIn;
+  /** Plain-text plan notes (TP2, entry rule, invalidation); never set when privacy mode was on. */
+  notes?: string;
 }
+
+export const AGENT_ENTRY_ORDERS = ['LIMIT', 'STOP', 'MARKET'] as const;
+export type AgentEntryOrder = typeof AGENT_ENTRY_ORDERS[number];
+export const AGENT_MARKET_CYCLES = ['Breakout', 'Tight Channel', 'Broad Channel', 'Trading Range'] as const;
+export type AgentMarketCycle = typeof AGENT_MARKET_CYCLES[number];
+export const AGENT_ALWAYS_IN = ['Always In Long', 'Always In Short', 'Neutral'] as const;
+export type AgentAlwaysIn = typeof AGENT_ALWAYS_IN[number];
+const NOTES_MAX = 2000;
+
+const oneOf = <T extends string>(list: readonly T[], value: unknown): T | undefined =>
+  (typeof value === 'string' && (list as readonly string[]).includes(value) ? value as T : undefined); // SAFETY: membership checked.
 
 const agentEntryKey = 'portfolio.agent.entry-draft';
 const decimalText = /^-?\d+(?:\.\d+)?$/;
@@ -110,6 +128,10 @@ export function peekAgentEntryDraft(): AgentEntryDraft | null {
       const v = record[key];
       if (typeof v === 'string' && decimalText.test(v)) out[key] = v;
     }
+    const entryOrder = oneOf(AGENT_ENTRY_ORDERS, record.entryOrder); if (entryOrder) out.entryOrder = entryOrder;
+    const marketCycle = oneOf(AGENT_MARKET_CYCLES, record.marketCycle); if (marketCycle) out.marketCycle = marketCycle;
+    const alwaysIn = oneOf(AGENT_ALWAYS_IN, record.alwaysIn); if (alwaysIn) out.alwaysIn = alwaysIn;
+    if (typeof record.notes === 'string' && record.notes.trim()) out.notes = record.notes.slice(0, NOTES_MAX);
     return out;
   } catch {
     return null;
