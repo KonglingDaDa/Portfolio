@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery | DTO.DayChatQuery;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery | DTO.DayChatQuery | DTO.KlineQuery | DTO.KlineDeleteQuery;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -193,4 +193,11 @@ export const api = {
   refreshQuotes: (input: DTO.QuoteRefreshRequest, signal?: AbortSignal) => request<DTO.QuoteRefresh>('POST', '/stocks/quotes/refresh', input, signal),
   updateQuote: (symbol: string, input: DTO.StockQuoteInput, signal?: AbortSignal) => request<DTO.StockQuote>('PUT', `/stocks/quotes/${segment(symbol)}`, input, signal),
   updatePositionPlan: (id: string, symbol: string, input: DTO.StockPositionPlanInput, signal?: AbortSignal) => request<DTO.StockPositionPlan>('PUT', `/stocks/accounts/${segment(id)}/position-plans/${segment(symbol)}`, input, signal),
+  // marketdata
+  getKlineStatus: (signal?: AbortSignal) => request<DTO.KlineStatus>('GET', '/marketdata/status', undefined, signal),
+  getKlines: (query: DTO.KlineQuery, signal?: AbortSignal) => request<DTO.KlineSeriesResponse>('GET', withQuery('/marketdata/klines', query), undefined, signal),
+  fetchKlines: (input: DTO.KlineFetchRequest, signal?: AbortSignal) => request<DTO.KlineFetchResult>('POST', '/marketdata/fetch', input, signal),
+  importKlinesCSV: (input: DTO.KlineImportCSVRequest, signal?: AbortSignal) => request<DTO.KlineImportCSVResult>('POST', '/marketdata/import-csv', input, signal),
+  backfillExcursions: (input: DTO.ExcursionBackfillRequest, signal?: AbortSignal) => request<DTO.ExcursionBackfillResult>('POST', '/marketdata/backfill-excursions', input, signal),
+  clearKlines: (query: DTO.KlineDeleteQuery = {}, signal?: AbortSignal) => request<void>('DELETE', withQuery('/marketdata/klines', query), undefined, signal, 'void'),
 };

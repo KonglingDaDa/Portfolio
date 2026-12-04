@@ -505,6 +505,11 @@ export type Direction = "LONG" | "SHORT";
 
 export type DisciplineStatus = "DISABLED" | "OK" | "WARNING" | "BREACHED";
 
+export interface EmaPoint {
+  open_time: number;
+  value: Decimal;
+}
+
 export interface EquityPoint {
   trade_id: string;
   trading_day: string;
@@ -521,6 +526,37 @@ export type ErrorCode = "INVALID_REQUEST" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" |
 
 export interface ErrorResponse {
   error: APIError;
+}
+
+export interface ExcursionBackfillItem {
+  trade_id: string;
+  symbol: string;
+  updated: boolean;
+  interval_used?: KlineInterval;
+  bar_count: number;
+  mae_price?: Decimal;
+  mfe_price?: Decimal;
+  mae_r?: Decimal;
+  mfe_r?: Decimal;
+  skip_reason?: string;
+}
+
+export interface ExcursionBackfillRequest {
+  workbook_id?: string;
+  trading_day?: string;
+  date_from?: string;
+  date_to?: string;
+  trade_id?: string;
+  interval?: KlineInterval;
+  auto_fetch_public?: boolean;
+  overwrite_existing?: boolean;
+}
+
+export interface ExcursionBackfillResult {
+  evaluated: number;
+  updated: number;
+  skipped: number;
+  items: List<ExcursionBackfillItem>;
 }
 
 export type ExecutionAction = "BUY" | "SELL";
@@ -725,6 +761,104 @@ export interface InstrumentInput {
   default_fee_per_unit: Decimal;
   currency: string;
   is_active: boolean;
+}
+
+export interface KlineBar {
+  open_time: number;
+  open: Decimal;
+  high: Decimal;
+  low: Decimal;
+  close: Decimal;
+  volume?: Decimal;
+  source: KlineSource;
+}
+
+export interface KlineDeleteQuery {
+  symbol?: string;
+  interval?: KlineInterval;
+}
+
+export interface KlineFetchRequest {
+  symbol?: string;
+  provider_symbol?: string;
+  interval: KlineInterval;
+  from_time?: Timestamp;
+  to_time?: Timestamp;
+  trading_day?: string;
+  trade_id?: string;
+}
+
+export interface KlineFetchResult {
+  symbol: string;
+  provider_symbol: string;
+  interval: KlineInterval;
+  fetched: number;
+  inserted: number;
+  updated: number;
+  kept_csv: number;
+  first_time?: Timestamp;
+  last_time?: Timestamp;
+  notice?: string;
+}
+
+export interface KlineImportCSVRequest {
+  symbol: string;
+  interval: KlineInterval;
+  filename?: string;
+  csv: string;
+  date_time_zone?: string;
+  overwrite_csv?: boolean;
+}
+
+export interface KlineImportCSVResult {
+  symbol: string;
+  interval: KlineInterval;
+  parsed: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  first_time?: Timestamp;
+  last_time?: Timestamp;
+}
+
+export type KlineInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+
+export interface KlineQuery {
+  symbol?: string;
+  interval: KlineInterval;
+  from_time?: Timestamp;
+  to_time?: Timestamp;
+  trading_day?: string;
+  trade_id?: string;
+  auto_fetch?: boolean;
+}
+
+export interface KlineSeriesResponse {
+  symbol: string;
+  provider_symbol?: string;
+  interval: KlineInterval;
+  window_start: Timestamp;
+  window_end: Timestamp;
+  bars: List<KlineBar>;
+  ema20: List<EmaPoint>;
+  fetch_notice?: string;
+}
+
+export interface KlineSeriesSummary {
+  symbol: string;
+  interval: KlineInterval;
+  bar_count: number;
+  first_time: Timestamp;
+  last_time: Timestamp;
+}
+
+export type KlineSource = "PUBLIC" | "CSV";
+
+export interface KlineStatus {
+  series_count: number;
+  total_bars: number;
+  db_size_bytes: number;
+  series: List<KlineSeriesSummary>;
 }
 
 export interface Last100RBar {
