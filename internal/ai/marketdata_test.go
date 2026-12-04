@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,8 +46,8 @@ func TestKlineMarketPhasesAndZenOutbound(t *testing.T) {
 					if _, ok := bar["open_price"]; ok == zen {
 						t.Errorf("privacy price field zen=%v: %+v", zen, bar)
 					}
-					if bar["change_pct"] == nil || bar["range_pct"] == nil || bar["bar_count"] != float64(1) || bar["direction"] != "UP" {
-						t.Errorf("lost dimensionless evidence: %+v", bar)
+					if bar["change_pct"] == nil || bar["range_pct"] == nil || bar["bar_count"] != float64(1) || bar["direction"] != "UP" || bar["interval"] != "1m" || bar["symbol"] != "GC" || bar["segment_no"] == nil || strings.Contains(fmt.Sprint(bar["start_at"]), "隐藏") {
+						t.Errorf("lost dimensionless or time metadata evidence: %+v", bar)
 					}
 				}
 				completion(w, `{"executive_summary":"有缓存盘面依据","edge_note":"已记录行情","danger_note":"继续核对执行","lessons":[],"market_phases_insufficient_evidence":false,"market_phases":[{"title":"上涨阶段","narrative":"缓存时段收盘高于开盘"}]}`)

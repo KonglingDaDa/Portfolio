@@ -273,7 +273,7 @@ export function KlineReplayCard(props: KlineReplayCardProps) {
       {notice && candles.length > 0 && <p className="kr-foot">{notice}</p>}
       {!compact && <p className="kr-foot"><span>美东时间 · 双击图表复位 · 点击成交箭头聚焦该笔</span>{zen && <span>隐私模式：价格、刻度与价位线标签已隐藏</span>}</p>}
 
-      <CsvImportDialog open={csvOpen} symbol={current?.symbol || symbol} interval={interval} onClose={() => setCsvOpen(false)} onImported={imported} />
+      <CsvImportDialog open={csvOpen} zen={zen} symbol={current?.symbol || symbol} interval={interval} onClose={() => setCsvOpen(false)} onImported={imported} />
     </section>
   );
 }
@@ -285,13 +285,13 @@ function backfillRequest(tradeId: string | undefined, workbookId: string | undef
 }
 
 interface CsvDialogProps {
-  open: boolean; symbol: string; interval: KlineInterval;
+  open: boolean; zen: boolean; symbol: string; interval: KlineInterval;
   onClose: () => void;
   onImported: (text: string, symbol: string, interval: KlineInterval) => void;
 }
 
 /** Native modal: drop / pick / paste an OHLCV CSV, choose symbol, interval and the file's time zone. */
-function CsvImportDialog({ open, symbol, interval, onClose, onImported }: CsvDialogProps) {
+function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: CsvDialogProps) {
   const [csv, setCsv] = useState('');
   const [filename, setFilename] = useState('');
   const [target, setTarget] = useState(symbol);
@@ -302,23 +302,38 @@ function CsvImportDialog({ open, symbol, interval, onClose, onImported }: CsvDia
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const zenRef = useRef(zen);
+  zenRef.current = zen;
 
+  // Never retain unsent plaintext OHLC drafts across close or privacy-mode transitions.
   useEffect(() => {
-    if (!open) return;
+    if (!open || zen) {
+      setCsv(''); setFilename(''); setError(null); setOver(false);
+      return;
+    }
     setTarget(symbol); setBucket(interval); setError(null);
-  }, [open, symbol, interval]);
+  }, [open, zen, symbol, interval]);
 
   async function readFile(picked: File | undefined) {
-    if (!picked) return;
+    if (!picked || zenRef.current) return;
     setError(null);
-    try { setCsv(await picked.text()); setFilename(picked.name); } catch (e) { setError(`读取文件失败：${errorText(e)}`); }
+    try {
+      const text = await picked.text();
+      if (!openRef.current || zenRef.current) return;
+      setCsv(text); setFilename(picked.name);
+    } catch (e) {
+      if (openRef.current && !zenRef.current) setError(`读取文件失败：${errorText(e)}`);
+    }
   }
   function onDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault(); setOver(false);
-    void readFile(event.dataTransfer.files[0]);
+    if (!zen) void readFile(event.dataTransfer.files[0]);
   }
 
   async function submit() {
+    if (zen) return;
     const problem = csvProblem(csv) ?? (target.trim() ? null : '请填写品种代码。');
     if (problem) { setError(problem); return; }
     setBusy(true); setError(null);
@@ -338,29 +353,38 @@ function CsvImportDialog({ open, symbol, interval, onClose, onImported }: CsvDia
   }
 
   return <Modal open={open} size="lg" title="导入本地 OHLCV CSV" subtitle="支持 TradingView、MT5、NinjaTrader 与通用表头；单文件上限 16 MiB / 200,000 行。" onClose={onClose}>
-    <div className="kr-dialog-body">
-      <div className="kr-form-row">
-        <label className="kr-field">品种代码<input value={target} onChange={(event) => setTarget(event.target.value)} data-testid="kline-csv-symbol" /></label>
-        <label className="kr-field">K 线周期<select value={bucket} onChange={(event) => setBucket(event.target.value as KlineInterval)} data-testid="kline-csv-interval">
-          {KLINE_INTERVALS.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-        <label className="kr-field">无偏移时间按时区解析<select value={zone} onChange={(event) => setZone(event.target.value)} data-testid="kline-csv-timezone">
-          {CSV_TIME_ZONES.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+    {zen
+      ? <div className="kr-dialog-body" data-testid="kline-csv-zen-locked">
+        <div className="kr-notice is-info" role="status">
+          <span>隐私脱敏模式下已隐藏并锁定原始价格 CSV 编辑框，防止明文价位暴露；请先关闭右上角隐私模式后再导入。</span>
+        </div>
+        <footer className="kr-dialog-foot">
+          <button type="button" className="kr-btn" onClick={onClose}>关闭</button>
+        </footer>
       </div>
-      <button type="button" className={`kr-drop${over ? ' is-over' : ''}`} onClick={() => file.current?.click()}
-        onDragOver={(event) => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
-        <FileUp size={18} aria-hidden="true" />{filename ? `已载入 ${filename}` : '拖入 CSV 文件，或点击选择；也可以直接粘贴到下方文本框'}
-      </button>
-      <input ref={file} type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
-      <textarea className="kr-csv" value={csv} onChange={(event) => { setCsv(event.target.value); setFilename(''); }} spellCheck={false}
-        placeholder={'time,open,high,low,close,volume\n2026-12-03 09:30,6012.25,6014.00,6011.50,6013.75,1820'} aria-label="CSV 文本" data-testid="kline-csv-textarea" />
-      <label className="kr-check"><input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />覆盖已导入的同时间戳 CSV K 线</label>
-      {error && <div className="kr-notice is-error" role="alert"><span>{error}</span></div>}
-      <footer className="kr-dialog-foot">
-        <button type="button" className="kr-btn" onClick={onClose}>取消</button>
-        <button type="button" className="kr-btn is-primary" disabled={busy} onClick={() => void submit()} data-testid="kline-csv-submit">
-          {busy ? <Loader2 size={14} className="kr-spin" aria-hidden="true" /> : <FileUp size={14} aria-hidden="true" />}导入
+      : <div className="kr-dialog-body">
+        <div className="kr-form-row">
+          <label className="kr-field">品种代码<input value={target} onChange={(event) => setTarget(event.target.value)} data-testid="kline-csv-symbol" /></label>
+          <label className="kr-field">K 线周期<select value={bucket} onChange={(event) => setBucket(event.target.value as KlineInterval)} data-testid="kline-csv-interval">
+            {KLINE_INTERVALS.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+          <label className="kr-field">无偏移时间按时区解析<select value={zone} onChange={(event) => setZone(event.target.value)} data-testid="kline-csv-timezone">
+            {CSV_TIME_ZONES.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+        </div>
+        <button type="button" className={`kr-drop${over ? ' is-over' : ''}`} onClick={() => file.current?.click()}
+          onDragOver={(event) => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
+          <FileUp size={18} aria-hidden="true" />{filename ? `已载入 ${filename}` : '拖入 CSV 文件，或点击选择；也可以直接粘贴到下方文本框'}
         </button>
-      </footer>
-    </div>
+        <input ref={file} type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
+        <textarea className="kr-csv" value={csv} onChange={(event) => { setCsv(event.target.value); setFilename(''); }} spellCheck={false}
+          placeholder={'time,open,high,low,close,volume\n2026-12-03 09:30,6012.25,6014.00,6011.50,6013.75,1820'} aria-label="CSV 文本" data-testid="kline-csv-textarea" />
+        <label className="kr-check"><input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />覆盖已导入的同时间戳 CSV K 线</label>
+        {error && <div className="kr-notice is-error" role="alert"><span>{error}</span></div>}
+        <footer className="kr-dialog-foot">
+          <button type="button" className="kr-btn" onClick={onClose}>取消</button>
+          <button type="button" className="kr-btn is-primary" disabled={busy} onClick={() => void submit()} data-testid="kline-csv-submit">
+            {busy ? <Loader2 size={14} className="kr-spin" aria-hidden="true" /> : <FileUp size={14} aria-hidden="true" />}导入
+          </button>
+        </footer>
+      </div>}
   </Modal>;
 }

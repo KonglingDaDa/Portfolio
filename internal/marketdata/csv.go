@@ -166,7 +166,7 @@ func (e *Engine) ImportCSV(ctx context.Context, in c.KlineImportCSVRequest) (c.K
 	if len(bars) == 0 {
 		return out, invalid("CSV 没有行情记录")
 	}
-	counts, err := e.store(ctx, symbol, in.Interval, bars, c.KlineSourceCSV, in.OverwriteCSV == nil || *in.OverwriteCSV)
+	counts, err := e.store(ctx, symbol, in.Interval, bars, c.KlineSourceCSV, in.OverwriteCSV != nil && *in.OverwriteCSV)
 	if err != nil {
 		return out, err
 	}

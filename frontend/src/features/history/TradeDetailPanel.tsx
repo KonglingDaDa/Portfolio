@@ -31,6 +31,12 @@ interface Props {
 }
 
 const negR = (value: Decimal | null) => { const d = parseDec(value); return d && sign(d) > 0 ? fmtR(toFixed(neg(d), 6)) : fmtR(value); };
+function refAlignedBadge(v: number | null) {
+  if (v === 1) return <span className="dz-chip is-ok"><Check size={11} aria-hidden="true" />一致</span>;
+  if (v === -1) return <span className="dz-chip is-warn">不一致</span>;
+  return <span className="ix-quiet">未对照</span>;
+}
+
 /** How the realized R was obtained (or why it is missing). */
 function rModeLabel(t: TradeDetail) {
   if (t.realized_r !== null) return t.is_manual_r ? '手填 R' : '按首仓止损精算';
@@ -263,14 +269,14 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
               <div><dt>持仓时长</dt><dd>{holdMinutes(t.opened_at, t.closed_at)}{hold && <button type="button" className="dz-chip is-link" onClick={() => onFilter({ hold })}>{holdLabel[hold] ?? hold}</button>}</dd></div>
               <div><dt>美东时段</dt><dd><button type="button" className="dz-chip is-link" onClick={() => onFilter({ session })}>{sessionName(session)}</button></dd></div>
             </dl>
-            {!hasMultiLegs && legsOrdered.length > 0 && <p className="dz-legline" aria-label="开平仓摘要">
+            {!hasMultiLegs && legsOrdered.length > 0 && <div className="dz-legline" role="group" aria-label="开平仓摘要">
               {legsOrdered.map((leg, index) => <span key={leg.id}>
                 <b>{index === 0 ? '开' : '平'}</b>{etFull(leg.executed_at).slice(11)}
                 <span className={`ix-pill ${leg.action === 'BUY' ? 'ix-dir-long' : 'ix-dir-short'}`}>{leg.action}</span>
                 {fmtQty(leg.qty)} @ {fmtPrice(leg.price, zen)}{leg.leg_note && <small>{leg.leg_note}</small>}
               </span>)}
               <span className="dz-legline-fee">手续费 {fmtMoney(t.total_fees, zen, false)}</span>
-            </p>}
+            </div>}
           </section>
 
           <section className="dz-tile dz-c" aria-labelledby={`${titleId}-c`}>
@@ -283,8 +289,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
               <div><dt>信号 K 质量</dt><dd>{t.signal_bar_quality ? signalLabel(t.signal_bar_quality) : <span className="ix-quiet">未填写</span>}</dd></div>
               <div><dt>入场方式</dt><dd>{t.entry_order_type ? entryOrderLabel(t.entry_order_type) : <span className="ix-quiet">未填写</span>}</dd></div>
               <div><dt>开盘判断</dt><dd>{t.open_type ? openTypeLabel(t.open_type) : <span className="ix-quiet">未填写</span>}</dd></div>
-              <div><dt>外部参考</dt><dd>{t.ref_aligned === 1 ? <span className="dz-chip is-ok"><Check size={11} aria-hidden="true" />一致</span>
-                : t.ref_aligned === -1 ? <span className="dz-chip is-warn">不一致</span> : <span className="ix-quiet">未对照</span>}</dd></div>
+              <div><dt>外部参考</dt><dd>{refAlignedBadge(t.ref_aligned)}</dd></div>
             </dl>
             <div className="dz-tags">
               <span className="dz-tags-label">Setup · {t.setup_tags.length}</span>
@@ -317,13 +322,13 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
         {showKline && <KlineReplayCard key={t.id} data-testid="history-kline-replay" className="dz-kline" compact trades={replayTrades} tradeId={t.id} zen={zen}
           onExcursionsUpdated={(result) => void refreshAfterBackfill(result.updated)} />}
 
-        {bare ? <div className="dz-todo" role="group" aria-label="待补全复盘">
+        {bare ? <fieldset className="dz-todo" aria-label="待补全复盘">
           <span className="dz-todo-text"><b>待补全复盘</b>{missing.join(' · ')}</span>
           <span className="dz-todo-hint">Ctrl+V 可直接粘贴截图</span>
           <button type="button" className="ix-btn ix-btn-sm" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />内联快编</button>
           <button type="button" className="ix-btn ix-btn-sm dz-ai-btn" disabled={drafting} onClick={() => void draftWithAI()}>
             {drafting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}AI 起草本笔</button>
-        </div> : <div className="dz-lower" data-legs={hasMultiLegs ? '1' : '0'} data-notes={hasNotes ? '1' : '0'} data-media={hasMedia ? '1' : '0'}>
+        </fieldset> : <div className="dz-lower" data-legs={hasMultiLegs ? '1' : '0'} data-notes={hasNotes ? '1' : '0'} data-media={hasMedia ? '1' : '0'}>
           {hasMultiLegs && <section className="dz-tile dz-tight dz-legs" aria-labelledby={`${titleId}-legs`}>
             <h3 id={`${titleId}-legs`}>分批成交演变 · {t.executions.length} 条 <small>持仓 {['0', ...path.steps.map((s) => s.after)].join('→')}</small></h3>
             <table className="ix-table ix-table-dense dz-fills">

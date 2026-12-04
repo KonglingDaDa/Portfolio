@@ -264,7 +264,7 @@ func (e *Engine) MarketSummary(ctx context.Context, wb, day string, symbols []st
 		if err != nil {
 			return nil, err
 		}
-		for _, interval := range fineIntervals[:4] {
+		for _, interval := range fineIntervals[:5] {
 			bars, err := e.readBars(ctx, symbol, interval, "AND open_time>=? AND open_time<?", []any{start.Unix(), end.Unix()}, false, maxBars)
 			if err != nil {
 				return nil, err
@@ -294,7 +294,7 @@ func (e *Engine) MarketSummary(ctx context.Context, wb, day string, symbols []st
 					pct = change.Mul(decimal.NewFromInt(100)).DivRound(base, 6).String()
 					span = high.Sub(low).Mul(decimal.NewFromInt(100)).DivRound(base, 6).String()
 				}
-				out = append(out, map[string]any{"symbol": symbol, "interval": interval, "segment": n + 1, "start_et": time.Unix(first.OpenTime, 0).In(loc).Format(time.RFC3339), "end_et": time.Unix(min(last.OpenTime+intervals[interval], end.Unix()), 0).In(loc).Format(time.RFC3339), "bar_count": len(segment), "direction": direction, "change_pct": pct, "range_pct": span, "open_price": first.Open.String(), "high_price": high.String(), "low_price": low.String(), "close_price": last.Close.String()})
+				out = append(out, map[string]any{"symbol": symbol, "interval": interval, "segment_no": n + 1, "start_at": time.Unix(first.OpenTime, 0).In(loc).Format(time.RFC3339), "end_at": time.Unix(min(last.OpenTime+intervals[interval], end.Unix()), 0).In(loc).Format(time.RFC3339), "bar_count": len(segment), "direction": direction, "change_pct": pct, "range_pct": span, "open_price": first.Open.String(), "high_price": high.String(), "low_price": low.String(), "close_price": last.Close.String()})
 			}
 			break
 		}

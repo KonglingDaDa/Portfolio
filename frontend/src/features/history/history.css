@@ -170,6 +170,7 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
 
 /* Bare trade: a single 44px to-do bar instead of an empty lower half. */
 .dz-todo {
+  margin: 0; min-inline-size: 0;
   display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; min-block-size: 44px; padding: .35rem .5rem .35rem .9rem;
   border-radius: var(--radius-sm); background: var(--surface); border: 1px dashed var(--border-strong); font-size: .8rem;
 }

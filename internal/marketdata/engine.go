@@ -24,7 +24,7 @@ const maxCSVBytes = 16 << 20
 const maxCSVRows = 200000
 
 var intervals = map[c.KlineInterval]int64{"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
-var fineIntervals = []c.KlineInterval{"1m", "5m", "15m", "1h", "1d"}
+var fineIntervals = []c.KlineInterval{"1m", "5m", "15m", "1h", "4h", "1d"}
 var futuresSuffix = regexp.MustCompile(`^(.+)[FGHJKMNQUVXZ][0-9]{1,2}$`)
 var commonFutures = map[string]bool{"MES": true, "MNQ": true, "MGC": true, "MYM": true, "M2K": true, "MCL": true, "ES": true, "NQ": true, "GC": true, "YM": true, "RTY": true, "CL": true, "SI": true, "ZB": true, "ZN": true, "6E": true, "6J": true}
 var numberPattern = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,2})?$`)

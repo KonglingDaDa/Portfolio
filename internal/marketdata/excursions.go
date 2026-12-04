@@ -100,17 +100,100 @@ func heldWindow(t tradeWindow) (time.Time, time.Time, error) {
 	to, err := time.Parse(time.RFC3339Nano, t.closed.String)
 	return from, to, err
 }
-func (e *Engine) overlap(ctx context.Context, symbol string, i c.KlineInterval, from, to time.Time) ([]c.KlineBar, error) {
-	op := "<"
-	if to.Sub(from) < time.Minute {
-		op = "<="
+
+var nySessionLoc = func() *time.Location {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
 	}
-	bars, err := e.readBars(ctx, symbol, i, "AND open_time "+op+" ? AND open_time>?", []any{to.Unix(), from.Unix() - intervals[i]}, false, maxCSVRows+1)
+	return loc
+}()
+
+func ceilUnix(t time.Time) int64 {
+	u := t.Unix()
+	if t.Nanosecond() > 0 {
+		u++
+	}
+	return u
+}
+
+func floorBucket(sec, step int64) int64 {
+	r := sec % step
+	if r < 0 {
+		r += step
+	}
+	return sec - r
+}
+
+func isClosedMarketBucket(ts int64, futures bool) bool {
+	et := time.Unix(ts, 0).In(nySessionLoc)
+	wd := et.Weekday()
+	mins := et.Hour()*60 + et.Minute()
+	if wd == time.Saturday || (wd == time.Friday && mins >= 17*60) || (wd == time.Sunday && mins < 18*60) {
+		return true
+	}
+	if futures {
+		return mins >= 17*60 && mins < 18*60
+	}
+	return mins < 9*60+30 || mins >= 16*60
+}
+
+// coversHoldWindow ensures stray partial bars never masquerade as complete coverage
+// or preempt a complete coarser interval.
+func coversHoldWindow(bars []c.KlineBar, interval c.KlineInterval, from, to time.Time, futures bool) bool {
+	if len(bars) == 0 || !to.After(from) {
+		return false
+	}
+	endCeil := ceilUnix(to)
+	if interval == "1d" {
+		if bars[0].OpenTime > from.Unix() || bars[len(bars)-1].OpenTime+86400 < endCeil {
+			return false
+		}
+		for k := 0; k+1 < len(bars); k++ {
+			if bars[k+1].OpenTime-bars[k].OpenTime > 4*86400 {
+				return false
+			}
+		}
+		return true
+	}
+	step := intervals[interval]
+	firstBucket := floorBucket(from.Unix(), step)
+	lastBucket := floorBucket(endCeil-1, step)
+	if bars[0].OpenTime > firstBucket || bars[len(bars)-1].OpenTime < lastBucket {
+		return false
+	}
+	missingActive := 0
+	for k := 0; k+1 < len(bars); k++ {
+		gap := bars[k+1].OpenTime - bars[k].OpenTime
+		if gap <= step {
+			continue
+		}
+		consec := 0
+		for ts := bars[k].OpenTime + step; ts < bars[k+1].OpenTime; ts += step {
+			if isClosedMarketBucket(ts, futures) {
+				continue
+			}
+			missingActive++
+			consec++
+			if interval != "1m" || consec > 1 || missingActive*10 > len(bars) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// overlap selects bars [open_time, open_time+step) that strictly intersect [from, to)
+// with full subsecond accuracy: open_time < ceilUnix(to) && open_time+step > from.Unix().
+func (e *Engine) overlap(ctx context.Context, symbol string, i c.KlineInterval, from, to time.Time) ([]c.KlineBar, error) {
+	step := intervals[i]
+	bars, err := e.readBars(ctx, symbol, i, "AND open_time<? AND open_time>?", []any{ceilUnix(to), from.Unix() - step}, false, maxCSVRows+1)
 	if len(bars) > maxCSVRows {
 		return nil, invalid("持仓窗口 K 线超过 200,000 根，请指定较粗周期回填")
 	}
 	return bars, err
 }
+
 func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c.ExcursionBackfillResult, error) {
 	out := c.ExcursionBackfillResult{Items: c.List[c.ExcursionBackfillItem]{}}
 	if e.ledger == nil {
@@ -131,7 +214,10 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 	// so a workbook never produces one external request per trade.
 	notices := map[string]string{}
 	if in.AutoFetchPublic != nil && *in.AutoFetchPublic {
-		type group struct{ from, to time.Time }
+		type group struct {
+			from, to time.Time
+			futures  bool
+		}
 		groups := map[string]group{}
 		for _, t := range selected {
 			if !t.closed.Valid || (!(in.OverwriteExisting != nil && *in.OverwriteExisting) && t.mae.Valid && t.mfe.Valid) {
@@ -144,7 +230,7 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 			if !to.After(from) {
 				continue
 			}
-			symbol, _, err := e.normalize(ctx, t.symbol)
+			symbol, futures, err := e.normalize(ctx, t.symbol)
 			if err != nil {
 				return out, err
 			}
@@ -157,7 +243,7 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 				if err != nil {
 					return out, err
 				}
-				if len(bars) > 0 {
+				if coversHoldWindow(bars, i, from, to, futures) {
 					available = true
 					break
 				}
@@ -167,7 +253,7 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 			}
 			g, ok := groups[symbol]
 			if !ok {
-				g = group{from, to}
+				g = group{from, to, futures}
 			} else {
 				if from.Before(g.from) {
 					g.from = from
@@ -181,20 +267,23 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 		for symbol, g := range groups {
 			attempts := choices
 			if in.Interval == nil {
-				attempts = fineIntervals[:4]
+				attempts = fineIntervals[:5]
 			}
 			for _, i := range attempts {
 				// Include the bar containing the opening instant; Yahoo period1 is inclusive.
 				step := intervals[i]
-				start := time.Unix(g.from.Unix()-g.from.Unix()%step, 0).UTC()
-				result, fetchErr := e.fetchWindow(ctx, symbol, providerSymbol(symbol), i, start, g.to.Add(time.Second))
+				start := time.Unix(floorBucket(g.from.Unix(), step), 0).UTC()
+				result, fetchErr := e.fetchWindow(ctx, symbol, providerSymbol(symbol), i, start, time.Unix(ceilUnix(g.to), 0).UTC())
 				if fetchErr != nil {
 					notices[symbol] = fetchErr.Error()
 					continue
 				}
 				if result.Fetched > 0 {
-					delete(notices, symbol)
-					break
+					bars, overErr := e.overlap(ctx, symbol, i, g.from, g.to)
+					if overErr == nil && coversHoldWindow(bars, i, g.from, g.to, g.futures) {
+						delete(notices, symbol)
+						break
+					}
 				}
 				notices[symbol] = result.Notice
 			}
@@ -223,31 +312,41 @@ func (e *Engine) Backfill(ctx context.Context, in c.ExcursionBackfillRequest) (c
 			return out, err
 		}
 		switch {
-		case !t.closed.Valid || to.Before(from) || (to.Equal(from) && len(legs) == 0):
+		case !t.closed.Valid || !to.After(from):
 			item.SkipReason = "缺少有效持仓时间窗"
 		case !(in.OverwriteExisting != nil && *in.OverwriteExisting) && t.mae.Valid && t.mfe.Valid:
 			item.SkipReason = "已有偏离极值记录"
 		default:
 			// Normalize without acquiring another ledger connection while holding its writer.
-			symbol, _, err := normalizeSymbol(ctx, tx, t.symbol)
+			symbol, futures, err := normalizeSymbol(ctx, tx, t.symbol)
 			if err != nil {
 				return out, err
 			}
 			item.Symbol = symbol
 			var bars []c.KlineBar
+			hadIncomplete := false
 			for _, i := range choices {
-				bars, err = e.overlap(ctx, symbol, i, from, to)
+				cand, err := e.overlap(ctx, symbol, i, from, to)
 				if err != nil {
 					return out, err
 				}
-				if len(bars) > 0 {
+				if len(cand) == 0 {
+					continue
+				}
+				if coversHoldWindow(cand, i, from, to, futures) {
+					bars = cand
 					v := i
 					item.IntervalUsed = &v
 					break
 				}
+				hadIncomplete = true
 			}
 			if len(bars) == 0 {
-				item.SkipReason = joinNotice("持仓时间窗没有可用 K 线", notices[symbol])
+				reason := "持仓时间窗没有可用 K 线"
+				if hadIncomplete {
+					reason = "持仓时间窗 K 线覆盖不完整，未写入极值"
+				}
+				item.SkipReason = joinNotice(reason, notices[symbol])
 			} else {
 				item.BarCount = len(bars)
 				if err := calculateExcursion(t, legs, bars, &item); err != nil {

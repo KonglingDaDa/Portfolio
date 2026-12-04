@@ -120,14 +120,15 @@ func TestCSVProtectionAndConcurrentWriters(t *testing.T) {
 	if err != nil || counts.keptCSV != 1 || counts.inserted != 1 {
 		t.Fatalf("%+v %v", counts, err)
 	}
-	raw := "time,open,high,low,close\n1780322400,100,115,85,112\n"
-	out, err := e.ImportCSV(ctx, c.KlineImportCSVRequest{Symbol: "MES", Interval: "1m", CSV: raw, OverwriteCSV: ptr(false)})
-	if err != nil || out.Skipped != 1 {
-		t.Fatalf("%+v %v", out, err)
+	raw := "time,open,high,low,close\n1780322400,100,115,85,112\n1780322460,100,118,88,114\n"
+	// Default (omitted OverwriteCSV) protects existing CSV rows while still upgrading PUBLIC rows!
+	out, err := e.ImportCSV(ctx, c.KlineImportCSVRequest{Symbol: "MES", Interval: "1m", CSV: raw})
+	if err != nil || out.Skipped != 1 || out.Updated != 1 {
+		t.Fatalf("default CSV protection %+v %v", out, err)
 	}
-	out = mustImport(t, e, "MES", "1m", raw)
-	if out.Updated != 1 {
-		t.Fatal(out)
+	out, err = e.ImportCSV(ctx, c.KlineImportCSVRequest{Symbol: "MES", Interval: "1m", CSV: raw, OverwriteCSV: ptr(true)})
+	if err != nil || out.Updated != 2 {
+		t.Fatalf("explicit CSV overwrite %+v %v", out, err)
 	}
 	var wg sync.WaitGroup
 	for n := 0; n < 8; n++ {
@@ -274,14 +275,15 @@ func TestExcursionsFirstEntryExecutionsAndIdempotency(t *testing.T) {
 	if err != nil || out.Updated != 3 || out.Skipped != 2 {
 		t.Fatalf("%+v %v", out, err)
 	}
+	// Closed exactly at 14:01:00Z must NOT include the post-exit 14:01:00..14:02:00 bar even when hold < 1m.
 	for _, item := range out.Items {
 		switch item.TradeID {
 		case "long":
-			if item.MAEPrice.String() != "85" || item.MFEPrice.String() != "130" || item.MAER.String() != "3" || item.MFER.String() != "6" || item.BarCount != 2 {
+			if item.MAEPrice.String() != "90" || item.MFEPrice.String() != "130" || item.MAER.String() != "2" || item.MFER.String() != "6" || item.BarCount != 1 {
 				t.Fatalf("long %+v", item)
 			}
 		case "short":
-			if item.MAEPrice.String() != "125" || item.MFEPrice.String() != "70" || item.MAER.String() != "5" || item.MFER.String() != "6" {
+			if item.MAEPrice.String() != "120" || item.MFEPrice.String() != "70" || item.MAER.String() != "4" || item.MFER.String() != "6" || item.BarCount != 1 {
 				t.Fatalf("short %+v", item)
 			}
 		case "no-risk":
@@ -302,15 +304,15 @@ func TestExcursionsFirstEntryExecutionsAndIdempotency(t *testing.T) {
 	if err := e.ledger.QueryRow("SELECT revision FROM trade_review_meta WHERE trade_id='long'").Scan(&revision); err != nil || revision != 2 {
 		t.Fatalf("revision %d %v", revision, err)
 	}
-	// A >= one-minute window excludes a bar opening exactly at close.
-	if _, err := e.ledger.Exec("UPDATE trades SET opened_at='2026-06-01T14:00:00Z' WHERE id='long'"); err != nil {
+	// Subsecond close at 14:01:00.500Z genuinely overlaps the 14:01:00..14:02:00 bar.
+	if _, err := e.ledger.Exec("UPDATE trades SET opened_at='2026-06-01T14:00:00Z', closed_at='2026-06-01T14:01:00.500Z' WHERE id='long'"); err != nil {
 		t.Fatal(err)
 	}
 	in.TradeID = ptr("long")
 	in.OverwriteExisting = ptr(true)
 	overwritten, err := e.Backfill(ctx, in)
-	if err != nil || overwritten.Items[0].BarCount != 1 || overwritten.Items[0].MAER.String() != "2" {
-		t.Fatalf("boundary %+v %v", overwritten, err)
+	if err != nil || overwritten.Items[0].BarCount != 2 || overwritten.Items[0].MAEPrice.String() != "85" || overwritten.Items[0].MAER.String() != "3" {
+		t.Fatalf("subsecond boundary %+v %v", overwritten, err)
 	}
 }
 func TestBackfillConcurrentAndPublicFallback(t *testing.T) {
@@ -356,11 +358,53 @@ func TestBackfillConcurrentAndPublicFallback(t *testing.T) {
 		t.Fatalf("concurrent updates %d", total.Load())
 	}
 }
+func TestBackfillCoverageCompletenessAnd4hFallback(t *testing.T) {
+	e := testEngine(t)
+	ctx := context.Background()
+	if _, err := e.ledger.Exec(`INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,closed_at,weekday,direction,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,multiplier_snapshot,net_pnl) VALUES
+		('hour-trade','wb_default_live','MES','2026-06-01','2026-06-01T14:00:00Z','2026-06-01T15:00:00Z',1,'LONG','1','100','110','95','5','50'),
+		('fourh-trade','wb_default_live','NQ','2026-06-01','2026-06-01T12:00:00Z','2026-06-01T16:00:00Z',1,'LONG','1','200','210','190','20','200')`); err != nil {
+		t.Fatal(err)
+	}
+	// A single stray 1m bar in a 1-hour hold window must be rejected rather than permanently writing partial MAE/MFE.
+	mustImport(t, e, "MES", "1m", "time,open,high,low,close\n2026-06-01T14:00:00Z,100,105,99,102\n")
+	partial, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("hour-trade")})
+	if err != nil || partial.Updated != 0 || partial.Skipped != 1 || !strings.Contains(partial.Items[0].SkipReason, "覆盖不完整") {
+		t.Fatalf("expected incomplete coverage skip, got %+v %v", partial, err)
+	}
+	// Once complete 5m bars exist, Backfill skips the incomplete 1m bar and uses the complete 5m series.
+	var fiveCSV strings.Builder
+	fiveCSV.WriteString("time,open,high,low,close\n")
+	base := time.Date(2026, 6, 1, 14, 0, 0, 0, time.UTC)
+	for i := 0; i < 12; i++ {
+		low := "98"
+		high := "112"
+		if i == 7 {
+			low = "92"
+		}
+		if i == 10 {
+			high = "125"
+		}
+		fmt.Fprintf(&fiveCSV, "%s,100,%s,%s,105\n", base.Add(time.Duration(i)*5*time.Minute).Format(time.RFC3339), high, low)
+	}
+	mustImport(t, e, "MES", "5m", fiveCSV.String())
+	complete, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("hour-trade")})
+	if err != nil || complete.Updated != 1 || *complete.Items[0].IntervalUsed != "5m" || complete.Items[0].BarCount != 12 || complete.Items[0].MAEPrice.String() != "92" || complete.Items[0].MFEPrice.String() != "125" {
+		t.Fatalf("expected complete 5m fallback, got %+v %v", complete, err)
+	}
+	// 4h cached bars also participate in default Backfill choices.
+	mustImport(t, e, "NQ", "4h", "time,open,high,low,close\n2026-06-01T12:00:00Z,200,230,195,215\n")
+	fourhOut, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("fourh-trade")})
+	if err != nil || fourhOut.Updated != 1 || *fourhOut.Items[0].IntervalUsed != "4h" || fourhOut.Items[0].MFEPrice.String() != "230" {
+		t.Fatalf("expected 4h backfill, got %+v %v", fourhOut, err)
+	}
+}
+
 func TestBackfillRollbackAndSelectionLimits(t *testing.T) {
 	e := testEngine(t)
 	addTrade(t, e, "a", "LONG", "2026-06-01T14:02:00Z")
 	addTrade(t, e, "b", "LONG", "2026-06-01T14:02:00Z")
-	mustImport(t, e, "MES", "1m", "time,open,high,low,close\n1780322400,100,120,90,110\n")
+	mustImport(t, e, "MES", "1m", "time,open,high,low,close\n1780322400,100,120,90,110\n1780322460,105,122,92,112\n")
 	if _, err := e.ledger.Exec("UPDATE trades SET avg_entry_price='broken' WHERE id='b'"); err != nil {
 		t.Fatal(err)
 	}

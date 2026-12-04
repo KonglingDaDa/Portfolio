@@ -18,6 +18,8 @@ var currencyText = regexp.MustCompile(`(?i)(?:⟦\$:[+-]?[0-9][0-9,]*(?:\.[0-9]+
 var currencyNumber = regexp.MustCompile(`[+-]?[0-9][0-9,]*(?:\.[0-9]+)?`)
 var rText = regexp.MustCompile(`(?i)[+-]?[0-9]+(?:\.[0-9]+)?\s*R\b`)
 var freeNumber = regexp.MustCompile(`[+-]?[0-9]+(?:\.[0-9]+)?(?:\s*[Rr%％])?`)
+var safeIntervalLiteral = regexp.MustCompile(`^(?:1m|3m|5m|15m|30m|45m|1h|2h|4h|1d|1w)$`)
+var safeSymbolLiteral = regexp.MustCompile(`^[A-Z0-9._:/=-]{1,24}$`)
 
 type taskPrivacyKey struct{}
 
@@ -129,7 +131,7 @@ func redactValue(value any, key string) any {
 		if currencyText.MatchString(v) || strings.Contains(v, "$") {
 			return "[隐私内容已移除]"
 		}
-		if safeScalarKey(key) {
+		if safeScalarKey(key) || (key == "interval" && safeIntervalLiteral.MatchString(v)) || (key == "symbol" && safeSymbolLiteral.MatchString(v)) {
 			return v
 		}
 		return freeNumber.ReplaceAllStringFunc(v, func(n string) string {
@@ -149,7 +151,7 @@ func redactValue(value any, key string) any {
 	}
 }
 func safeScalarKey(k string) bool {
-	return k == "wins" || k == "losses" || k == "break_even" || strings.HasSuffix(k, "_ratio") || k == "profit_factor" || strings.HasPrefix(k, "has_") || k == "id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids") || strings.HasSuffix(k, "_at") || k == "trading_day" || k == "date" || k == "revision" || k == "expected_revision" || strings.HasSuffix(k, "_r") || strings.Contains(k, "pct") || strings.Contains(k, "rate") || strings.Contains(k, "minutes") || k == "count" || strings.HasSuffix(k, "_count") || k == "ref_aligned"
+	return k == "wins" || k == "losses" || k == "break_even" || strings.HasSuffix(k, "_ratio") || k == "profit_factor" || strings.HasPrefix(k, "has_") || k == "id" || strings.HasSuffix(k, "_id") || strings.HasSuffix(k, "_ids") || strings.HasSuffix(k, "_at") || k == "trading_day" || k == "date" || k == "revision" || k == "expected_revision" || strings.HasSuffix(k, "_r") || strings.Contains(k, "pct") || strings.Contains(k, "rate") || strings.Contains(k, "minutes") || k == "count" || strings.HasSuffix(k, "_count") || k == "segment_no" || k == "ref_aligned"
 }
 
 // zenMode records every observed true in the shared task state, including

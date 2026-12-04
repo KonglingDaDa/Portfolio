@@ -179,8 +179,25 @@ baseTest('kline-replay-csv-priority-maemfe-backfill-privacy-and-backup-isolation
       });
 
       await ui.open('journal', `?jview=day&date=${day}&wb=${book}`);
-      await ui.setZen(true);
       const card = page.getByTestId('day-kline-replay');
+      // Paste raw price CSV draft, close dialog, enable Zen, and reopen dialog -> must lock and wipe all form values!
+      await card.getByTestId('kline-import-open-btn').click();
+      await page.getByTestId('kline-csv-textarea').fill('time,open,high,low,close\n2026-07-20 10:00,6677.25,6688.50,6655.00,6680.00');
+      await page.keyboard.press('Escape');
+
+      await ui.setZen(true);
+      await card.getByTestId('kline-import-open-btn').click();
+      await expect(page.getByTestId('kline-csv-zen-locked')).toBeVisible();
+      await expect(page.getByTestId('kline-csv-textarea')).toHaveCount(0);
+      const formValues = await page.locator('textarea, input').evaluateAll((els) =>
+        els.map((el) => (el as HTMLInputElement | HTMLTextAreaElement).value),
+      );
+      for (const val of formValues) {
+        for (const secret of ['6677.25', '6688.50', '5500', '5493']) {
+          assert.ok(!val.includes(secret), `Zen CSV modal leaked raw price in form value: ${val}`);
+        }
+      }
+      await page.keyboard.press('Escape');
       await expect(card.getByTestId('kline-legend')).toContainText('••••');
       const cardText = await card.innerText();
       for (const secret of ['5500', '5493', '5518.25', '5514', '5510', '5488.25', '$']) {
