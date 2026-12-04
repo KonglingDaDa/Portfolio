@@ -328,17 +328,36 @@ func (e *Engine) Cancel(ctx context.Context, id string) (c.AgentCancelResponse, 
 		return out, err
 	}
 	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.deleted {
+	if j.deleted || j.deleting {
+		j.mu.Unlock()
 		return out, requestError{404, "找不到分析记录"}
 	}
+	var chatDone <-chan struct{}
 	if j.chatting {
 		j.chatCancel()
+		chatDone = j.chatDone
 		out.Cancelled = true
 	}
+	var runDone <-chan struct{}
 	if j.running {
 		j.cancel()
+		runDone = j.done
 		out.Cancelled = true
+	}
+	j.mu.Unlock()
+	if chatDone != nil {
+		select {
+		case <-chatDone:
+		case <-ctx.Done():
+			return out, ctx.Err()
+		}
+	}
+	if runDone != nil {
+		select {
+		case <-runDone:
+		case <-ctx.Done():
+			return out, ctx.Err()
+		}
 	}
 	return out, nil
 }

@@ -80,6 +80,9 @@ export function dayDiagnosisStreamURL(workbookId: string, tradingDay: string) {
 export function agentRunStreamURL(runId: string) {
   return `${prefix}/agent/runs/${segment(runId)}/stream`;
 }
+export function agentRunChatURL(runId: string) {
+  return `${prefix}/agent/runs/${segment(runId)}/chat`;
+}
 
 export const api = {
   // health

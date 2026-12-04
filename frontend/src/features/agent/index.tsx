@@ -20,7 +20,7 @@ import { DecisionFlowCanvas } from './DecisionFlowCanvas';
 import { DecisionTab } from './DecisionTab';
 import { DEMO_MS, demoFrame } from './demoReplay';
 import { HistoryTab } from './HistoryTab';
-import { agentPrice } from './privacy';
+import { agentPrice, maskPrices } from './privacy';
 import { StreamTab } from './StreamTab';
 import { TreeTab } from './TreeTab';
 import { useCloseWait } from './useCloseWait';
@@ -253,16 +253,16 @@ export function AgentPage() {
         {preview && <p className="ag-head-meta">
           {preview.closed_bar_count} 根已收盘{preview.forming_bar_open_time ? ' · 有实时未收盘棒' : ''}
           {preview.playbook_active ? ` · 我的交易系统：${preview.playbook_name || '已启用'}` : ' · 中性结构规则'}
-          {` · 本地知识库 ${preview.memory_entry_count} · 同周期案例 ${preview.matching_case_count}`}
+          {` · 本地知识库 ${preview.memory_entry_count} · 同品种案例 ${preview.matching_case_count}`}
         </p>}
       </header>
 
       <AgentToolbar value={tb} onChange={patchTb} symbols={symbols} countdown={wait.seconds} waiting={wait.waiting} submit={submit}
         running={running} busy={busy} zen={zen} onSubmit={onSubmit} onCancel={() => void onCancel()} onImport={() => setCsvOpen(true)} />
 
-      {error && <div className="ag-alert is-error" role="alert"><span>{error}</span><button type="button" className="ag-link" onClick={() => setError(null)}>关闭</button></div>}
+      {error && <div className="ag-alert is-error" role="alert"><span>{maskPrices(error, zen)}</span><button type="button" className="ag-link" onClick={() => setError(null)}>关闭</button></div>}
       {(notice || preview?.fetch_notice || entry?.error) && <div className="ag-alert" role="status">
-        <span>{entry?.error ? `本次分析：${entry.error}` : notice || preview?.fetch_notice}</span>
+        <span>{maskPrices(entry?.error ? `本次分析：${entry.error}` : notice || preview?.fetch_notice || '', zen)}</span>
         {notice && <button type="button" className="ag-link" onClick={() => setNotice(null)}>关闭</button>}
       </div>}
       {demo && <div className="ag-alert is-demo" role="status"><span>🎬 正在逐帧回放 {demo.detail.symbol} {demo.detail.interval} 的历史分析，追问已锁定。</span>
@@ -284,7 +284,7 @@ export function AgentPage() {
               data-testid={`agent-tab-${t.id}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
           </div>
           <div className="ag-panel" role="tabpanel" aria-labelledby={`ag-tab-${tab}`} tabIndex={-1}>
-            {tab === 'stream' && <StreamTab detail={shown} live={live} events={demo ? [] : entry?.events ?? []} zen={zen} demo={Boolean(demo)}
+            {tab === 'stream' && <StreamTab detail={shown} live={live} chatLive={demo ? null : entry?.chatLive ?? null} events={demo ? [] : entry?.events ?? []} zen={zen} demo={Boolean(demo)}
               canChat={Boolean(shown && shown.state === 'DONE' && !demo)} onSend={async (m) => { if (shown) await sendFollowup(shown.id, m); }} />}
             {tab === 'decision' && <DecisionTab detail={frame && !frame.showPlan ? null : shown} zen={zen} />}
             {tab === 'tree' && <TreeTab gates={trace.gates} strategy={trace.strategy} terminal={trace.terminal} shortCircuited={trace.short} zen={zen} />}

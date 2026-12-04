@@ -25,7 +25,7 @@ export function DebugTab({ detail, zen }: { detail: AgentRunDetail | null; zen: 
         <dl>
           <div><dt>我的交易系统</dt><dd>{ctx.playbook_active ? <>已激活 · {ctx.playbook_name || '未命名'}</> : '未启用（按中性结构规则运行）'}</dd></div>
           <div><dt>本地知识库</dt><dd>{ctx.knowledge_snippets.length ? `${ctx.knowledge_snippets.length} 条切片` : '未命中'}</dd></div>
-          <div><dt>同周期历史案例</dt><dd>{ctx.experience_cases.length ? `${ctx.experience_cases.length} 笔` : '未命中'}</dd></div>
+          <div><dt>同品种历史案例</dt><dd>{ctx.experience_cases.length ? `${ctx.experience_cases.length} 笔` : '未命中'}</dd></div>
         </dl>
         {ctx.playbook_focus_excerpt && <p className="ag-quote">{maskPrices(ctx.playbook_focus_excerpt, zen)}</p>}
         {ctx.knowledge_snippets.length > 0 && <ul className="ag-mount-list">{ctx.knowledge_snippets.map((k) => <li key={k.id}><b>{k.title}</b><span>{maskPrices(k.excerpt, zen)}</span></li>)}</ul>}

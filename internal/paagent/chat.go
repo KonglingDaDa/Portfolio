@@ -11,6 +11,16 @@ import (
 )
 
 func (e *Engine) Chat(ctx context.Context, id string, in c.AgentChatRequest) (c.AgentFollowupTurn, error) {
+	return e.ChatStream(ctx, id, in, nil, nil)
+}
+
+func (e *Engine) ChatStream(
+	ctx context.Context,
+	id string,
+	in c.AgentChatRequest,
+	onStart func() error,
+	onDelta func(kind c.AIStreamKind, delta string),
+) (c.AgentFollowupTurn, error) {
 	var out c.AgentFollowupTurn
 	ctx, finish, err := e.begin(ctx)
 	if err != nil {
@@ -80,10 +90,38 @@ func (e *Engine) Chat(ctx context.Context, id string, in c.AgentChatRequest) (c.
 		messages = append(messages, ai.StreamMessage{Role: "user", Content: turn.Question}, ai.StreamMessage{Role: "assistant", Content: turn.AnswerMD})
 	}
 	messages = append(messages, ai.StreamMessage{Role: "user", Content: ai.ScrubCurrency(message)})
+	if onStart != nil {
+		if err = onStart(); err != nil {
+			return out, err
+		}
+	}
 	zen := d.ZenRedacted || e.privacy(ctx)
-	result, err := ai.StreamChartCompletion(ctx, e.ledger, e.stateDir, messages, false, func(_ c.AIStreamKind, _ string) { zen = zen || e.privacy(ctx) })
+	var thinkGuard, contentGuard moneyStream
+	result, err := ai.StreamChartCompletion(ctx, e.ledger, e.stateDir, messages, false, func(kind c.AIStreamKind, delta string) {
+		zen = zen || e.privacy(ctx)
+		if onDelta == nil || delta == "" {
+			return
+		}
+		clean := ""
+		if kind == c.AIStreamKindThinking {
+			clean = thinkGuard.push(delta, false)
+		} else {
+			clean = contentGuard.push(delta, false)
+		}
+		if clean != "" {
+			onDelta(kind, clean)
+		}
+	})
 	if err != nil {
 		return out, err
+	}
+	if onDelta != nil {
+		if tail := thinkGuard.push("", true); tail != "" {
+			onDelta(c.AIStreamKindThinking, tail)
+		}
+		if tail := contentGuard.push("", true); tail != "" {
+			onDelta(c.AIStreamKindContent, tail)
+		}
 	}
 	zen = zen || e.privacy(ctx)
 	out = c.AgentFollowupTurn{ID: newID(), RunID: id, Turn: len(d.Followups) + 1, Question: ai.ScrubCurrency(message), Reasoning: ai.ScrubCurrency(result.Reasoning), AnswerMD: ai.ScrubCurrency(result.Content), ZenRedacted: zen, CreatedAt: time.Now().UTC()}

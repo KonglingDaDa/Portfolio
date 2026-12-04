@@ -137,13 +137,13 @@ func (e *Engine) mountPlaybook(ctx context.Context, workbook *string) (c.AgentMo
 	return mounted, text, nil
 }
 func (e *Engine) experience(ctx context.Context, symbol string, workbook *string) (c.List[c.AgentExperienceCase], error) {
-	var wb any
+	wb := ""
 	if workbook != nil {
-		wb = *workbook
+		wb = strings.TrimSpace(*workbook)
 	}
 	rows, err := e.ledger.QueryContext(ctx, `SELECT t.id,t.trading_day,t.symbol,t.direction,t.market_cycle,COALESCE(o.close_outcome,''),t.realized_r,t.setup_tags_json,t.mistake_tags_json
  FROM trades t LEFT JOIN trade_close_outcomes o ON o.trade_id=t.id
- WHERE t.closed_at IS NOT NULL AND (t.symbol=? OR (? IS NOT NULL AND t.workbook_id=?))
+ WHERE t.closed_at IS NOT NULL AND t.symbol=? AND (?='' OR t.workbook_id=?)
  ORDER BY t.closed_at DESC,t.id DESC LIMIT 5`, symbol, wb, wb)
 	if err != nil {
 		return nil, err

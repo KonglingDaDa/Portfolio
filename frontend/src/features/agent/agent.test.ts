@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentContextPreview, AgentTraceNode } from '../../contracts/types';
 import { answerSide, asPercent } from './agentLabels';
-import { cacheSeries, submitModel } from './agentModel';
-import { applyDelta, parseAgentEvent } from './agentStore';
+import { cacheSeries, entryDraftFrom, planDirection, planLevels, submitModel } from './agentModel';
+import { applyDelta, parseAgentEvent, reconcileLive } from './agentStore';
 import { clockSkewMs, countdownAnchor, formatCountdown, newBarClosed, secondsUntilBarCloses } from './barCloseWait';
 import { DX, ROW, layoutDecisionFlow } from './decisionFlowLayout';
 import { maskPrices, redactDeep } from './privacy';
@@ -76,9 +76,9 @@ describe('layoutDecisionFlow (binary tree coordinates)', () => {
     expect(layoutDecisionFlow([], [], null, false)).toMatchObject({ nodes: [], edges: [], steps: 0 });
   });
 
-  it('maps answers to sides and scores to percents', () => {
+  it('maps answers to sides and DTO 0..100 percentages without scaling 1 to 100', () => {
     expect([answerSide('是', true), answerSide('否', false), answerSide('中性', true), answerSide('等待', false)]).toEqual([1, -1, 0, -1]);
-    expect([asPercent(0.625), asPercent(72), asPercent(null), asPercent(140)]).toEqual([62.5, 72, null, 100]);
+    expect([asPercent(0), asPercent(1), asPercent(2), asPercent(99), asPercent(100), asPercent(null), asPercent(140)]).toEqual([0, 1, 2, 99, 100, null, 100]);
   });
 });
 
@@ -114,12 +114,46 @@ describe('agent model', () => {
     const t1 = parseAgentEvent('{"seq":5,"stage":"stage1","kind":"THINKING","delta":"x","state":"STAGE1_RUNNING"}');
     expect(t1 && applyDelta(empty, t1).stage1Thinking).toBe('x');
   });
+
+  it('retains carried Entry/SL/TP1/TP2 lines on NO_ORDER wait runs while blocking #entry prefill', () => {
+    const waitCarried = {
+      symbol: 'MES', interval: '5m', window_features: { supports: ['5490'], resistances: ['5530'] },
+      stage1: { support_levels: ['5495'], resistance_levels: ['5525'] },
+      stage2: {
+        gate_short_circuited: true,
+        decision: {
+          order_type: 'NO_ORDER', order_direction: 'LONG',
+          entry_price: '5500', stop_loss_price: '5495', take_profit_price: '5510', take_profit_price_2: '5515',
+          overlay_carried: true,
+        },
+      },
+    } as unknown as Parameters<typeof planLevels>[0];
+    expect(planLevels(waitCarried)).toEqual({
+      entry: '5500', stop: '5495', tp1: '5510', tp2: '5515', supports: ['5495'], resistances: ['5525'], carried: true,
+    });
+    expect(planDirection(waitCarried)).toBe('LONG');
+    expect(entryDraftFrom(waitCarried, false)).toBeNull();
+  });
+
+  it('reconciles GET snapshot and SSE replay without AAB duplication', () => {
+    const runningDetail = {
+      state: 'STAGE1_RUNNING', stage1_thinking: 'A', stage1_content: 'X', stage2_thinking: '', stage2_content: '',
+    } as unknown as Parameters<typeof reconcileLive>[0];
+    // Before SSE delivers its first event, GET snapshot is shown:
+    expect(reconcileLive(runningDetail, null, false).stage1Thinking).toBe('A');
+    // Once SSE replays from seq=1 ('A' + 'B' = 'AB'), stream buffer wins cleanly without concatenating 'A' + 'AB':
+    const replayed = { stage1Thinking: 'AB', stage1Content: 'XY', stage2Thinking: '', stage2Content: '' };
+    expect(reconcileLive(runningDetail, replayed, true).stage1Thinking).toBe('AB');
+    // Once terminal DONE lands, persisted authoritative text replaces live unconditionally:
+    const doneDetail = { ...runningDetail, state: 'DONE', stage1_thinking: 'AB', stage1_content: 'XY' } as unknown as Parameters<typeof reconcileLive>[0];
+    expect(reconcileLive(doneDetail, { ...replayed, stage1Thinking: 'AAB_CORRUPT' }, true).stage1Thinking).toBe('AB');
+  });
 });
 
 describe('privacy masking', () => {
-  it('masks prices in model text but keeps bar refs, R, percentages and small counts', () => {
-    expect(maskPrices('K3 收在 6012.25 上方，止损 6008，盈亏比 1.5R，胜率 62%，等 2 根', true))
-      .toBe('K3 收在 •••• 上方，止损 ••••，盈亏比 1.5R，胜率 62%，等 2 根');
+  it('masks all prices including 1-2 digit prices while keeping bar refs, R, percentages and unit counts', () => {
+    expect(maskPrices('K3 收在 6012.25 上方，低价股入场 95、止损 90、跌破 8，盈亏比 1.5R，胜率 62%，等 2 根', true))
+      .toBe('K3 收在 •••• 上方，低价股入场 ••••、止损 ••••、跌破 ••••，盈亏比 1.5R，胜率 62%，等 2 根');
     expect(maskPrices('6012.25', false)).toBe('6012.25');
   });
 

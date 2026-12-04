@@ -36,7 +36,7 @@
   - 修复原 `PA_Agent` 三处缺陷。摆动点排除首尾端点，回撤计算取最新确认枢轴（最小 `seq`）。拥挤度改用重叠均值、内包十字星占比与包络压缩比。
 - **动态挂载（零流派硬编码）**：
   - 内置提示词只定义中性结构字段与价格单调性约束。
-  - Stage 1 若返回 `wait` 则本地短路合成观望决策，并在前序挂单未击穿时保留延续画线。Stage 1 若返回 `proceed`，则检索本地 `memory_entries`（Top-6）与历史同周期平仓单（Top-5）连同 `TradingPlaybook` 注入 Stage 2。
+  - Stage 1 若返回 `wait` 则本地短路合成观望决策，并在紧邻前序挂单未击穿时保留延续画线。Stage 1 若返回 `proceed`，则检索本地 `memory_entries`（Top-6）与同品种已平仓单（Top-5）连同 `TradingPlaybook` 注入 Stage 2。
 - **增量坐标平移（`incremental.go`）**：
   - 同品种周期新收盘 `1..10` 根且包含上轮 `K1` 锚点时，触发增量对齐。程序把旧 JSON 中的棒区间与 `K(\d+)` 统一加 `N`，发起 4 消息增量续写。
 
@@ -53,5 +53,5 @@
 
 ## Migration Plan
 
-1. `db.Open` 在单事务内把 `v1..v3` 升级到 `SchemaVersion = 4` 并建立 `trade_close_outcomes`。存量交易默认空值，历史统计零变化。
+1. `db.Open` 在单事务内把 `v1..v3` 升级到 `SchemaVersion = 4` 并建立 `trade_close_outcomes`。存量交易默认空值且原始金额零变化。日志胜率统一对齐 `wins/(wins+losses)` 分母口径。
 2. `paagent.New` 独立创建 `state/pa_agent.db`，与主账本互不影响。

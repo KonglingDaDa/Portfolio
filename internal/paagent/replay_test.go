@@ -47,6 +47,31 @@ func TestWaitCarriesPriorPlanAndStopsAtInvalidation(t *testing.T) {
 	if crossed.Stage2.Decision.OverlayCarried || crossed.Stage2.Decision.EntryPrice != nil {
 		t.Fatal("invalidated plan carried")
 	}
+	// Run C: price recovers back into [175..185], but because Run B already invalidated the plan, Run A must NEVER resurrect!
+	lastTime := bars[len(bars)-1].OpenTime
+	bars = append(bars, c.KlineBar{OpenTime: lastTime + 300, Open: price("178"), High: price("184"), Low: price("176"), Close: price("181")})
+	f.provider.set(bars, nil)
+	recovered := f.finish(t, f.create(t, c.AgentDataSourcePublic, c.AgentSubmitModeFull).ID)
+	requireDone(t, recovered)
+	if recovered.Stage2.Decision.OverlayCarried || recovered.Stage2.Decision.EntryPrice != nil {
+		t.Fatal("previously invalidated plan resurrected on later recovery bar")
+	}
+	// Run D -> E: fresh valid plan on D, then 2 new bars where the middle bar breaches stop (169) and K1 recovers (181) -> must NOT carry!
+	wait.Store(false)
+	freshPlan := f.finish(t, f.create(t, c.AgentDataSourcePublic, c.AgentSubmitModeFull).ID)
+	requireDone(t, freshPlan)
+	wait.Store(true)
+	t0 := bars[len(bars)-1].OpenTime
+	bars = append(bars,
+		c.KlineBar{OpenTime: t0 + 300, Open: price("178"), High: price("182"), Low: price("169"), Close: price("175")},
+		c.KlineBar{OpenTime: t0 + 600, Open: price("176"), High: price("183"), Low: price("175"), Close: price("181")},
+	)
+	f.provider.set(bars, nil)
+	midBreach := f.finish(t, f.create(t, c.AgentDataSourcePublic, c.AgentSubmitModeFull).ID)
+	requireDone(t, midBreach)
+	if midBreach.Stage2.Decision.OverlayCarried || midBreach.Stage2.Decision.EntryPrice != nil {
+		t.Fatal("intermediate bar breach failed to invalidate overlay")
+	}
 }
 func TestReconnectAndDiskPrivacyIncludingFollowup(t *testing.T) {
 	f := newFixture(t, 70, func(w http.ResponseWriter, r *http.Request, req wireRequest) {
@@ -66,6 +91,26 @@ func TestReconnectAndDiskPrivacyIncludingFollowup(t *testing.T) {
 	}
 	if strings.Contains(followup.AnswerMD, "765432.10") {
 		t.Fatal("followup leaked currency")
+	}
+	// Verify SSE streaming follow-up chat delivers THINKING + CONTENT + TURN before completion and scrubs currency
+	sseChatReq, err := http.NewRequest("POST", f.server.URL+c.APIPrefix+"/agent/runs/"+d.ID+"/chat", strings.NewReader(`{"message":"继续分析 $765432.10"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseChatReq.Header.Set("Content-Type", "application/json")
+	sseChatReq.Header.Set("Accept", "text/event-stream")
+	sseChatRes, err := f.server.Client().Do(sseChatReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseChatRaw, err := io.ReadAll(sseChatRes.Body)
+	sseChatRes.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseChatBody := string(sseChatRaw)
+	if !strings.Contains(sseChatBody, `"kind":"CONTENT"`) || !strings.Contains(sseChatBody, `"kind":"TURN"`) || strings.Contains(sseChatBody, "765432.10") {
+		t.Fatalf("unexpected streaming chat body: %s", sseChatBody)
 	}
 	req, err := http.NewRequest("GET", f.server.URL+c.APIPrefix+"/agent/runs/"+d.ID+"/stream", nil)
 	if err != nil {
@@ -129,7 +174,7 @@ func TestReconnectAndDiskPrivacyIncludingFollowup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.Followups) != 1 || restored.Followups[0].ID != followup.ID {
+	if len(restored.Followups) != 2 || restored.Followups[0].ID != followup.ID {
 		t.Fatal("followup did not survive restart")
 	}
 	var journal string

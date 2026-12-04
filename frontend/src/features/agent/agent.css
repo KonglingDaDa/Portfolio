@@ -210,7 +210,8 @@ textarea.ag-input { resize: vertical; inline-size: 100%; font-family: var(--font
 .ag-particle { fill: var(--accent); }
 .ag-node rect { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.2; }
 .ag-node { cursor: pointer; outline: none; }
-.ag-node:focus-visible rect, .ag-node.is-picked rect { stroke: var(--focus); stroke-width: 2; }
+.ag-node-hit { display: block; inline-size: 100%; block-size: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; outline: none; }
+.ag-node:focus-within rect, .ag-node.is-picked rect { stroke: var(--focus); stroke-width: 2; }
 .ag-node.is-alt { opacity: .5; }
 .ag-node.is-alt rect { stroke-dasharray: 4 3; fill: transparent; }
 .ag-node.is-terminal rect { stroke-width: 1.8; }

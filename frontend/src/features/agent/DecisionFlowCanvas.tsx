@@ -70,7 +70,7 @@ export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, 
       </div>
       {empty ? <p className="ag-empty">完成一次两阶段分析后，这里会推演二元决策路径。</p> : <>
         <svg key={fit} className="ag-flow-svg" viewBox={`${x} ${y} ${w} ${h}`} preserveAspectRatio="xMidYMin meet" role="img"
-          aria-label={`二元决策流：${layout.nodes.filter((n) => n.kind === 'step').length} 个节点${terminal ? `，终点 ${terminal.label}` : ''}`}>
+          aria-label={`二元决策流：${layout.nodes.filter((n) => n.kind === 'step').length} 个节点${terminal ? `，终点 ${maskPrices(terminal.label, zen)}` : ''}`}>
           <defs>
             <marker id="ag-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M0 0 8 4 0 8z" className="ag-arrowhead" />
@@ -85,13 +85,15 @@ export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, 
             {e.taken && !reduced && <circle r="3.2" className="ag-particle"><animateMotion dur="1.6s" repeatCount="indefinite" path={e.d} /></circle>}
           </g>)}
           {layout.nodes.map((n) => nodeVisible(n) && <g key={n.id} className={`ag-node is-${n.kind}${n.kind === 'terminal' ? ` is-${n.answer}` : ''}${picked?.id === n.id ? ' is-picked' : ''}`}
-            transform={`translate(${n.x - NODE_W / 2} ${n.y - NODE_H / 2})`} tabIndex={n.kind === 'alt' ? -1 : 0} role="button"
-            aria-label={`${n.title}${n.answer ? `：${n.answer}` : ''}`} onClick={() => setPicked(n)}
-            onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setPicked(n); } }}>
+            transform={`translate(${n.x - NODE_W / 2} ${n.y - NODE_H / 2})`}>
             {n.kind === 'terminal' && !reduced && <rect className="ag-pulse" width={NODE_W} height={NODE_H} rx="14" />}
             <rect width={NODE_W} height={NODE_H} rx={n.kind === 'terminal' ? 14 : 9} />
             <text x={10} y={18} className="ag-node-title">{truncate(maskPrices(n.title, zen), 16)}</text>
-            <text x={10} y={35} className="ag-node-sub">{n.kind === 'alt' ? '未走分支' : n.kind === 'terminal' ? '终点裁决' : `${n.phase === 'GATE' ? '闸门' : '策略'} · ${n.answer}`}</text>
+            <text x={10} y={35} className="ag-node-sub">{nodeSubtitle(n)}</text>
+            <foreignObject x="0" y="0" width={NODE_W} height={NODE_H}>
+              <button type="button" className="ag-node-hit" tabIndex={n.kind === 'alt' ? -1 : 0}
+                aria-label={`${maskPrices(n.title, zen)}${n.answer ? `：${n.answer}` : ''}`} onClick={() => setPicked(n)} />
+            </foreignObject>
           </g>)}
         </svg>
         {picked && <div className="ag-flow-detail" role="status" data-testid="agent-flow-detail">
@@ -106,6 +108,12 @@ export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, 
       </>}
     </div>
   );
+}
+
+function nodeSubtitle(n: FlowNode): string {
+  if (n.kind === 'alt') return '未走分支';
+  if (n.kind === 'terminal') return '终点裁决';
+  return `${n.phase === 'GATE' ? '闸门' : '策略'} · ${n.answer}`;
 }
 
 function truncate(text: string, max: number) {

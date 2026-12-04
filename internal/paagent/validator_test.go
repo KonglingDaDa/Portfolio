@@ -61,8 +61,8 @@ func TestWaitOverlayBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := &c.AgentRunDetail{Stage2: p}
 	d := c.AgentRunDetail{Bars: c.List[c.AgentSnapshotBar]{{KlineBar: bar(1000, "100", "103", "99", "102")}}}
+	base := &c.AgentRunDetail{Stage2: p, Bars: c.List[c.AgentSnapshotBar]{{KlineBar: bar(1000, "100", "103", "99", "102")}}}
 	s := waitDecision(d, base)
 	if !s.GateShortCircuited || !s.Decision.OverlayCarried || s.Decision.OrderType != c.AgentOrderTypeNoOrder || s.Decision.EntryPrice.String() != "100" {
 		t.Fatalf("overlay not carried %+v", s)

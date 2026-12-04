@@ -34,22 +34,22 @@ export function cacheSeries(bars: readonly KlineBar[], ema: readonly EmaPoint[],
   return { bars: sorted, ema: [...ema], seq, forming: seq.some((s) => !s.closed) };
 }
 
-/** Plan and levels drawn on the canvas; stage 1 levels first, window features as a fallback. */
+/** Plan and levels drawn on the canvas; active orders and carried overlays both render Entry/SL/TP1/TP2 lines. */
 export function planLevels(detail: AgentRunDetail | null): AgentPlanLevels {
   if (!detail) return {};
   const decision = detail.stage2?.decision;
-  const trade = decision && decision.order_type !== 'NO_ORDER';
+  const hasLines = Boolean(decision && (decision.order_type !== 'NO_ORDER' || decision.overlay_carried));
   const supports = detail.stage1?.support_levels?.length ? detail.stage1.support_levels : detail.window_features.supports;
   const resistances = detail.stage1?.resistance_levels?.length ? detail.stage1.resistance_levels : detail.window_features.resistances;
   return {
-    ...(trade ? { entry: decision.entry_price, stop: decision.stop_loss_price, tp1: decision.take_profit_price, tp2: decision.take_profit_price_2 } : {}),
+    ...(hasLines && decision ? { entry: decision.entry_price, stop: decision.stop_loss_price, tp1: decision.take_profit_price, tp2: decision.take_profit_price_2 } : {}),
     supports, resistances, carried: Boolean(decision?.overlay_carried),
   };
 }
 
 export function planDirection(detail: AgentRunDetail | null): Direction | null {
   const decision = detail?.stage2?.decision;
-  return decision && decision.order_type !== 'NO_ORDER' ? decision.order_direction : null;
+  return decision && (decision.order_type !== 'NO_ORDER' || decision.overlay_carried) ? decision.order_direction : null;
 }
 
 export interface SubmitModel { mode: AgentSubmitMode; label: string; incremental: boolean; newBars: number }

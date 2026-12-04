@@ -226,21 +226,47 @@ func changedStage1Fields(a, b *c.AgentStage1Diagnosis) c.List[string] {
 }
 func waitDecision(d c.AgentRunDetail, base *c.AgentRunDetail) *c.AgentStage2Decision {
 	s := &c.AgentStage2Decision{GateShortCircuited: true, Decision: c.AgentDecisionPlan{OrderType: c.AgentOrderTypeNoOrder, Reasoning: "前置环境未放行，等待更多已收盘证据"}, Terminal: c.AgentTerminalVerdict{NodeID: "GATE_WAIT", Outcome: c.AgentTerminalOutcomeWait, Label: "前置环境未放行 · 观望等待"}}
-	if base == nil || base.Stage2 == nil || len(d.Bars) == 0 {
+	if base == nil || base.Stage2 == nil || len(base.Bars) == 0 || len(d.Bars) == 0 {
 		return s
 	}
 	p := base.Stage2.Decision
-	k := d.Bars[len(d.Bars)-1]
 	if p.OrderDirection == nil || p.EntryPrice == nil || p.StopLossPrice == nil || p.TakeProfitPrice == nil || p.TakeProfitPrice2 == nil {
 		return s
 	}
-	intact := false
-	if *p.OrderDirection == c.DirectionLong {
-		intact = k.Low.GreaterThan(p.StopLossPrice.Decimal) && k.High.LessThan(p.TakeProfitPrice.Decimal)
-	} else if *p.OrderDirection == c.DirectionShort {
-		intact = k.High.LessThan(p.StopLossPrice.Decimal) && k.Low.GreaterThan(p.TakeProfitPrice.Decimal)
+	baseCut := base.Bars[len(base.Bars)-1].OpenTime
+	latestCut := d.Bars[len(d.Bars)-1].OpenTime
+	if latestCut < baseCut {
+		return s
 	}
-	if intact {
+	anchorFound := false
+	checked := 0
+	intact := true
+	for _, k := range d.Bars {
+		if k.OpenTime == baseCut {
+			anchorFound = true
+			if latestCut > baseCut {
+				continue
+			}
+		} else if k.OpenTime < baseCut {
+			continue
+		}
+		checked++
+		if *p.OrderDirection == c.DirectionLong {
+			if !(k.Low.GreaterThan(p.StopLossPrice.Decimal) && k.High.LessThan(p.TakeProfitPrice.Decimal)) {
+				intact = false
+				break
+			}
+		} else if *p.OrderDirection == c.DirectionShort {
+			if !(k.High.LessThan(p.StopLossPrice.Decimal) && k.Low.GreaterThan(p.TakeProfitPrice.Decimal)) {
+				intact = false
+				break
+			}
+		} else {
+			intact = false
+			break
+		}
+	}
+	if anchorFound && checked > 0 && intact {
 		s.Decision.EntryPrice = p.EntryPrice
 		s.Decision.StopLossPrice = p.StopLossPrice
 		s.Decision.TakeProfitPrice = p.TakeProfitPrice

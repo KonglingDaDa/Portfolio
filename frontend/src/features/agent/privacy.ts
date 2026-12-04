@@ -5,15 +5,14 @@ import { MASK } from '../../components/charts/klineReplayModel';
  * prices, so in zen mode every number token that may be a price is masked. Kept visible: bar references
  * (K3, #5, TP1), percentages (62.5%), R multiples (1.5R) and small integers (3 根, 2 次).
  */
-const NUMBER = /(?<![\w.])\d[\d,]*(?:\.\d+)?/g;
+const NUMBER = /(?<![\w.#])\d[\d,]*(?:\.\d+)?/g;
+const SAFE_UNIT = /^(?:%|％|[Rr](?![A-Za-z])|\s*(?:根|步|次|笔|轮|单|条|个|秒|分|分钟|小时|天|页))/;
 
 export function maskPrices(text: string, zen: boolean): string {
   if (!zen || !text) return text;
   return text.replace(NUMBER, (token: string, offset: number, whole: string) => {
-    const after = whole.slice(offset + token.length).replace(/^\s/, '');
-    if (/^(?:%|[Rr](?![A-Za-z]))/.test(after)) return token;
-    const plain = token.replace(/,/g, '');
-    if (!plain.includes('.') && plain.length < 3) return token;
+    const after = whole.slice(offset + token.length);
+    if (SAFE_UNIT.test(after)) return token;
     return MASK;
   });
 }

@@ -121,11 +121,64 @@ func (e *Engine) RegisterRoutes(mux *http.ServeMux) {
 		if err := c.DecodeJSON(w, r, &input, 1<<20); err != nil {
 			return invalid("无效追问请求：" + err.Error())
 		}
-		out, err := e.Chat(r.Context(), r.PathValue("id"), input)
-		if err == nil {
-			c.WriteJSON(w, 200, out)
+		if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			out, err := e.Chat(r.Context(), r.PathValue("id"), input)
+			if err == nil {
+				c.WriteJSON(w, 200, out)
+			}
+			return err
 		}
-		return err
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			return fmt.Errorf("streaming unavailable")
+		}
+		controller := http.NewResponseController(w)
+		started := false
+		writeFrame := func(frame any) error {
+			raw, err := scrubJSON(frame)
+			if err != nil {
+				return err
+			}
+			if deadlineErr := controller.SetWriteDeadline(time.Now().Add(10 * time.Second)); deadlineErr != nil && !errors.Is(deadlineErr, http.ErrNotSupported) {
+				return deadlineErr
+			}
+			if _, err = fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
+				return err
+			}
+			flusher.Flush()
+			return nil
+		}
+		out, err := e.ChatStream(r.Context(), r.PathValue("id"), input, func() error {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache, no-store")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(200)
+			flusher.Flush()
+			started = true
+			return nil
+		}, func(kind c.AIStreamKind, delta string) {
+			_ = writeFrame(struct {
+				Kind  c.AIStreamKind `json:"kind"`
+				Delta string         `json:"delta"`
+			}{kind, delta})
+		})
+		if err != nil {
+			if !started {
+				return err
+			}
+			_ = writeFrame(struct {
+				Kind  string `json:"kind"`
+				Error string `json:"error"`
+			}{"ERROR", contextualError("追问", err)})
+			return nil
+		}
+		_ = writeFrame(struct {
+			Kind string              `json:"kind"`
+			Turn c.AgentFollowupTurn `json:"turn"`
+		}{"TURN", out})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		flusher.Flush()
+		return nil
 	})
 	register("GET "+prefix+"/runs/{id}/stream", e.stream)
 }

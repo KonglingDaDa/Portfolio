@@ -186,7 +186,7 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('#page-title')).toHaveText('盘面 Agent');
       await expect(page.locator('.ag-head-meta')).toContainText('我的交易系统：多周期顺势系统');
       await expect(page.locator('.ag-head-meta')).toContainText('本地知识库 1');
-      await expect(page.locator('.ag-head-meta')).toContainText('同周期案例 3');
+      await expect(page.locator('.ag-head-meta')).toContainText('同品种案例 3');
 
       // Refresh market data from mockYahoo (35 closed 5m bars)
       await ui.submit(page.getByTestId('agent-refresh-btn'), '/marketdata/fetch', 'POST');
@@ -241,6 +241,11 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('.ag-stream-state')).toContainText('增量 +2 根');
       await expect(page.locator('.ag-stream-state')).toContainText('阶段二已本地短路');
       assert.equal(ai.upstreamRequests.length - llmCountBefore, 1, 'Stage-1 wait must short-circuit without calling Stage-2 LLM');
+      // Verify carried overlay levels & badge on DecisionTab (while #entry prefill stays absent on NO_ORDER)
+      await page.getByTestId('agent-tab-decision').click();
+      await expect(page.locator('.ag-decision')).toContainText('延续上轮挂单');
+      await expect(page.locator('.ag-prices')).not.toContainText('—');
+      await expect(page.getByTestId('agent-prefill-entry')).toHaveCount(0);
 
       // Switch to HistoryTab, run frame-by-frame Demo Replay on first trade-plan run, then load it & prefill #entry
       await page.getByTestId('agent-tab-history').click();
@@ -254,8 +259,14 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await page.getByRole('button', { name: '载入查看' }).last().click();
       await expect(page.getByTestId('agent-prefill-entry')).toBeVisible();
 
-      // Test Zen Mode masks prices ('••••') and strips price numbers from #entry prefill handoff
+      // Test Zen Mode unmounts follow-up draft textarea, masks prices ('••••'), and strips price numbers from #entry prefill handoff
+      await page.getByTestId('agent-tab-stream').click();
+      await page.getByTestId('agent-chat-input').fill('未发送草稿金额 999123.45');
       await ui.setZen(true);
+      await expect(page.getByTestId('agent-chat-input')).toHaveCount(0);
+      await expect(page.getByTestId('agent-chat-zen-lock')).toBeVisible();
+      await ui.noAmountsInDOM(['999123.45']);
+      await page.getByTestId('agent-tab-decision').click();
       await expect(page.locator('.ag-prices')).toContainText('••••');
       await page.getByTestId('agent-prefill-entry').click();
       await expect(page.locator('#page-title')).toHaveText('交易录入');

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { agentRunStreamURL, api } from '../../contracts/api';
+import { agentRunChatURL, agentRunStreamURL, api } from '../../contracts/api';
 import type { AgentCreateRunRequest, AgentFollowupTurn, AgentRunDetail, AgentRunState, AgentStreamEvent, AgentStreamEventKind } from '../../contracts/types';
 import { errorText } from '../statistics/shared/hooks';
 import { isRunning } from './agentLabels';
@@ -13,10 +13,12 @@ import { isRunning } from './agentLabels';
  */
 
 export interface LiveText { stage1Thinking: string; stage1Content: string; stage2Thinking: string; stage2Content: string }
+export interface ChatLive { question: string; reasoning: string; answer: string }
 export interface AgentRunEntry {
   id: string;
   detail: AgentRunDetail | null;
   live: LiveText;
+  chatLive: ChatLive | null;
   state: AgentRunState | null;
   streaming: boolean;
   error: string | null;
@@ -24,7 +26,7 @@ export interface AgentRunEntry {
   events: readonly { seq: number; kind: AgentStreamEventKind; text: string }[];
 }
 
-interface Conn { controller: AbortController; lastSeq: number; failures: number; timer: number | null }
+interface Conn { controller: AbortController; lastSeq: number; live: LiveText; failures: number; timer: number | null }
 
 const EMPTY_LIVE: LiveText = { stage1Thinking: '', stage1Content: '', stage2Thinking: '', stage2Content: '' };
 const entries = new Map<string, AgentRunEntry>();
@@ -48,7 +50,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 function put(id: string, patch: Partial<AgentRunEntry>, soon = false) {
-  const prev = entries.get(id) ?? { id, detail: null, live: EMPTY_LIVE, state: null, streaming: false, error: null, events: [] };
+  const prev = entries.get(id) ?? { id, detail: null, live: EMPTY_LIVE, chatLive: null, state: null, streaming: false, error: null, events: [] };
   entries.set(id, { ...prev, ...patch });
   if (soon) notifySoon(); else notify();
 }
@@ -85,25 +87,38 @@ export function applyDelta(live: LiveText, event: AgentStreamEvent): LiveText {
   return { ...live, [key]: live[key] + event.delta };
 }
 
+/**
+ * Reconciles GET snapshot text with event-replayed stream text without ever concatenating them:
+ * - Terminal runs always use the persisted authoritative text.
+ * - Active runs use the deduplicated event stream (`conn.live`) once any SSE frame has arrived, falling back to
+ *   the GET snapshot only before the SSE stream delivers its first replayed frame.
+ */
+export function reconcileLive(detail: AgentRunDetail, streamLive: LiveText | null, hasStreamEvents: boolean): LiveText {
+  const authoritative: LiveText = {
+    stage1Thinking: detail.stage1_thinking,
+    stage1Content: detail.stage1_content,
+    stage2Thinking: detail.stage2_thinking,
+    stage2Content: detail.stage2_content,
+  };
+  if (!isRunning(detail.state)) return authoritative;
+  if (hasStreamEvents && streamLive) return streamLive;
+  return authoritative;
+}
+
 async function refresh(id: string) {
   try {
     const detail = await api.getAgentRun(id);
-    const entry = entries.get(id);
-    // Server text is authoritative once a stage lands; keep the live buffer only while it is longer (still streaming).
-    const live = entry?.live ?? EMPTY_LIVE;
+    const conn = conns.get(id);
+    const live = reconcileLive(detail, conn?.live ?? null, Boolean(conn && conn.lastSeq >= 0));
     put(id, {
       detail, state: detail.state, error: detail.state === 'ERROR' ? detail.error_message || '分析失败' : null,
-      live: {
-        stage1Thinking: longer(detail.stage1_thinking, live.stage1Thinking), stage1Content: longer(detail.stage1_content, live.stage1Content),
-        stage2Thinking: longer(detail.stage2_thinking, live.stage2Thinking), stage2Content: longer(detail.stage2_content, live.stage2Content),
-      },
+      live,
     });
     if (!isRunning(detail.state)) closeStream(id);
   } catch (error) {
     put(id, { error: `读取运行记录失败：${errorText(error)}` });
   }
 }
-const longer = (a: string, b: string) => (b.length > a.length ? b : a);
 
 const RETRY_BASE_MS = 600, RETRY_MAX_MS = 8000, GIVE_UP = 8;
 
@@ -111,6 +126,14 @@ function sameOriginStreamURL(id: string): string {
   const url = new URL(agentRunStreamURL(id), window.location.origin);
   if (url.origin !== window.location.origin || !url.pathname.endsWith(`/agent/runs/${encodeURIComponent(id)}/stream`)) {
     throw new Error(`拒绝非同源的盘面 Agent 实时流地址：${url.origin}${url.pathname}`);
+  }
+  return url.href;
+}
+
+function sameOriginChatURL(id: string): string {
+  const url = new URL(agentRunChatURL(id), window.location.origin);
+  if (url.origin !== window.location.origin || !url.pathname.endsWith(`/agent/runs/${encodeURIComponent(id)}/chat`)) {
+    throw new Error(`拒绝非同源的盘面 Agent 追问地址：${url.origin}${url.pathname}`);
   }
   return url.href;
 }
@@ -123,11 +146,11 @@ function dispatch(id: string, conn: Conn, name: string, data: string): boolean {
   if (!event || event.seq <= conn.lastSeq) return true;
   conn.lastSeq = event.seq;
   conn.failures = 0;
+  conn.live = applyDelta(conn.live, event);
   const entry = entries.get(id);
-  const live = applyDelta(entry?.live ?? EMPTY_LIVE, event);
   const line = EVENT_TEXT[event.kind] ?? (event.kind === 'STAGE' && event.delta ? event.delta : null);
   const events = line ? [...(entry?.events ?? []), { seq: event.seq, kind: event.kind, text: event.kind === 'ERROR' && event.delta ? `${line}：${event.delta}` : line }].slice(-30) : entry?.events ?? [];
-  put(id, { live, state: event.state, events, streaming: true, ...(event.kind === 'ERROR' ? { error: event.delta || '分析失败' } : {}) }, !line);
+  put(id, { live: conn.live, state: event.state, events, streaming: true, ...(event.kind === 'ERROR' ? { error: event.delta || '分析失败' } : {}) }, !line);
   // Terminal by kind or by state (DONE / ERROR / CANCELLED): stop reading and pull the persisted detail once.
   const terminal = event.kind === 'DONE' || event.kind === 'ERROR' || !isRunning(event.state);
   if (terminal || BOUNDARY.has(event.kind)) void refresh(id);
@@ -190,7 +213,7 @@ function retry(id: string, conn: Conn, why: string) {
 
 function openStream(id: string) {
   if (conns.has(id)) return;
-  const conn: Conn = { controller: new AbortController(), lastSeq: -1, failures: 0, timer: null };
+  const conn: Conn = { controller: new AbortController(), lastSeq: -1, live: EMPTY_LIVE, failures: 0, timer: null };
   conns.set(id, conn);
   put(id, { streaming: true });
   run(id, conn);
@@ -223,16 +246,73 @@ export async function startRun(input: AgentCreateRunRequest): Promise<string> {
 
 export async function cancelRun(id: string): Promise<void> {
   await api.cancelAgentRun(id);
-  closeStream(id);
   await refresh(id);
+  closeStream(id);
 }
 
-/** Follow-up question; the answer is appended to the run's followups. */
+/** Follow-up question; streams THINKING/CONTENT chunks in real time and appends the persisted turn on completion. */
 export async function sendFollowup(id: string, message: string): Promise<AgentFollowupTurn> {
-  const turn = await api.sendAgentChat(id, { message });
-  const entry = entries.get(id);
-  if (entry?.detail) put(id, { detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== turn.id), turn] } });
-  return turn;
+  let reasoning = '', answer = '';
+  put(id, { chatLive: { question: message, reasoning: '', answer: '' } });
+  try {
+    const response = await fetch(sameOriginChatURL(id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
+      body: JSON.stringify({ message }),
+    });
+    const ct = response.headers.get('Content-Type') ?? '';
+    if (!response.ok) {
+      const payload = ct.includes('application/json') ? await response.json().catch(() => null) as { error?: { message?: string } } | null : null;
+      throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    }
+    if (!ct.includes('text/event-stream') || !response.body) {
+      const turn = await response.json() as AgentFollowupTurn;
+      const entry = entries.get(id);
+      if (entry?.detail) put(id, { chatLive: null, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== turn.id), turn] } });
+      else put(id, { chatLive: null });
+      return turn;
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    let finalTurn: AgentFollowupTurn | null = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split(/\r\n|\r|\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const raw = line.slice(5).trimStart();
+        if (!raw || raw === '[DONE]') continue;
+        const frame = JSON.parse(raw) as { kind?: string; delta?: string; turn?: AgentFollowupTurn; error?: string };
+        if (frame.kind === 'THINKING' && frame.delta) {
+          reasoning += frame.delta;
+          put(id, { chatLive: { question: message, reasoning, answer } }, true);
+        } else if (frame.kind === 'CONTENT' && frame.delta) {
+          answer += frame.delta;
+          put(id, { chatLive: { question: message, reasoning, answer } }, true);
+        } else if (frame.kind === 'TURN' && frame.turn) {
+          finalTurn = frame.turn;
+        } else if (frame.kind === 'ERROR') {
+          throw new Error(frame.error || '追问失败');
+        }
+      }
+    }
+    if (!finalTurn) {
+      await refresh(id);
+      const latest = entries.get(id)?.detail?.followups.at(-1);
+      if (!latest) throw new Error('追问未返回持久化记录');
+      finalTurn = latest;
+    }
+    const entry = entries.get(id);
+    if (entry?.detail) put(id, { chatLive: null, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== finalTurn.id), finalTurn] } });
+    else put(id, { chatLive: null });
+    return finalTurn;
+  } catch (error) {
+    put(id, { chatLive: null });
+    throw error;
+  }
 }
 
 export function forgetRun(id: string) {

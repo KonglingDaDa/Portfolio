@@ -40,9 +40,8 @@ export function answerSide(answer: AgentTraceAnswer, passed: boolean): -1 | 0 | 
   return passed ? 1 : -1;
 }
 
-/** Percent 0..100 from a model score given either as 0..1 or 0..100; null stays null. */
+/** Percent 0..100 directly from the DTO percentage field; null stays null. */
 export function asPercent(value: number | null | undefined): number | null {
   if (value == null || !Number.isFinite(value)) return null;
-  const pct = value <= 1 && value >= 0 ? value * 100 : value;
-  return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
+  return Math.max(0, Math.min(100, Math.round(value * 10) / 10));
 }
