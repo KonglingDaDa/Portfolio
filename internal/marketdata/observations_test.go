@@ -104,16 +104,24 @@ func TestFeedObservationProjectionAndLatestBarsCutoff(t *testing.T) {
 	e := testEngine(t)
 	const fetched = int64(10000)
 	bars := []c.KlineBar{bar(1200, "1", "2", "1", "2"), bar(1500, "2", "3", "1", "3"), bar(1800, "3", "4", "1", "4"), bar(2100, "4", "5", "1", "5")}
-	for _, tc := range []struct {
+	// Saturday 2026-05-30 16:00 UTC (closed weekend) vs Thursday 2026-05-28 15:00 UTC+ (active Globex/RTH)
+	const activeBase = int64(1779980400)
+	const weekendFetched = int64(1780156800)
+	for idx, tc := range []struct {
+		fetchedAt    int64
 		lag          int64
 		closedMarket bool
-	}{{0, false}, {59, false}, {60, false}, {119, false}, {120, false}, {602, false}, {3600, true}} {
-		asOf := fetched - tc.lag
-		o := &feedObservation{asOf: asOf, fetchedAt: fetched}
+	}{
+		{activeBase, 0, false}, {activeBase + 5000, 59, false}, {activeBase + 10000, 60, false}, {activeBase + 15000, 119, false},
+		{activeBase + 20000, 120, false}, {activeBase + 25000, 602, false}, {activeBase + 30000, 3600, false}, {weekendFetched, 3600, true},
+	} {
+		_ = idx
+		asOf := tc.fetchedAt - tc.lag
+		o := &feedObservation{asOf: asOf, fetchedAt: tc.fetchedAt}
 		if _, err := e.storeBars(ctx, "MES", "5m", bars, c.KlineSourcePublic, true, o); err != nil {
 			t.Fatal(err)
 		}
-		for _, now := range []int64{fetched, fetched + 421} {
+		for _, now := range []int64{tc.fetchedAt, tc.fetchedAt + 421} {
 			covered, lag, delayed, err := e.FeedObservation(ctx, "mesz6", "5m", now)
 			// Covered cutoff must stay anchored at asOf and NEVER advance when no new fetch succeeded.
 			if err != nil || covered != asOf {
@@ -125,7 +133,7 @@ func TestFeedObservationProjectionAndLatestBarsCutoff(t *testing.T) {
 				}
 				continue
 			}
-			unfetched := now - fetched
+			unfetched := now - tc.fetchedAt
 			wantLag := now - asOf
 			if tc.lag < 60 && unfetched < 600 {
 				wantLag = 0
@@ -134,6 +142,18 @@ func TestFeedObservationProjectionAndLatestBarsCutoff(t *testing.T) {
 				t.Fatalf("stored lag=%d now=%d: lag=%d wantLag=%d delayed=%t", tc.lag, now, lag, wantLag, delayed)
 			}
 		}
+	}
+	// R2 P1-1: A historical sub-range store ending before the cached tail (2100) must NOT overwrite feed_as_of.
+	tailAsOf := weekendFetched + 35
+	if _, err := e.storeBars(ctx, "MES", "5m", []c.KlineBar{bar(2100, "4", "5", "1", "5")}, c.KlineSourcePublic, true, &feedObservation{asOf: tailAsOf, fetchedAt: weekendFetched + 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.storeBars(ctx, "MES", "5m", []c.KlineBar{bar(900, "1", "2", "1", "2")}, c.KlineSourcePublic, true, &feedObservation{asOf: tailAsOf + 900, fetchedAt: weekendFetched + 200}); err != nil {
+		t.Fatal(err)
+	}
+	covered, _, _, err := e.FeedObservation(ctx, "MES", "5m", tailAsOf+1200)
+	if err != nil || covered != tailAsOf {
+		t.Fatalf("historical sub-range advanced tail coverage: covered=%d want=%d err=%v", covered, tailAsOf, err)
 	}
 	series, err := e.LatestBarsBefore(ctx, "MES", "5m", 1800, 2)
 	if err != nil || len(series.Bars) != 2 || series.Bars[0].OpenTime != 1500 || series.Bars[1].OpenTime != 1800 {

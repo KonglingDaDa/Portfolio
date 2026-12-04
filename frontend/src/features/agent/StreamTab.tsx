@@ -102,7 +102,7 @@ export function StreamTab({ detail, card, live, chatLive, events, zen, demo, can
           <p className="ag-turn-q"><b>追问 {turn.turn}</b>{maskPrices(turn.question, zen)}
             {turn.refreshed_snapshot && <span className="ag-tag is-fresh" data-testid="agent-turn-refreshed">已结合最新盘面 (+{turn.new_closed_bars} 根)</span>}</p>
           {turn.reasoning && <details><summary>思考过程</summary><pre>{maskPrices(turn.reasoning, zen)}</pre></details>}
-          <div className="ag-turn-a"><KRefText text={turn.answer_md} zen={zen} onFocus={onFocus} /></div>
+          <div className="ag-turn-a"><KRefText text={turn.answer_md} zen={zen} onFocus={turn.refreshed_snapshot && turn.new_closed_bars > 0 ? null : onFocus} /></div>
         </section>)}
         {chatLive && <section className="ag-turn is-streaming" data-testid="agent-chat-live">
           <p className="ag-turn-q"><b>追问 {(detail?.followups.length ?? 0) + 1} · 生成中</b>{maskPrices(chatLive.question, zen)}</p>
@@ -117,10 +117,10 @@ export function StreamTab({ detail, card, live, chatLive, events, zen, demo, can
       ) : (
         <form className="ag-chat" onSubmit={submit}>
           {demo && <p className="ag-chat-lock"><Lock size={13} aria-hidden="true" />回放模式已锁定追问</p>}
-          {canChat && !demo && <div className="ag-quick" role="group" aria-label="快捷追问">
+          {canChat && !demo && <fieldset className="ag-quick" aria-label="快捷追问">
             {QUICK_QUESTIONS.map((q) => <button key={q} type="button" className="ag-chip" disabled={chatSending}
               onClick={() => setMessage(q)} data-testid="agent-quick-question">{q}</button>)}
-          </div>}
+          </fieldset>}
           <textarea className="ag-input" rows={2} value={message} onChange={(e) => setMessage(e.target.value)} disabled={demo || !canChat || chatSending}
             aria-label="追问内容"
             placeholder={canChat ? '基于本次快照追问，例如：如果 K1 收在 EMA20 下方，计划怎么调整？（Ctrl/⌘ + Enter 发送）' : '分析完成后可连续追问'} data-testid="agent-chat-input"

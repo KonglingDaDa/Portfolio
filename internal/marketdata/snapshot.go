@@ -46,7 +46,8 @@ func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.
 	if err = checkInterval(interval); err != nil {
 		return 0, 0, false, err
 	}
-	symbol, _, err = e.normalize(ctx, symbol)
+	var futures bool
+	symbol, futures, err = e.normalize(ctx, symbol)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -59,10 +60,10 @@ func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.
 		return nowUnix, 0, false, nil
 	}
 	coveredUnix = min(nowUnix, feedAsOf)
-	// If at fetch time the upstream market clock was already >45m behind fetchedAt, the session was closed
-	// (weekend / holiday), not streaming on an active exchange delay.
+	// Suppress delay only when the exchange session is genuinely closed at nowUnix (weekend / daily break / off-hours);
+	// during active trading hours, a >45m lag is a real upstream stall and must remain visible.
 	const maxActiveFeedLagSec = 45 * 60
-	if storedLag > maxActiveFeedLagSec {
+	if storedLag > maxActiveFeedLagSec && isClosedMarketBucket(nowUnix, futures) {
 		return coveredUnix, 0, false, nil
 	}
 	unfetchedAge := max(0, nowUnix-fetchedAt)

@@ -373,7 +373,11 @@ func (e *Engine) fetchWindow(ctx context.Context, symbol, ps string, i c.KlineIn
 		out.Notice = "未取得 K 线；" + publicHint
 		return out, nil
 	}
-	counts, err := e.storeBars(ctx, symbol, i, filtered, c.KlineSourcePublic, true, &feedObservation{asOf: feedAsOf, fetchedAt: fetchedAt})
+	cappedAsOf := feedAsOf
+	if cappedAsOf > 0 {
+		cappedAsOf = min(cappedAsOf, to.Unix())
+	}
+	counts, err := e.storeBars(ctx, symbol, i, filtered, c.KlineSourcePublic, true, &feedObservation{asOf: cappedAsOf, fetchedAt: fetchedAt})
 	if err != nil {
 		return out, err
 	}

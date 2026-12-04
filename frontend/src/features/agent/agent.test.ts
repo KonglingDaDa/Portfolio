@@ -288,8 +288,8 @@ describe('forceStage2 state flow', () => {
     const maskedBasis = splitBarRefs(maskPrices('K1 收于 6012.25', true));
     expect(maskedBasis.map((p) => p.text).join('')).not.toContain('6012');
     expect(maskedBasis[0]).toMatchObject({ kind: 'ref', text: 'K1', focus: { fromSeq: 1, toSeq: 1 } });
-    // P1-4: refreshed / post-snapshot bar qualifiers stay plain text and never bind to original snapshot K1.
-    const chatParts = splitBarRefs('原始锚点 K1 有效；刷新 K1、最新 **K1** 与 R+1 已跌破');
+    // P1-4 & R2 P2-2: refreshed / post-snapshot clauses ("刷新后的 K1", "最新收盘 K1", "刷新 K1、K2", "R+1") stay plain text.
+    const chatParts = splitBarRefs('原始锚点 K1 有效。刷新后的 K1、最新收盘 K1、刷新 K1、K2 与 R+1 已跌破');
     expect(chatParts.filter((p) => p.kind === 'ref')).toEqual([{ kind: 'ref', text: 'K1', focus: { fromSeq: 1, toSeq: 1, label: 'K1' } }]);
     const base = { stage1Thinking: 'A', stage1Content: 'B', stage2Thinking: '', stage2Content: '' };
     expect(overlayLive(base, { stage1Thinking: '', stage1Content: '', stage2Thinking: 'X', stage2Content: '' }))

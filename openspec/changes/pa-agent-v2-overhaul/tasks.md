@@ -16,4 +16,4 @@
 ## 4. Group 4: E2E Regression, Independent HardReview, and Live 8791 Rollout
 
 - [x] 4.1 Update `frontend/e2e/helpers/mock-ai.ts` and `frontend/e2e/pa-agent-and-close-outcome.spec.ts` for the v2 prompt format, force-Stage-2 flow, K-bar chart focus, HTF resonance, and unified workbench, and pass `./scripts/verify.sh` + `./scripts/verify-e2e.sh`
-- [ ] 4.2 Run fresh `HardReview · GPT-6 Astra` independent review, resolve any P0/P1 findings, rebuild & restart `portfolio-web.service` on `127.0.0.1:8791`, and verify live clean `ES/MES` cache & workbench
+- [x] 4.2 Run fresh `HardReview · GPT-6 Astra` independent review, resolve any P0/P1 findings, rebuild & restart `portfolio-web.service` on `127.0.0.1:8791`, and verify live clean `ES/MES` cache & workbench

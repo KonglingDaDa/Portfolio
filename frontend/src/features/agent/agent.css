@@ -324,7 +324,7 @@ textarea.ag-input { resize: vertical; inline-size: 100%; font-family: var(--font
 .ag-btn.is-force:hover:not(:disabled) { border-color: var(--warning); background: color-mix(in oklab, var(--warning) 18%, var(--surface)); }
 .ag-turn-a { font-size: .8rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-tag.is-fresh { margin-inline-start: .5rem; color: var(--accent); background: color-mix(in oklab, var(--accent) 11%, transparent); }
-.ag-quick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .3rem; }
+.ag-quick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .3rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 .ag-chip {
   padding: .2rem .6rem; border: 1px solid var(--border); border-radius: 999px; font-size: .74rem; color: var(--muted); background: var(--sunken);
   transition: border-color 120ms ease, color 120ms ease;

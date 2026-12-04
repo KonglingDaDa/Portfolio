@@ -9,8 +9,8 @@ export interface BarFocus { fromSeq: number; toSeq: number; label: string }
 export type BarRefPart = { kind: 'text'; text: string } | { kind: 'ref'; text: string; focus: BarFocus };
 
 const BAR_REF = /\bK(\d+)(?:\s*[-–~至到]\s*K?(\d+))?\b/g;
-/** Prefixes indicating a post-snapshot / refreshed bar rather than the frozen analysis snapshot's K1..Kn. */
-const REFRESH_QUALIFIER = /(?:[+]|R\+|(?:刷新后?|最新|新增?|新收)\s*(?:\*\*)?)$/i;
+/** Clause-level prefixes indicating post-snapshot / refreshed bars rather than the frozen snapshot's K1..Kn. */
+const REFRESH_QUALIFIER = /(?:[+]|R\+|(?:刷新|最新|新增?|新收)[^。！？；;.!?\n]{0,16})$/i;
 const MAX_SEQ = 2000;
 
 /** Canonical label for a focus: "K7" or "K5–K1". */

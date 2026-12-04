@@ -325,16 +325,26 @@ func (e *Engine) storeBars(ctx context.Context, symbol string, interval c.KlineI
 			out.inserted++
 		}
 	}
-	if observation != nil {
-		lag := int64(0)
-		if observation.asOf > 0 {
-			lag = max(0, observation.fetchedAt-observation.asOf)
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO kline_series_meta(symbol,interval,feed_as_of,delayed_sec,fetched_at) VALUES(?,?,?,?,?)
- ON CONFLICT(symbol,interval) DO UPDATE SET feed_as_of=excluded.feed_as_of,delayed_sec=excluded.delayed_sec,fetched_at=excluded.fetched_at
- WHERE excluded.fetched_at >= kline_series_meta.fetched_at`, symbol, interval, observation.asOf, lag, observation.fetchedAt)
-		if err != nil {
+	if observation != nil && len(bars) > 0 {
+		var maxCachedOpen sql.NullInt64
+		if err := tx.QueryRowContext(ctx, "SELECT max(open_time) FROM kline_bars WHERE symbol=? AND interval=?", symbol, interval).Scan(&maxCachedOpen); err != nil {
 			return out, err
+		}
+		// Historical sub-range fetches that end strictly before the cached series tail did not refresh
+		// the tail bucket and must never advance feed_as_of past it.
+		coversTail := !maxCachedOpen.Valid || bars[len(bars)-1].OpenTime >= maxCachedOpen.Int64
+		if coversTail {
+			lag := int64(0)
+			if observation.asOf > 0 {
+				lag = max(0, observation.fetchedAt-observation.asOf)
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO kline_series_meta(symbol,interval,feed_as_of,delayed_sec,fetched_at) VALUES(?,?,?,?,?)
+ ON CONFLICT(symbol,interval) DO UPDATE SET feed_as_of=excluded.feed_as_of,delayed_sec=excluded.delayed_sec,fetched_at=excluded.fetched_at
+ WHERE excluded.fetched_at >= kline_series_meta.fetched_at AND (excluded.feed_as_of = 0 OR excluded.feed_as_of >= kline_series_meta.feed_as_of)`,
+				symbol, interval, observation.asOf, lag, observation.fetchedAt)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
 	return out, tx.Commit()

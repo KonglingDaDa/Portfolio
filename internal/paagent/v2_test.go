@@ -82,6 +82,58 @@ func TestPublicFeedClockSeparatesFormingBar(t *testing.T) {
 	if len(offlineCheck.Bars) != 1 || offlineCheck.FormingBar == nil || offlineCheck.FormingBar.OpenTime != bucket {
 		t.Fatalf("partial cached bar promoted during outage: bars=%+v forming=%+v", offlineCheck.Bars, offlineCheck.FormingBar)
 	}
+	// R2 P1-2: Public HTF companion must also honor its own FeedObservation when main 5m advances past an unrefreshed 1h partial bar.
+	var htfMode atomic.Int32
+	htfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		iv := r.URL.Query().Get("interval")
+		if iv == "60m" {
+			if htfMode.Load() == 1 {
+				http.Error(w, "1h upstream down", http.StatusServiceUnavailable)
+				return
+			}
+			// 6 closed 1h bars + 1 partial 1h bar at h1Open observed 20m in (h1Open+1200)
+			h1Open := int64(36000)
+			ts := []int64{h1Open - 6*3600, h1Open - 5*3600, h1Open - 4*3600, h1Open - 3*3600, h1Open - 2*3600, h1Open - 3600, h1Open, h1Open + 1200}
+			fmt.Fprintf(w, `{"chart":{"result":[{"meta":{"regularMarketTime":%d},"timestamp":%s,"indicators":{"quote":[{"open":[10,10,10,10,10,10,99,99],"high":[12,12,12,12,12,12,99,99],"low":[9,9,9,9,9,9,99,99],"close":[11,11,11,11,11,11,99,99]}]}}]}}`, h1Open+1200, mustJSON(t, ts))
+			return
+		}
+		if iv == "1d" {
+			http.Error(w, "skip 1d", http.StatusServiceUnavailable)
+			return
+		}
+		// 5m advances to 40200 (past h1Open+3600=39600!)
+		var ts []int64
+		var vals []int
+		for i := 25; i >= 1; i-- {
+			ts = append(ts, 40200-int64(i)*300)
+			vals = append(vals, 11)
+		}
+		fmt.Fprintf(w, `{"chart":{"result":[{"meta":{"regularMarketTime":40200},"timestamp":%s,"indicators":{"quote":[{"open":%s,"high":%s,"low":%s,"close":%s}]}}]}}`, mustJSON(t, ts), mustJSON(t, vals), mustJSON(t, vals), mustJSON(t, vals), mustJSON(t, vals))
+	}))
+	defer htfSrv.Close()
+	m2, err := marketdata.New(f.ledger, t.TempDir(), marketdata.WithBaseURL(htfSrv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	e2, err := New(f.ledger, "", m2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e2.Close()
+	// Warm 1h cache with partial bar at 36000 (covered only to 37200), then turn 1h upstream offline while 5m reaches 40200.
+	fromTs, toTs := time.Unix(0, 0).UTC(), time.Unix(40000, 0).UTC()
+	if _, err := m2.Fetch(ctx, c.KlineFetchRequest{Symbol: "MES", Interval: "1h", FromTime: &fromTs, ToTime: &toTs}); err != nil {
+		t.Fatal(err)
+	}
+	htfMode.Store(1)
+	snapHTF, err := e2.snapshot(ctx, c.AgentCreateRunRequest{Symbol: "MES", Interval: "5m", BarCount: 20, DataSource: c.AgentDataSourcePublic}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapHTF.HTFContext) == 0 || snapHTF.HTFContext[0].LatestClosedOpenTime == nil || *snapHTF.HTFContext[0].LatestClosedOpenTime != 32400 || snapHTF.HTFContext[0].LatestClose.String() == "99" {
+		t.Fatalf("unrefreshed partial 1h bar leaked into HTFContext: %+v", snapHTF.HTFContext)
+	}
 }
 
 func TestHTFContextExcludesLaterCloses(t *testing.T) {

@@ -141,12 +141,21 @@ func (e *Engine) buildHTFContext(ctx context.Context, r c.AgentCreateRunRequest,
 				s.Note = fetched.Notice
 			}
 		}
-		// Include an HTF bar only when the entire interval ends at or before the main close.
-		series, err := e.market.LatestBarsBefore(ctx, symbol, spec.interval, mainAsOfUnix-step, window+warmup)
+		htfAsOf := mainAsOfUnix
+		if r.DataSource == c.AgentDataSourcePublic {
+			htfCovered, _, _, obsErr := e.market.FeedObservation(ctx, symbol, spec.interval, mainAsOfUnix)
+			if obsErr != nil {
+				s.Note = appendNote(s.Note, "高周期观测时间读取失败："+obsErr.Error())
+			} else {
+				htfAsOf = min(mainAsOfUnix, htfCovered)
+			}
+		}
+		// Include an HTF bar only when the entire interval ends at or before both main close and HTF feed coverage.
+		series, err := e.market.LatestBarsBefore(ctx, symbol, spec.interval, htfAsOf-step, window+warmup)
 		if err != nil {
 			s.Note = appendNote(s.Note, "高周期缓存读取失败："+err.Error())
 		} else {
-			s = summarizeHTF(s, series.Bars, window, mainAsOfUnix)
+			s = summarizeHTF(s, series.Bars, window, htfAsOf)
 		}
 		out = append(out, s)
 	}
