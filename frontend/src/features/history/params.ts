@@ -1,7 +1,7 @@
-import type { Direction, Grade, HistoryFilter, PlanAdherence, TradeStyle } from '../../contracts/types';
+import type { CloseOutcome, Direction, Grade, HistoryFilter, PlanAdherence, TradeStyle } from '../../contracts/types';
 import { HISTORY_URL_KEYS } from '../statistics/shared/handoff';
 import type { HistoryURLKey } from '../statistics/shared/handoff';
-import { adherenceLabel, directionLabel, excursionLabel, holdLabel, sessionName, tiltLabel, UNSET_FILTER, weekdayName } from '../statistics/shared/labels';
+import { adherenceLabel, closeOutcomeLabel, directionLabel, excursionLabel, holdLabel, sessionName, tiltLabel, UNSET_FILTER, weekdayName } from '../statistics/shared/labels';
 
 /** #history filter state. The URL query is its single source of truth. */
 type HistoryFilterKey = HistoryURLKey | 'all_wb' | 'trade_id';
@@ -12,13 +12,14 @@ const directions: readonly Direction[] = ['LONG', 'SHORT'];
 const styles: readonly TradeStyle[] = ['SWING', 'SCALP'];
 const grades: readonly Grade[] = ['A', 'B', 'C', 'F', 'NONE'];
 const adherences: readonly PlanAdherence[] = ['ON_PLAN', 'PARTIAL', 'OFF_PLAN', 'UNRATED'];
+const outcomes: readonly string[] = ['TAKE_PROFIT', 'TRAIL_PROFIT', 'TRAIL_LOSS', 'STOP_LOSS', 'BREAKEVEN', UNSET_FILTER];
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 const validators: Partial<Record<HistoryFilterKey, (v: string) => boolean>> = {
   all_wb: (v) => v === '1',
   from: (v) => datePattern.test(v), to: (v) => datePattern.test(v),
   dir: (v) => (directions as readonly string[]).includes(v), style: (v) => (styles as readonly string[]).includes(v),
-  grade: (v) => (grades as readonly string[]).includes(v), adh: (v) => (adherences as readonly string[]).includes(v),
+  grade: (v) => (grades as readonly string[]).includes(v), adh: (v) => (adherences as readonly string[]).includes(v), outcome: (v) => outcomes.includes(v),
   session: (v) => ['OPEN', 'MIDDAY', 'CLOSE', 'ETH'].includes(v), weekday: (v) => /^[0-6]$/.test(v),
   hold: (v) => Object.hasOwn(holdLabel, v), tilt: (v) => v === 'ON_PLAN' || v === 'OFF_PLAN',
   excursion: (v) => ['MAE_DEEP', 'GAVE_BACK', 'CLEAN'].includes(v), missing_r: (v) => v === '1' || v === 'true',
@@ -53,6 +54,7 @@ export function toHistoryFilter(state: HistoryURLState, workbookId: string | nul
   if (state.style) f.trade_style = state.style as TradeStyle; // SAFETY: validated against styles.
   if (state.grade) f.grade = state.grade as Grade; // SAFETY: validated against grades.
   if (state.adh) f.plan_adherence = state.adh as PlanAdherence; // SAFETY: validated against adherences.
+  if (state.outcome) f.close_outcome = state.outcome;
   if (state.setup) f.setup_tag = state.setup;
   if (state.mistake) f.mistake_tag = state.mistake;
   if (state.cycle) f.market_cycle = state.cycle;
@@ -80,6 +82,7 @@ export function filterChipLabel(key: HistoryFilterKey, value: string): { name: s
     case 'style': return { name: '风格', value };
     case 'grade': return { name: '评级', value: value === 'NONE' ? '未评级' : `${value} 级` };
     case 'adh': return { name: '执行度', value: adherenceLabel[value as PlanAdherence] ?? value }; // SAFETY: lookup falls back to the raw value.
+    case 'outcome': return { name: '平仓结果', value: value === UNSET_FILTER ? '未标记' : (closeOutcomeLabel[value as Exclude<CloseOutcome, ''>] ?? value) };
     case 'setup': return { name: 'Setup', value: unset(value) };
     case 'mistake': return { name: '错误', value };
     case 'cycle': return { name: '市场周期', value: unset(value) };

@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery | DTO.DayChatQuery | DTO.KlineQuery | DTO.KlineDeleteQuery;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery | DTO.DayChatQuery | DTO.KlineQuery | DTO.KlineDeleteQuery | DTO.AgentContextPreviewQuery | DTO.AgentRunListQuery;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -76,6 +76,9 @@ async function request<T>(method: Method, path: string, body: unknown, signal: A
 export function attachmentURL(id: string) { return `${prefix}/attachments/${segment(id)}`; }
 export function dayDiagnosisStreamURL(workbookId: string, tradingDay: string) {
   return `${prefix}/ai/diagnose-day/stream?workbook_id=${encodeURIComponent(workbookId)}&trading_day=${encodeURIComponent(tradingDay)}`;
+}
+export function agentRunStreamURL(runId: string) {
+  return `${prefix}/agent/runs/${segment(runId)}/stream`;
 }
 
 export const api = {
@@ -200,4 +203,12 @@ export const api = {
   importKlinesCSV: (input: DTO.KlineImportCSVRequest, signal?: AbortSignal) => request<DTO.KlineImportCSVResult>('POST', '/marketdata/import-csv', input, signal),
   backfillExcursions: (input: DTO.ExcursionBackfillRequest, signal?: AbortSignal) => request<DTO.ExcursionBackfillResult>('POST', '/marketdata/backfill-excursions', input, signal),
   clearKlines: (query: DTO.KlineDeleteQuery = {}, signal?: AbortSignal) => request<void>('DELETE', withQuery('/marketdata/klines', query), undefined, signal, 'void'),
+  // agent workbench
+  getAgentContextPreview: (query: DTO.AgentContextPreviewQuery, signal?: AbortSignal) => request<DTO.AgentContextPreview>('GET', withQuery('/agent/context-preview', query), undefined, signal),
+  listAgentRuns: (query: DTO.AgentRunListQuery = {}, signal?: AbortSignal) => request<DTO.AgentRunSummary[]>('GET', withQuery('/agent/runs', query), undefined, signal),
+  createAgentRun: (input: DTO.AgentCreateRunRequest, signal?: AbortSignal) => request<DTO.AgentRunDetail>('POST', '/agent/runs', input, signal),
+  getAgentRun: (id: string, signal?: AbortSignal) => request<DTO.AgentRunDetail>('GET', `/agent/runs/${segment(id)}`, undefined, signal),
+  deleteAgentRun: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/agent/runs/${segment(id)}`, undefined, signal, 'void'),
+  cancelAgentRun: (id: string, signal?: AbortSignal) => request<DTO.AgentCancelResponse>('POST', `/agent/runs/${segment(id)}/cancel`, undefined, signal),
+  sendAgentChat: (id: string, input: DTO.AgentChatRequest, signal?: AbortSignal) => request<DTO.AgentFollowupTurn>('POST', `/agent/runs/${segment(id)}/chat`, input, signal),
 };

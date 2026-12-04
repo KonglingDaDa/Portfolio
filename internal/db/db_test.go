@@ -43,7 +43,7 @@ func TestOpenMigratesAndSeedsLedger(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ledger.db")); err != nil {
 		t.Fatal(err)
 	}
-	tables := []string{"instruments", "app_settings", "workbooks", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards", "attachments", "import_batches", "stock_accounts", "stock_activities", "stock_quotes", "stock_position_plans", "trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries"}
+	tables := []string{"instruments", "app_settings", "workbooks", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards", "attachments", "import_batches", "stock_accounts", "stock_activities", "stock_quotes", "stock_position_plans", "trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries", "trade_close_outcomes"}
 	for _, table := range tables {
 		var n int
 		if err := database.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&n); err != nil || n != 1 {
@@ -157,7 +157,7 @@ func TestImportBatchCascadePreservesManualTrades(t *testing.T) {
 func TestV3MigrationPreservesLegacyDataAndExactSchema(t *testing.T) {
 	fresh := openLedger(t, t.TempDir())
 	wantSchema := schemaObjects(t, fresh)
-	for _, version := range []int{1, 2, 3} {
+	for _, version := range []int{1, 2, 3, 4} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			dir := t.TempDir()
 			legacy := openLedger(t, dir)
@@ -166,6 +166,9 @@ func TestV3MigrationPreservesLegacyDataAndExactSchema(t *testing.T) {
 				('wb_default_live','2026-06-02','[]','[]','2026-06-02T20:00:00Z')`)
 			execSQL(t, legacy, `UPDATE instruments SET multiplier='101' WHERE symbol='GC'`)
 			execSQL(t, legacy, `DELETE FROM instruments WHERE symbol='AAPL'`)
+			if version < 4 {
+				execSQL(t, legacy, `DROP TABLE trade_close_outcomes`)
+			}
 			if version < 3 {
 				execSQL(t, legacy, `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta`)
 			}
@@ -189,7 +192,7 @@ func TestV3MigrationPreservesLegacyDataAndExactSchema(t *testing.T) {
 			}
 			var gotVersion, deleted int
 			var multiplier, oldTitles string
-			if err := migrated.QueryRow("PRAGMA user_version").Scan(&gotVersion); err != nil || gotVersion != 3 {
+			if err := migrated.QueryRow("PRAGMA user_version").Scan(&gotVersion); err != nil || gotVersion != db.SchemaVersion {
 				t.Fatalf("version=%d err=%v", gotVersion, err)
 			}
 			if err := migrated.QueryRow("SELECT multiplier FROM instruments WHERE symbol='GC'").Scan(&multiplier); err != nil || multiplier != "101" {
@@ -246,7 +249,7 @@ func schemaObjects(t *testing.T, database *sql.DB) map[string]string {
 func TestV3ConstraintsAndCascades(t *testing.T) {
 	database := openLedger(t, t.TempDir())
 	execSQL(t, database, `INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,weekday,direction,multiplier_snapshot,net_pnl) VALUES ('tr','wb_default_live','GC','2026-06-01','2026-06-01T14:00:00Z',1,'LONG','100','12')`)
-	for _, table := range []string{"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries"} {
+	for _, table := range []string{"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries", "trade_close_outcomes"} {
 		var strict int
 		if err := database.QueryRow(`SELECT strict FROM pragma_table_list WHERE name=?`, table).Scan(&strict); err != nil || strict != 1 {
 			t.Fatalf("%s strict=%d %v", table, strict, err)
@@ -264,15 +267,18 @@ func TestV3ConstraintsAndCascades(t *testing.T) {
 		`INSERT INTO memory_entries(id,kind,title,content_md) VALUES ('bad','UNKNOWN','title','content')`,
 		`INSERT INTO memory_entries(id,kind,title,content_md,embedding_dims) VALUES ('bad','BOOK_NOTE','title','content',-1)`,
 		`INSERT INTO memory_entries(id,kind,title,content_md,tags_json) VALUES ('bad','BOOK_NOTE','title','content','{}')`,
+		`INSERT INTO trade_close_outcomes(trade_id,close_outcome) VALUES ('tr','INVALID')`,
+		`INSERT INTO trade_close_outcomes(trade_id,close_outcome) VALUES ('missing','TAKE_PROFIT')`,
 	} {
 		if _, err := database.Exec(query); err == nil {
 			t.Fatalf("invalid v3 row accepted: %s", query)
 		}
 	}
 	execSQL(t, database, `INSERT INTO trade_review_meta(trade_id) VALUES ('tr')`)
+	execSQL(t, database, `INSERT INTO trade_close_outcomes(trade_id,close_outcome) VALUES ('tr','BREAKEVEN')`)
 	execSQL(t, database, `INSERT INTO ai_runs(id,scope,trade_id,model,output_json) VALUES ('run','KEY_TRADES','tr','model','{}')`)
 	execSQL(t, database, `DELETE FROM trades WHERE id='tr'`)
-	for _, table := range []string{"trade_review_meta", "ai_runs"} {
+	for _, table := range []string{"trade_review_meta", "trade_close_outcomes", "ai_runs"} {
 		var count int
 		if err := database.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s cascade: %d %v", table, count, err)
@@ -291,7 +297,7 @@ func TestV3MigrationFailureRollsBackWholeUpgrade(t *testing.T) {
 	for _, version := range []int{1, 2} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			database := openLedger(t, t.TempDir())
-			execSQL(t, database, `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta`)
+			execSQL(t, database, `DROP TABLE trade_close_outcomes; DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta`)
 			if version == 1 {
 				execSQL(t, database, `DROP TABLE trade_attachments`)
 			}

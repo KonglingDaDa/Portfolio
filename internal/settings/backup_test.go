@@ -96,7 +96,7 @@ func TestBackupRestoreLoopback(t *testing.T) {
 			t.Fatalf("table %s: source=%d restored=%d", table, n1, n2)
 		}
 	}
-	for _, table := range []string{"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries"} {
+	for _, table := range []string{"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries", "trade_close_outcomes"} {
 		if want, got := tableData(t, source, table), tableData(t, target, table); !bytes.Equal(want, got) {
 			t.Fatalf("%s data changed across ZIP restore:\nsource=%s\nrestored=%s", table, want, got)
 		}
@@ -179,7 +179,7 @@ func TestBackupZIPAllowsFullAttachmentDirectory(t *testing.T) {
 }
 
 func TestLegacyBackupRestoreMatchesFreshSchema(t *testing.T) {
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			assertLegacyBackupRestore(t, version)
 		})
@@ -197,7 +197,10 @@ func assertLegacyBackupRestore(t *testing.T, version int) {
 	files := unzip(t, download(t, from))
 	// Removing complete extension tables also removes their indexes without
 	// changing any byte of the legacy table definitions.
-	downgrade := `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta;`
+	downgrade := `DROP TABLE trade_close_outcomes;`
+	if version < 3 {
+		downgrade += `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta;`
+	}
 	if version == 1 {
 		downgrade += `DROP TABLE trade_attachments;`
 	}
@@ -218,9 +221,11 @@ func assertLegacyBackupRestore(t *testing.T, version int) {
 		t.Fatalf("legacy restore response: %+v", restored)
 	}
 	assertLegacyGallery(t, fresh, a.ID)
-	var worked, didnt string
-	if err := fresh.QueryRow(`SELECT worked_items_json,didnt_items_json FROM daily_review_meta WHERE workbook_id='wb_default_live' AND trading_day='2026-06-01'`).Scan(&worked, &didnt); err != nil || worked != `[{"title":"按计划入场","detail":""}]` || didnt != `[{"title":"追单","detail":""}]` {
-		t.Fatalf("legacy review backfill: %s %s %v", worked, didnt, err)
+	if version < 3 {
+		var worked, didnt string
+		if err := fresh.QueryRow(`SELECT worked_items_json,didnt_items_json FROM daily_review_meta WHERE workbook_id='wb_default_live' AND trading_day='2026-06-01'`).Scan(&worked, &didnt); err != nil || worked != `[{"title":"按计划入场","detail":""}]` || didnt != `[{"title":"追单","detail":""}]` {
+			t.Fatalf("legacy review backfill: %s %s %v", worked, didnt, err)
+		}
 	}
 	// Re-exporting a restored legacy archive must produce a valid v3 archive.
 	_, _, roundtrip := testLedger(t)
@@ -314,7 +319,7 @@ func TestRestoreRejectsInvalidArchives(t *testing.T) {
 			rehashManifest(t, files)
 		}},
 		{"v2_missing_index", func(files map[string][]byte) {
-			alterSnapshot(t, files, `DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta; DROP INDEX trade_attachments_order; PRAGMA user_version = 2`)
+			alterSnapshot(t, files, `DROP TABLE trade_close_outcomes; DROP TABLE memory_entries; DROP TABLE ai_runs; DROP TABLE daily_review_meta; DROP TABLE trade_review_meta; DROP INDEX trade_attachments_order; PRAGMA user_version = 2`)
 			info := decode[manifest](t, files[manifestName])
 			info.SchemaVersion = 2
 			var err error
@@ -379,6 +384,7 @@ func seedBackupFixture(t *testing.T, database *sql.DB, id string) {
 	execSQL(t, database, `INSERT INTO trade_executions(id,trade_id,executed_at,action,qty,price) VALUES ('ex_backup','tr_backup','2026-06-01T00:00:00Z','BUY','1','100')`)
 	execSQL(t, database, `INSERT INTO daily_reviews(trading_day,workbook_id,my_chart_attachment_id,what_worked_json,what_didnt_json) VALUES ('2026-06-01','wb_default_live',?,'["按计划入场"]','["追单"]')`, id)
 	execSQL(t, database, `INSERT INTO trade_review_meta(trade_id,revision,lesson_summary_md,signal_bar_quality,entry_order_type,open_type,ref_aligned) VALUES ('tr_backup',4,'等待回测','STRONG','STOP','TREND',1)`)
+	execSQL(t, database, `INSERT INTO trade_close_outcomes(trade_id,close_outcome) VALUES ('tr_backup','BREAKEVEN')`)
 	execSQL(t, database, `INSERT INTO daily_review_meta(workbook_id,trading_day,revision,worked_items_json,didnt_items_json,reflection_prompts_json,ai_provenance_json) VALUES ('wb_default_live','2026-06-01',7,'[{"title":"按计划入场","detail":"完整细节","trade_id":"tr_backup"}]','[{"title":"追单","detail":"错过回测"}]','[{"question":"为什么追单？","evidence":"第二次入场","trade_id":"tr_backup"}]','{"overview":{"origin":"AI","run_id":"run_backup","content_hash":"abc","accepted":false}}')`)
 	execSQL(t, database, `INSERT INTO ai_runs(id,scope,workbook_id,trading_day,trade_id,model,evidence_hash,zen_redacted,output_json) VALUES ('run_backup','KEY_TRADES','wb_default_live','2026-06-01','tr_backup','model','hash',1,'{"lessons":[{"title":"不要追单","action":"等待"}]}')`)
 	execSQL(t, database, `INSERT INTO memory_entries(id,kind,workbook_id,topic_key,source_type,source_id,source_revision,trading_day,symbol,title,content_md,tags_json,cjk_tokens,embedding_model,embedding_dims,embedding_blob,content_sha256) VALUES ('mem_backup','EPISODE','wb_default_live','discipline','trade','tr_backup',4,'2026-06-01','GC','中文复盘','不要追单，等待回测','["回测","耐心"]','追单 回测','embed',2,x'0000803f00000000','abc')`)

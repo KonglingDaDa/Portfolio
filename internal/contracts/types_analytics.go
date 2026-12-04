@@ -12,6 +12,7 @@ const (
 	AnalyticsDimensionDirection    AnalyticsDimension = "DIRECTION"
 	AnalyticsDimensionAdherence    AnalyticsDimension = "ADHERENCE"
 	AnalyticsDimensionTradeStyle   AnalyticsDimension = "TRADE_STYLE"
+	AnalyticsDimensionCloseOutcome AnalyticsDimension = "CLOSE_OUTCOME"
 )
 
 // AnalyticsFilter: Omitted WorkbookID means merge unarchived LIVE workbooks included in stats. Dates are inclusive.
@@ -58,14 +59,15 @@ type EquityPoint struct {
 }
 
 type Last100RBar struct {
-	TradeID           string   `json:"trade_id"`
-	Symbol            string   `json:"symbol"`
-	TradingDay        string   `json:"trading_day"`
-	NetPnL            Decimal  `json:"net_pnl"`
-	RealizedR         Decimal  `json:"realized_r"`
-	Grade             Grade    `json:"grade"`
-	RollingWinRate    *Decimal `json:"rolling_win_rate"`
-	RollingExpectancy *Decimal `json:"rolling_expectancy"`
+	TradeID           string       `json:"trade_id"`
+	Symbol            string       `json:"symbol"`
+	TradingDay        string       `json:"trading_day"`
+	NetPnL            Decimal      `json:"net_pnl"`
+	RealizedR         Decimal      `json:"realized_r"`
+	Grade             Grade        `json:"grade"`
+	CloseOutcome      CloseOutcome `json:"close_outcome"`
+	RollingWinRate    *Decimal     `json:"rolling_win_rate"`
+	RollingExpectancy *Decimal     `json:"rolling_expectancy"`
 }
 
 type CalendarDay struct {

@@ -1,13 +1,16 @@
-import type { AnalyticsDimension, Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
+import type { AnalyticsDimension, CloseOutcome, Direction, Grade, PlanAdherence, TradeStyle } from '../../../contracts/types';
 
 export const gradeLabel: Record<Grade, string> = { A: 'A', B: 'B', C: 'C', F: 'F', NONE: '—' };
 export const directionLabel: Record<Direction, string> = { LONG: '做多', SHORT: '做空' };
 export const styleLabel: Record<TradeStyle, string> = { SWING: 'SWING', SCALP: 'SCALP' };
 export const adherenceLabel: Record<PlanAdherence, string> = { ON_PLAN: '按计划', PARTIAL: '部分按计划', OFF_PLAN: '没按计划', UNRATED: '免评' };
+export const closeOutcomeLabel: Record<Exclude<CloseOutcome, ''>, string> = {
+  TAKE_PROFIT: '止盈', TRAIL_PROFIT: '推盈', TRAIL_LOSS: '推损', STOP_LOSS: '止损', BREAKEVEN: '推保',
+};
 
 export const dimensionLabel: Record<AnalyticsDimension, string> = {
   SESSION: '美东时段', WEEKDAY: '星期', SYMBOL: '品种', MARKET_CYCLE: '市场周期', SETUP: 'Setup',
-  HOLD_DURATION: '持仓时长', DIRECTION: '多空', TRADE_STYLE: '风格', ADHERENCE: '执行度',
+  HOLD_DURATION: '持仓时长', DIRECTION: '多空', TRADE_STYLE: '风格', ADHERENCE: '执行度', CLOSE_OUTCOME: '平仓结果',
 };
 export const dimensions = Object.keys(dimensionLabel) as AnalyticsDimension[];
 
@@ -21,6 +24,7 @@ export function axisValueLabel(dimension: AnalyticsDimension, value: string): st
     case 'WEEKDAY': return weekdays[Number(value)] ?? value;
     case 'DIRECTION': return directionLabel[value as Direction] ?? value;
     case 'ADHERENCE': return adherenceLabel[value as PlanAdherence] ?? value;
+    case 'CLOSE_OUTCOME': return closeOutcomeLabel[value as Exclude<CloseOutcome, ''>] ?? value;
     default: return value;
   }
 }

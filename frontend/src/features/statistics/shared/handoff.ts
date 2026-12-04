@@ -42,19 +42,19 @@ export function clearEditTrade() { sessionStorage.removeItem(editKey); }
 /* ---- URL drill-down contract (#analytics / #entry → #history). Appended by T03. ---- */
 
 /** History URL query keys, in the order the active-filter bar lists them. */
-export const HISTORY_URL_KEYS = ['from', 'to', 'sym', 'dir', 'style', 'grade', 'adh', 'setup', 'mistake', 'cycle', 'session',
+export const HISTORY_URL_KEYS = ['from', 'to', 'sym', 'dir', 'style', 'grade', 'adh', 'outcome', 'setup', 'mistake', 'cycle', 'session',
   'weekday', 'hold', 'tilt', 'excursion', 'missing_r', 'batch', 'q'] as const;
 export type HistoryURLKey = typeof HISTORY_URL_KEYS[number];
 
 /** The #history query key that filters each analytics dimension. */
 export const historyParamByDimension: Record<AnalyticsDimension, HistoryURLKey> = {
   SYMBOL: 'sym', SESSION: 'session', WEEKDAY: 'weekday', MARKET_CYCLE: 'cycle', SETUP: 'setup',
-  HOLD_DURATION: 'hold', DIRECTION: 'dir', ADHERENCE: 'adh', TRADE_STYLE: 'style',
+  HOLD_DURATION: 'hold', DIRECTION: 'dir', ADHERENCE: 'adh', TRADE_STYLE: 'style', CLOSE_OUTCOME: 'outcome',
 };
 
 /** Analytics bucket → #history params. UNSET maps to the __UNSET__ sentinel; escaped literals pass through. */
 export function bucketDrillParams(dimension: AnalyticsDimension, key: string): Record<string, string> {
-  const value = key === 'UNSET' && (dimension === 'SETUP' || dimension === 'MARKET_CYCLE') ? '__UNSET__' : key;
+  const value = key === 'UNSET' && (dimension === 'SETUP' || dimension === 'MARKET_CYCLE' || dimension === 'CLOSE_OUTCOME') ? '__UNSET__' : key;
   return { [historyParamByDimension[dimension]]: value };
 }
 

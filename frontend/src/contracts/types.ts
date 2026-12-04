@@ -100,6 +100,337 @@ export interface APIError {
   message: string;
 }
 
+export interface AgentBarGeometry {
+  seq: number;
+  open_time: number;
+  bar_type: string;
+  body_ratio: Decimal;
+  upper_wick_ratio: Decimal;
+  lower_wick_ratio: Decimal;
+  close_position: Decimal;
+  range_atr_ratio: Decimal | null;
+  ema_relation: string;
+  gap_bar: string;
+  ema_gap_count: number;
+  overlap_prev_ratio: Decimal | null;
+  inside_seq: string;
+  ioi_pattern: boolean;
+  breakout_prev: string;
+  follow_through: string;
+  volume_state: string;
+}
+
+export interface AgentBarSummaryItem {
+  bar: string;
+  role: string;
+  bar_type: string;
+  context_effect: string;
+  follow_through: string;
+  reason: string;
+}
+
+export interface AgentCancelResponse {
+  cancelled: boolean;
+  run_id: string;
+}
+
+export interface AgentChatRequest {
+  message: string;
+  refresh_snapshot?: boolean;
+}
+
+export interface AgentContextItem {
+  id: string;
+  kind: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface AgentContextPreview {
+  symbol: string;
+  provider_symbol: string;
+  interval: KlineInterval;
+  closed_bar_count: number;
+  latest_closed_open_time: number | null;
+  forming_bar_open_time: number | null;
+  server_now_ms: number;
+  incremental_available: boolean;
+  base_run_id: string | null;
+  new_closed_bars: number;
+  playbook_active: boolean;
+  playbook_name: string;
+  memory_entry_count: number;
+  matching_case_count: number;
+  fetch_notice: string;
+}
+
+export interface AgentContextPreviewQuery {
+  symbol: string;
+  interval: KlineInterval;
+  data_source?: AgentDataSource;
+  bar_count?: number;
+  workbook_id?: string;
+  refresh?: boolean;
+}
+
+export interface AgentCreateRunRequest {
+  symbol: string;
+  interval: KlineInterval;
+  data_source: AgentDataSource;
+  bar_count: number;
+  stance: AgentStance;
+  submit_mode: AgentSubmitMode;
+  workbook_id?: string;
+}
+
+export type AgentDataSource = "PUBLIC" | "LOCAL";
+
+export interface AgentDebugStage {
+  stage: string;
+  system_prompt: string;
+  user_prompt: string;
+  raw_reasoning: string;
+  raw_response: string;
+  validation_note: string;
+  retry_count: number;
+  duration_ms: number;
+}
+
+export interface AgentDecisionPlan {
+  order_type: AgentOrderType;
+  order_direction: Direction | null;
+  entry_price: Decimal | null;
+  stop_loss_price: Decimal | null;
+  take_profit_price: Decimal | null;
+  take_profit_price_2: Decimal | null;
+  risk_reward_ratio: Decimal | null;
+  planned_rr_2: Decimal | null;
+  entry_basis_bar: string;
+  entry_rule: string;
+  diagnosis_confidence: number;
+  trade_confidence: number;
+  estimated_win_rate: number | null;
+  reasoning: string;
+  key_factors: List<string>;
+  watch_points: List<string>;
+  risk_assessment: string;
+  invalidation_condition: string;
+  overlay_carried: boolean;
+}
+
+export type AgentDirection = "bullish" | "bearish" | "neutral";
+
+export interface AgentExperienceCase {
+  trade_id: string;
+  trading_day: string;
+  symbol: string;
+  direction: Direction;
+  market_cycle: string;
+  close_outcome: CloseOutcome;
+  case_type: string;
+  realized_r: Decimal | null;
+  summary: string;
+}
+
+export interface AgentFollowupTurn {
+  id: string;
+  run_id: string;
+  turn: number;
+  question: string;
+  reasoning: string;
+  answer_md: string;
+  zen_redacted: boolean;
+  created_at: Timestamp;
+}
+
+export interface AgentForecastBlock {
+  direction: AgentDirection | null;
+  top_state: AgentMarketState | null;
+  unpredictable: boolean;
+  probabilities: List<AgentProbabilityItem>;
+  reasoning: string;
+}
+
+export type AgentGateResult = "proceed" | "wait";
+
+export interface AgentIncrementalDelta {
+  anchor_open_time: number;
+  new_closed_bars: number;
+  new_bar_refs: List<string>;
+  changed_fields: List<string>;
+  summary: string;
+}
+
+export type AgentMarketPhase = "stable" | "transitioning";
+
+export type AgentMarketState = "strong_trend" | "tight_channel" | "normal_channel" | "broad_channel" | "trending_range" | "trading_range" | "tight_congestion" | "high_vol_spike" | "unknown";
+
+export interface AgentMountedContext {
+  playbook_active: boolean;
+  playbook_name: string;
+  playbook_focus_excerpt: string;
+  workbook_id: string | null;
+  knowledge_snippets: List<AgentContextItem>;
+  experience_cases: List<AgentExperienceCase>;
+}
+
+export type AgentOrderType = "LIMIT" | "STOP" | "MARKET" | "NO_ORDER";
+
+export interface AgentProbabilityItem {
+  key: string;
+  label: string;
+  pct: number;
+}
+
+export interface AgentRunDetail extends AgentRunSummary {
+  fetch_notice: string;
+  forming_bar: AgentSnapshotBar | null;
+  bars: List<AgentSnapshotBar>;
+  ema20: List<EmaPoint>;
+  bar_geometry: List<AgentBarGeometry>;
+  window_features: AgentWindowFeatures;
+  stage1: AgentStage1Diagnosis | null;
+  stage2: AgentStage2Decision | null;
+  mounted_context: AgentMountedContext;
+  debug_stages: List<AgentDebugStage>;
+  stage1_thinking: string;
+  stage1_content: string;
+  stage2_thinking: string;
+  stage2_content: string;
+  followups: List<AgentFollowupTurn>;
+}
+
+export interface AgentRunListQuery {
+  symbol?: string;
+  interval?: KlineInterval;
+  limit?: number;
+}
+
+export type AgentRunState = "PENDING" | "STAGE1_RUNNING" | "ROUTING" | "STAGE2_RUNNING" | "DONE" | "ERROR" | "CANCELLED";
+
+export interface AgentRunSummary {
+  id: string;
+  symbol: string;
+  provider_symbol: string;
+  interval: KlineInterval;
+  data_source: AgentDataSource;
+  bar_count: number;
+  stance: AgentStance;
+  submit_mode: AgentSubmitMode;
+  is_incremental: boolean;
+  new_bars_count: number;
+  state: AgentRunState;
+  market_state: AgentMarketState | null;
+  direction: AgentDirection | null;
+  order_type: AgentOrderType | null;
+  order_direction: Direction | null;
+  trade_confidence: number | null;
+  gate_short_circuited: boolean;
+  zen_redacted: boolean;
+  error_message: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+// AgentSnapshotBar keeps chronological OpenTime order; Seq=1 is newest closed bar, Seq=0 is forming bar.
+export interface AgentSnapshotBar extends KlineBar {
+  seq: number;
+  closed: boolean;
+}
+
+export interface AgentStage1Diagnosis {
+  market_state: AgentMarketState;
+  direction: AgentDirection;
+  diagnosis_confidence: number;
+  market_phase: AgentMarketPhase;
+  transition_risk: string;
+  detected_patterns: List<string>;
+  key_signals: List<string>;
+  context_summary: string;
+  support_levels: List<Decimal>;
+  resistance_levels: List<Decimal>;
+  bar_by_bar_summary: List<AgentBarSummaryItem>;
+  gate_trace: List<AgentTraceNode>;
+  gate_result: AgentGateResult;
+  risk_warning: string;
+  incremental_delta: AgentIncrementalDelta | null;
+}
+
+export interface AgentStage2Decision {
+  gate_short_circuited: boolean;
+  decision: AgentDecisionPlan;
+  decision_trace: List<AgentTraceNode>;
+  terminal: AgentTerminalVerdict;
+  next_bar_forecast: AgentForecastBlock | null;
+  next_state_forecast: AgentForecastBlock | null;
+}
+
+export type AgentStance = "CONSERVATIVE" | "BALANCED" | "AGGRESSIVE" | "EXTREME";
+
+export interface AgentStreamEvent {
+  seq: number;
+  run_id: string;
+  stage: string;
+  kind: AgentStreamEventKind;
+  delta: string;
+  state: AgentRunState;
+  occurred_at: Timestamp;
+}
+
+export type AgentStreamEventKind = "STAGE" | "THINKING" | "CONTENT" | "STAGE1_DONE" | "ROUTING_DONE" | "SHORT_CIRCUIT" | "STAGE2_DONE" | "DONE" | "ERROR";
+
+export type AgentSubmitMode = "AUTO" | "FULL" | "INCREMENTAL";
+
+export type AgentTerminalOutcome = "trade" | "wait" | "reject";
+
+export interface AgentTerminalVerdict {
+  node_id: string;
+  outcome: AgentTerminalOutcome;
+  label: string;
+}
+
+export type AgentTraceAnswer = "是" | "否" | "中性" | "等待" | "不适用";
+
+export interface AgentTraceNode {
+  node_id: string;
+  phase: AgentTracePhase;
+  title: string;
+  question: string;
+  answer: AgentTraceAnswer;
+  passed: boolean;
+  reason: string;
+  bar_range: string;
+  bar_from: number | null;
+  bar_to: number | null;
+  alt_label: string;
+}
+
+export type AgentTracePhase = "GATE" | "STRATEGY";
+
+export interface AgentWindowFeatures {
+  closed_bar_count: number;
+  latest_atr14: Decimal | null;
+  latest_ema20: Decimal | null;
+  range_high: Decimal | null;
+  range_low: Decimal | null;
+  range_width_atr: Decimal | null;
+  price_position: Decimal | null;
+  zone: string;
+  overlap_mean_10: Decimal | null;
+  congestion_score: Decimal | null;
+  swing_structure: string;
+  supports: List<Decimal>;
+  resistances: List<Decimal>;
+  breakout_quality: string;
+  measured_move_up: Decimal | null;
+  measured_move_down: Decimal | null;
+  leg_projection_up: Decimal | null;
+  leg_projection_down: Decimal | null;
+  pullback_attempts: number;
+  pullback_depth_atr: Decimal | null;
+  pullback_bars: number;
+}
+
 export interface AnalyticsAuditRequest extends AnalyticsFilter {
   use_external_search?: boolean;
 }
@@ -113,7 +444,7 @@ export interface AnalyticsAuditResponse {
   insufficient_evidence: boolean;
 }
 
-export type AnalyticsDimension = "SYMBOL" | "SESSION" | "WEEKDAY" | "MARKET_CYCLE" | "SETUP" | "HOLD_DURATION" | "DIRECTION" | "ADHERENCE" | "TRADE_STYLE";
+export type AnalyticsDimension = "SYMBOL" | "SESSION" | "WEEKDAY" | "MARKET_CYCLE" | "SETUP" | "HOLD_DURATION" | "DIRECTION" | "ADHERENCE" | "TRADE_STYLE" | "CLOSE_OUTCOME";
 
 // AnalyticsFilter: Omitted WorkbookID means merge unarchived LIVE workbooks included in stats. Dates are inclusive.
 export interface AnalyticsFilter {
@@ -274,6 +605,8 @@ export interface CancelDayDiagnosisResponse {
   cancelled: boolean;
   job_id?: string;
 }
+
+export type CloseOutcome = "" | "TAKE_PROFIT" | "TRAIL_PROFIT" | "TRAIL_LOSS" | "STOP_LOSS" | "BREAKEVEN";
 
 export interface ConcentrationWarning {
   symbol: string;
@@ -659,6 +992,7 @@ export interface HistoryFilter {
   trade_style?: TradeStyle;
   grade?: Grade;
   plan_adherence?: PlanAdherence;
+  close_outcome?: string;
   setup_tag?: string;
   mistake_tag?: string;
   q?: string;
@@ -868,6 +1202,7 @@ export interface Last100RBar {
   net_pnl: Decimal;
   realized_r: Decimal;
   grade: Grade;
+  close_outcome: CloseOutcome;
   rolling_win_rate: Decimal | null;
   rolling_expectancy: Decimal | null;
 }
@@ -1526,6 +1861,7 @@ export interface Trade {
   mistake_tags: List<string>;
   plan_adherence: PlanAdherence;
   grade: Grade;
+  close_outcome: CloseOutcome;
   notes_md: string;
   screenshot_attachment_id: string | null;
   attachment_count: number;
@@ -1614,6 +1950,7 @@ export interface TradeInput {
   mistake_tags?: Array<string>;
   plan_adherence?: PlanAdherence;
   grade?: Grade;
+  close_outcome?: CloseOutcome;
   notes_md?: string;
   screenshot_attachment_id?: string;
   attachments?: Array<TradeAttachmentInput>;
@@ -1632,6 +1969,7 @@ export interface TradeReviewPatch {
   mistake_tags?: Array<string>;
   plan_adherence?: PlanAdherence;
   grade?: Grade;
+  close_outcome?: CloseOutcome;
   notes_md?: string;
   lesson_summary_md?: string;
   signal_bar_quality?: string;

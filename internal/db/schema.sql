@@ -281,3 +281,11 @@ CREATE INDEX IF NOT EXISTS memory_entries_kind_day ON memory_entries(kind, tradi
 CREATE INDEX IF NOT EXISTS memory_entries_source ON memory_entries(source_type, source_id);
 CREATE INDEX IF NOT EXISTS memory_entries_topic ON memory_entries(workbook_id, topic_key);
 -- end schema v3: journal review extensions, ai runs, and memory store
+
+-- schema v4: trade close outcomes
+CREATE TABLE IF NOT EXISTS trade_close_outcomes (
+    trade_id TEXT PRIMARY KEY NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+    close_outcome TEXT NOT NULL CHECK (close_outcome IN ('TAKE_PROFIT','TRAIL_PROFIT','TRAIL_LOSS','STOP_LOSS','BREAKEVEN')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+-- end schema v4: trade close outcomes

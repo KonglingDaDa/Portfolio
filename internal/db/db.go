@@ -20,7 +20,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const attachmentDDLStart = "-- schema v2: trade attachments\n"
 const attachmentDDLEnd = "-- end schema v2: trade attachments\n"
@@ -43,6 +43,18 @@ func journalReviewDDL() (string, error) {
 	ddl, _, end := strings.Cut(tail, reviewDDLEnd)
 	if !start || !end || strings.TrimSpace(ddl) == "" {
 		return "", errors.New("missing journal review extension schema")
+	}
+	return ddl, nil
+}
+
+const closeOutcomeDDLStart = "-- schema v4: trade close outcomes\n"
+const closeOutcomeDDLEnd = "-- end schema v4: trade close outcomes\n"
+
+func closeOutcomeDDL() (string, error) {
+	_, tail, start := strings.Cut(schema, closeOutcomeDDLStart)
+	ddl, _, end := strings.Cut(tail, closeOutcomeDDLEnd)
+	if !start || !end || strings.TrimSpace(ddl) == "" {
+		return "", errors.New("missing trade close outcome schema")
 	}
 	return ddl, nil
 }
@@ -148,13 +160,22 @@ func Migrate(ctx context.Context, database *sql.DB) (err error) {
 			WHERE json_array_length(what_worked_json) > 0 OR json_array_length(what_didnt_json) > 0`); err != nil {
 			return fmt.Errorf("backfill structured daily review items: %w", err)
 		}
+		fallthrough
+	case 3:
+		ddl, err := closeOutcomeDDL()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("add trade close outcome schema: %w", err)
+		}
 	case SchemaVersion:
 		// Seeds are a migration, not a reset: reopening preserves user edits/deletions.
 	default:
 		return fmt.Errorf("unsupported schema version %d (expected <= %d)", version, SchemaVersion)
 	}
 	if version < SchemaVersion {
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
 			return err
 		}
 	}

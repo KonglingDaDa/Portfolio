@@ -47,6 +47,17 @@ const (
 	GradeNone Grade = "NONE"
 )
 
+type CloseOutcome string
+
+const (
+	CloseOutcomeUnset       CloseOutcome = ""
+	CloseOutcomeTakeProfit  CloseOutcome = "TAKE_PROFIT"
+	CloseOutcomeTrailProfit CloseOutcome = "TRAIL_PROFIT"
+	CloseOutcomeTrailLoss   CloseOutcome = "TRAIL_LOSS"
+	CloseOutcomeStopLoss    CloseOutcome = "STOP_LOSS"
+	CloseOutcomeBreakeven   CloseOutcome = "BREAKEVEN"
+)
+
 type ImportDomain string
 
 const (
@@ -152,6 +163,7 @@ type TradeInput struct {
 	MistakeTags            []string       `json:"mistake_tags,omitempty"`
 	PlanAdherence          *PlanAdherence `json:"plan_adherence,omitempty"`
 	Grade                  *Grade         `json:"grade,omitempty"`
+	CloseOutcome           *CloseOutcome  `json:"close_outcome,omitempty"`
 	NotesMD                *string        `json:"notes_md,omitempty"`
 	ScreenshotAttachmentID *string        `json:"screenshot_attachment_id,omitempty"`
 	// Attachments takes precedence over the legacy screenshot. An empty array clears the gallery.
@@ -169,6 +181,7 @@ type TradeReviewPatch struct {
 	MistakeTags      *[]string      `json:"mistake_tags,omitempty"`
 	PlanAdherence    *PlanAdherence `json:"plan_adherence,omitempty"`
 	Grade            *Grade         `json:"grade,omitempty"`
+	CloseOutcome     *CloseOutcome  `json:"close_outcome,omitempty"`
 	NotesMD          *string        `json:"notes_md,omitempty"`
 	LessonSummaryMD  *string        `json:"lesson_summary_md,omitempty"`
 	SignalBarQuality *string        `json:"signal_bar_quality,omitempty"`
@@ -219,6 +232,7 @@ type Trade struct {
 	MistakeTags            List[string]  `json:"mistake_tags"`
 	PlanAdherence          PlanAdherence `json:"plan_adherence"`
 	Grade                  Grade         `json:"grade"`
+	CloseOutcome           CloseOutcome  `json:"close_outcome"`
 	NotesMD                string        `json:"notes_md"`
 	ScreenshotAttachmentID *string       `json:"screenshot_attachment_id"`
 	AttachmentCount        int           `json:"attachment_count"`
@@ -253,6 +267,7 @@ type HistoryFilter struct {
 	TradeStyle    *TradeStyle    `json:"trade_style,omitempty"`
 	Grade         *Grade         `json:"grade,omitempty"`
 	PlanAdherence *PlanAdherence `json:"plan_adherence,omitempty"`
+	CloseOutcome  *string        `json:"close_outcome,omitempty"`
 	SetupTag      *string        `json:"setup_tag,omitempty"`
 	MistakeTag    *string        `json:"mistake_tag,omitempty"`
 	Query         *string        `json:"q,omitempty"`

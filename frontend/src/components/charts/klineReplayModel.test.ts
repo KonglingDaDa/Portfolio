@@ -13,7 +13,7 @@ const trade = (id: string, patch: Partial<TradeDetail> = {}): TradeDetail => ({
   total_qty: '2', avg_entry_price: '6012.25', avg_exit_price: '6020.5', initial_stop_price: '6008.25', target_price: '6020.25',
   multiplier_snapshot: '5', gross_pnl: '82.5', total_fees: '2.48', net_pnl: '80.02', initial_risk_1r: '40', planned_r: '2',
   realized_r: '2.0625', is_manual_r: false, mae_price: null, mfe_price: null, mae_r: null, mfe_r: null, market_cycle: '', always_in: '',
-  setup_tags: [], mistake_tags: [], plan_adherence: 'ON_PLAN', grade: 'NONE', notes_md: '', screenshot_attachment_id: null,
+  setup_tags: [], mistake_tags: [], plan_adherence: 'ON_PLAN', grade: 'NONE', close_outcome: '', notes_md: '', screenshot_attachment_id: null,
   attachment_count: 0, import_batch_id: null, executions: [], attachments: [], ...patch,
 });
 

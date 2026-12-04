@@ -32,6 +32,7 @@ var ledgerTables = []string{
 	"stock_accounts", "trades", "trade_executions", "trade_attachments", "daily_reviews", "pattern_cards",
 	"stock_activities", "stock_quotes", "stock_position_plans",
 	"trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries",
+	"trade_close_outcomes",
 }
 
 func restoreBackup(w http.ResponseWriter, r *http.Request, database *sql.DB, stateDir string) {
@@ -398,6 +399,8 @@ func ledgerTableAtVersion(name string, version int) bool {
 		return version >= 2
 	case "trade_review_meta", "daily_review_meta", "ai_runs", "memory_entries":
 		return version >= 3
+	case "trade_close_outcomes":
+		return version >= 4
 	default:
 		return true
 	}
