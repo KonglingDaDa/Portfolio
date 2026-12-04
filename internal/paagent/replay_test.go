@@ -199,14 +199,14 @@ func TestRequestModeValidationAndAnchorLimit(t *testing.T) {
 		}
 	}
 	base := &c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Symbol: "MES", Interval: "5m", State: c.AgentRunStateDone}, Bars: c.List[c.AgentSnapshotBar]{{KlineBar: bar(1000, "100", "101", "99", "100"), Closed: true, Seq: 1}}}
-	for _, n := range []int{0, 1, 10, 11} {
+	for _, n := range []int{0, 1, 10, 11, 24, 25} {
 		current := c.AgentRunDetail{AgentRunSummary: base.AgentRunSummary}
 		for i := 0; i <= n; i++ {
 			current.Bars = append(current.Bars, c.AgentSnapshotBar{KlineBar: bar(1000+int64(i)*300, "100", "101", "99", "100"), Closed: true, Seq: n + 1 - i})
 		}
-		count, _ := incrementalBase(current, base)
+		count, _ := incrementalBase(current, base, false)
 		want := n
-		if n > 10 {
+		if n > 24 {
 			want = 0
 		}
 		if count != want {

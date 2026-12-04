@@ -64,6 +64,9 @@ func TestPublicSnapshotClassifiesAfterFetchBoundary(t *testing.T) {
 	f := newFixture(t, 0, func(w http.ResponseWriter, r *http.Request, req wireRequest) { t.Error("preview called model") })
 	var target int64
 	provider := providerFunc(func(ctx context.Context, s string, i c.KlineInterval, from, to time.Time) ([]c.KlineBar, error) {
+		if i != "5m" {
+			return nil, nil
+		}
 		target = to.Unix() + 1
 		bars := linearBars(20, target-20*300)
 		timer := time.NewTimer(time.Until(time.Unix(target, 0)) + 10*time.Millisecond)

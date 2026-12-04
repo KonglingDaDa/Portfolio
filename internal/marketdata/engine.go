@@ -85,7 +85,13 @@ func New(ledger *sql.DB, stateDir string, opts ...Option) (*Engine, error) {
  symbol TEXT NOT NULL, interval TEXT NOT NULL CHECK(interval IN ('1m','5m','15m','1h','4h','1d')),
  open_time INTEGER NOT NULL, open TEXT NOT NULL, high TEXT NOT NULL, low TEXT NOT NULL, close TEXT NOT NULL,
  volume TEXT, source TEXT NOT NULL CHECK(source IN ('PUBLIC','CSV')), updated_at TEXT NOT NULL,
- PRIMARY KEY(symbol,interval,open_time)) STRICT`)
+ PRIMARY KEY(symbol,interval,open_time)) STRICT;
+ CREATE TABLE IF NOT EXISTS kline_series_meta(
+ symbol TEXT NOT NULL, interval TEXT NOT NULL, feed_as_of INTEGER NOT NULL,
+ delayed_sec INTEGER NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY(symbol,interval)) STRICT`)
+	if err == nil {
+		err = e.repairPublicBuckets()
+	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -205,9 +211,85 @@ func nullableDecimal(d *c.Decimal) any {
 	return d.String()
 }
 
+const upsertBar = `INSERT INTO kline_bars(symbol,interval,open_time,open,high,low,close,volume,source,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(symbol,interval,open_time) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,source=excluded.source,updated_at=excluded.updated_at`
+
+// Repair only affected buckets in one transaction, preserving exact decimal
+// prices and volume as well as any CSV record that already owns the bucket.
+func (e *Engine) repairPublicBuckets() error {
+	tx, err := e.cache.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const offGrid = `source='PUBLIC' AND interval IN ('1m','5m','15m')
+ AND open_time % CASE interval WHEN '1m' THEN 60 WHEN '5m' THEN 300 ELSE 900 END != 0`
+	rows, err := tx.Query(`WITH affected AS (
+ SELECT symbol,interval,open_time,open_time-open_time%CASE interval WHEN '1m' THEN 60 WHEN '5m' THEN 300 ELSE 900 END AS bucket
+ FROM kline_bars WHERE ` + offGrid + `
+ ), relevant AS (
+ SELECT symbol,interval,open_time,bucket FROM affected
+ UNION SELECT symbol,interval,bucket,bucket FROM affected
+ )
+ SELECT r.symbol,r.interval,r.bucket,b.open_time,b.open,b.high,b.low,b.close,b.volume,b.source
+ FROM relevant r JOIN kline_bars b USING(symbol,interval,open_time)
+ ORDER BY r.symbol,r.interval,r.bucket,b.open_time`)
+	if err != nil {
+		return err
+	}
+	type bucketKey struct {
+		symbol   string
+		interval c.KlineInterval
+		openTime int64
+	}
+	buckets := map[bucketKey]c.KlineBar{}
+	for rows.Next() {
+		var k bucketKey
+		b, err := scanBar(rows, &k.symbol, &k.interval, &k.openTime)
+		if err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		prior, exists := buckets[k]
+		if !exists {
+			b.OpenTime = k.openTime
+			buckets[k] = b
+		} else if prior.Source != c.KlineSourceCSV {
+			mergeBar(&prior, b)
+			buckets[k] = prior
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if len(buckets) == 0 {
+		return tx.Commit()
+	}
+	if _, err := tx.Exec("DELETE FROM kline_bars WHERE " + offGrid); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for k, b := range buckets {
+		if b.Source == c.KlineSourceCSV {
+			continue
+		}
+		if _, err := tx.Exec(upsertBar, k.symbol, k.interval, b.OpenTime, b.Open.String(), b.High.String(), b.Low.String(), b.Close.String(), nullableDecimal(b.Volume), b.Source, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 type writeCounts struct{ inserted, updated, skipped, keptCSV int }
 
+type feedObservation struct {
+	asOf, fetchedAt int64
+}
+
 func (e *Engine) store(ctx context.Context, symbol string, interval c.KlineInterval, bars []c.KlineBar, source c.KlineSource, overwrite bool) (writeCounts, error) {
+	return e.storeBars(ctx, symbol, interval, bars, source, overwrite, nil)
+}
+
+func (e *Engine) storeBars(ctx context.Context, symbol string, interval c.KlineInterval, bars []c.KlineBar, source c.KlineSource, overwrite bool, observation *feedObservation) (writeCounts, error) {
 	var out writeCounts
 	tx, err := e.cache.BeginTx(ctx, nil)
 	if err != nil {
@@ -233,8 +315,7 @@ func (e *Engine) store(ctx context.Context, symbol string, interval c.KlineInter
 			out.skipped++
 			continue
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO kline_bars(symbol,interval,open_time,open,high,low,close,volume,source,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(symbol,interval,open_time) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,source=excluded.source,updated_at=excluded.updated_at`, symbol, interval, b.OpenTime, b.Open.String(), b.High.String(), b.Low.String(), b.Close.String(), nullableDecimal(b.Volume), source, now)
+		_, err = tx.ExecContext(ctx, upsertBar, symbol, interval, b.OpenTime, b.Open.String(), b.High.String(), b.Low.String(), b.Close.String(), nullableDecimal(b.Volume), source, now)
 		if err != nil {
 			return out, err
 		}
@@ -244,13 +325,25 @@ func (e *Engine) store(ctx context.Context, symbol string, interval c.KlineInter
 			out.inserted++
 		}
 	}
+	if observation != nil {
+		lag := int64(0)
+		if observation.asOf > 0 {
+			lag = max(0, observation.fetchedAt-observation.asOf)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO kline_series_meta(symbol,interval,feed_as_of,delayed_sec,fetched_at) VALUES(?,?,?,?,?)
+ ON CONFLICT(symbol,interval) DO UPDATE SET feed_as_of=excluded.feed_as_of,delayed_sec=excluded.delayed_sec,fetched_at=excluded.fetched_at
+ WHERE excluded.fetched_at >= kline_series_meta.fetched_at`, symbol, interval, observation.asOf, lag, observation.fetchedAt)
+		if err != nil {
+			return out, err
+		}
+	}
 	return out, tx.Commit()
 }
-func scanBar(rows *sql.Rows) (c.KlineBar, error) {
+func scanBar(rows *sql.Rows, prefix ...any) (c.KlineBar, error) {
 	var b c.KlineBar
 	var o, h, l, cl string
 	var vol sql.NullString
-	if err := rows.Scan(&b.OpenTime, &o, &h, &l, &cl, &vol, &b.Source); err != nil {
+	if err := rows.Scan(append(prefix, &b.OpenTime, &o, &h, &l, &cl, &vol, &b.Source)...); err != nil {
 		return b, err
 	}
 	fields := []*c.Decimal{&b.Open, &b.High, &b.Low, &b.Close}

@@ -85,9 +85,113 @@ func (e *Engine) snapshot(ctx context.Context, r c.AgentCreateRunRequest, refres
 	}
 	d.Symbol, d.ProviderSymbol, d.Interval = series.Symbol, series.ProviderSymbol, r.Interval
 	d.DataSource, d.BarCount, d.Stance, d.SubmitMode = r.DataSource, r.BarCount, r.Stance, r.SubmitMode
-	// Fetch and cache reads can cross an interval boundary. Classify only after both finish.
-	computeFeatures(&d, series.Bars, r.BarCount, time.Now().Unix())
+	d.WorkbookID, d.BypassGate = r.WorkbookID, r.BypassGate
+	// Classify after fetch and cache reads, using the public feed's clock when present.
+	obsUnix := time.Now().Unix()
+	if r.DataSource == c.AgentDataSourcePublic {
+		obsUnix, d.DataLagSeconds, d.DataDelayed, err = e.market.FeedObservation(ctx, d.Symbol, r.Interval, obsUnix)
+		if err != nil {
+			return d, err
+		}
+	}
+	computeFeatures(&d, series.Bars, r.BarCount, obsUnix)
+	mainAsOf := obsUnix
+	if len(d.Bars) > 0 {
+		mainAsOf = d.Bars[len(d.Bars)-1].OpenTime + intervalSeconds[d.Interval]
+	}
+	d.HTFContext = e.buildHTFContext(ctx, r, d.Symbol, mainAsOf, refresh)
 	return d, nil
+}
+
+type htfCompanion struct {
+	role     c.AgentHTFRole
+	interval c.KlineInterval
+}
+
+func htfCompanionSpecs(main c.KlineInterval) []htfCompanion {
+	trend, background := c.AgentHTFRoleTrend, c.AgentHTFRoleBackground
+	switch main {
+	case "1m":
+		return []htfCompanion{{trend, "15m"}, {background, "4h"}}
+	case "5m":
+		return []htfCompanion{{trend, "1h"}, {background, "1d"}}
+	case "15m":
+		return []htfCompanion{{trend, "1h"}, {background, "4h"}}
+	case "1h":
+		return []htfCompanion{{trend, "4h"}, {background, "1d"}}
+	case "4h":
+		return []htfCompanion{{background, "1d"}}
+	}
+	return nil
+}
+
+func (e *Engine) buildHTFContext(ctx context.Context, r c.AgentCreateRunRequest, symbol string, mainAsOfUnix int64, refresh bool) c.List[c.AgentHTFSummary] {
+	const window, warmup = 40, 50
+	out := c.List[c.AgentHTFSummary]{}
+	for _, spec := range htfCompanionSpecs(r.Interval) {
+		s := c.AgentHTFSummary{Role: spec.role, Interval: spec.interval, Status: c.AgentHTFStatusMissing}
+		step := intervalSeconds[spec.interval]
+		if refresh && r.DataSource == c.AgentDataSourcePublic {
+			to := time.Unix(mainAsOfUnix, 0).UTC()
+			from := to.Add(-time.Duration(step*(window+warmup)*4) * time.Second)
+			fetched, err := e.market.Fetch(ctx, c.KlineFetchRequest{Symbol: symbol, Interval: spec.interval, FromTime: &from, ToTime: &to})
+			if err != nil {
+				s.Note = "高周期更新失败：" + err.Error()
+			} else {
+				s.Note = fetched.Notice
+			}
+		}
+		// Include an HTF bar only when the entire interval ends at or before the main close.
+		series, err := e.market.LatestBarsBefore(ctx, symbol, spec.interval, mainAsOfUnix-step, window+warmup)
+		if err != nil {
+			s.Note = appendNote(s.Note, "高周期缓存读取失败："+err.Error())
+		} else {
+			s = summarizeHTF(s, series.Bars, window, mainAsOfUnix)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func summarizeHTF(s c.AgentHTFSummary, bars []c.KlineBar, window int, asOf int64) c.AgentHTFSummary {
+	s.ClosedBarCount = len(bars)
+	if len(bars) < 5 {
+		s.Note = appendNote(s.Note, "已收盘高周期 K 线不足 5 根")
+		return s
+	}
+	d := c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Interval: s.Interval}}
+	computeFeatures(&d, bars, window, asOf)
+	last := d.Bars[len(d.Bars)-1]
+	w := d.WindowFeatures
+	s.Status = c.AgentHTFStatusReady
+	s.LatestClosedOpenTime, s.LatestClose = &last.OpenTime, &last.Close
+	s.LatestEMA20, s.LatestATR14 = w.LatestEMA20, w.LatestATR14
+	s.SwingStructure, s.Zone = w.SwingStructure, w.Zone
+	s.CongestionScore = ptr(w.CongestionScore.Round(2))
+	s.EMARelation = d.BarGeometry[len(d.BarGeometry)-1].EMARelation
+	if len(w.Supports) > 0 {
+		s.NearestSupport = &w.Supports[0]
+	}
+	if len(w.Resistances) > 0 {
+		s.NearestResistance = &w.Resistances[0]
+	}
+	var recent []string
+	for i := len(d.BarGeometry) - 1; i >= len(d.BarGeometry)-5; i-- {
+		g := d.BarGeometry[i]
+		recent = append(recent, kref(g.Seq)+":"+g.BarType)
+	}
+	s.RecentSequence = strings.Join(recent, " ")
+	return s
+}
+
+func appendNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + "。" + b
 }
 
 // computeFeatures is deterministic and never includes a forming bar in indicators or geometry.
