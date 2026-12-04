@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	c "portfolio/internal/contracts"
 	"portfolio/internal/macrocal"
 )
 
@@ -177,6 +178,7 @@ type LegInput struct {
 
 // TradeEvidenceInput carries raw single-trade ledger facts from SQLite.
 type TradeEvidenceInput struct {
+	CloseOutcome       c.CloseOutcome   `json:"close_outcome"`
 	ID                 string           `json:"id"`
 	Ordinal            int              `json:"ordinal"`
 	Symbol             string           `json:"symbol"`

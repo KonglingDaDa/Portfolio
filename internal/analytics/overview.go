@@ -23,45 +23,59 @@ func count(n int) decimal.Decimal { return decimal.NewFromInt(int64(n)) }
 // stats tracks count, signed P&L and the separate win/loss sums needed for
 // expectancy, profit factor and payoff ratio. Unknown samples are never pushed.
 type stats struct {
-	wins, losses, flat int
-	gains, pain        decimal.Decimal
+	wins, losses, flat                            int
+	winSum, lossSum, total, grossGains, grossPain decimal.Decimal
 }
 
-func (s *stats) add(v decimal.Decimal) {
-	switch v.Sign() {
+func (s *stats) addTrade(v decimal.Decimal, outcome c.CloseOutcome) {
+	s.total = s.total.Add(v)
+	if v.IsPositive() {
+		s.grossGains = s.grossGains.Add(v)
+	}
+	if v.IsNegative() {
+		s.grossPain = s.grossPain.Add(v)
+	}
+	switch c.ClassifyCloseOutcome(outcome, v.Sign()) {
 	case 1:
 		s.wins++
-		s.gains = s.gains.Add(v)
+		s.winSum = s.winSum.Add(v)
 	case -1:
 		s.losses++
-		s.pain = s.pain.Add(v)
+		s.lossSum = s.lossSum.Add(v)
 	default:
 		s.flat++
 	}
 }
-func (s *stats) remove(v decimal.Decimal) {
-	switch v.Sign() {
+func (s *stats) removeTrade(v decimal.Decimal, outcome c.CloseOutcome) {
+	s.total = s.total.Sub(v)
+	if v.IsPositive() {
+		s.grossGains = s.grossGains.Sub(v)
+	}
+	if v.IsNegative() {
+		s.grossPain = s.grossPain.Sub(v)
+	}
+	switch c.ClassifyCloseOutcome(outcome, v.Sign()) {
 	case 1:
 		s.wins--
-		s.gains = s.gains.Sub(v)
+		s.winSum = s.winSum.Sub(v)
 	case -1:
 		s.losses--
-		s.pain = s.pain.Sub(v)
+		s.lossSum = s.lossSum.Sub(v)
 	default:
 		s.flat--
 	}
 }
-func (s stats) net() decimal.Decimal { return s.gains.Add(s.pain) }
+func (s stats) net() decimal.Decimal { return s.total }
 func (s stats) size() int            { return s.wins + s.flat + s.losses }
 func (s stats) winRate() *c.Decimal {
 	return divide(count(s.wins).Mul(count(100)), count(s.wins+s.losses))
 }
-func (s stats) profitFactor() *c.Decimal { return divide(s.gains, s.pain.Abs()) }
+func (s stats) profitFactor() *c.Decimal { return divide(s.grossGains, s.grossPain.Abs()) }
 func (s stats) payoff() *c.Decimal {
-	if s.wins == 0 || s.losses == 0 {
+	if s.wins == 0 || s.losses == 0 || !s.winSum.IsPositive() || !s.lossSum.IsNegative() {
 		return nil
 	}
-	return divide(s.gains.Mul(count(s.losses)), s.pain.Abs().Mul(count(s.wins)))
+	return divide(s.winSum.Mul(count(s.losses)), s.lossSum.Abs().Mul(count(s.wins)))
 }
 func (s stats) expectancy() *c.Decimal { return divide(s.net(), count(s.size())) }
 
@@ -92,7 +106,7 @@ func overview(trades []trade, unit c.Unit) c.Overview {
 		if !ok {
 			continue
 		}
-		all.add(v)
+		all.addTrade(v, t.outcome)
 		drop := actual.add(v)
 		if drop.LessThan(maxDrop) {
 			maxDrop = drop
@@ -114,7 +128,7 @@ func overview(trades []trade, unit c.Unit) c.Overview {
 		byDay[t.day] = day
 	}
 	for _, v := range byDay {
-		daily.add(v.Value.Decimal)
+		daily.addTrade(v.Value.Decimal, c.CloseOutcomeUnset)
 		out.DailyPnL = append(out.DailyPnL, v)
 	}
 	slices.SortFunc(out.DailyPnL, func(a, b c.DailyPnLPoint) int { return strings.Compare(a.TradingDay, b.TradingDay) })
@@ -125,7 +139,7 @@ func overview(trades []trade, unit c.Unit) c.Overview {
 	k.NetPnL, k.MaxDrawdown = number(all.net()), number(maxDrop)
 	k.WinRate, k.DailyWinRate = all.winRate(), daily.winRate()
 	k.PayoffRatio, k.ProfitFactor, k.DailyPayoffRatio = all.payoff(), all.profitFactor(), daily.payoff()
-	k.AvgWin, k.AvgLoss = divide(all.gains, count(all.wins)), divide(all.pain, count(all.losses))
+	k.AvgWin, k.AvgLoss = divide(all.winSum, count(all.wins)), divide(all.lossSum, count(all.losses))
 	k.Expectancy = all.expectancy()
 	return out
 }
@@ -147,16 +161,16 @@ func lastR(trades []trade, limit int) c.List[c.Last100RBar] {
 	var rolling stats
 	warm := max(0, start-window+1)
 	for j := warm; j < start; j++ {
-		rolling.add(*valid[j].r)
+		rolling.addTrade(*valid[j].r, valid[j].outcome)
 	}
 	out := make(c.List[c.Last100RBar], 0, len(valid)-start)
 	for j := start; j < len(valid); j++ {
 		if j > start && j >= window {
-			rolling.remove(*valid[j-window].r)
+			rolling.removeTrade(*valid[j-window].r, valid[j-window].outcome)
 		}
 		t := valid[j]
-		rolling.add(*t.r)
-		out = append(out, c.Last100RBar{TradeID: t.id, Symbol: t.symbol, TradingDay: t.day, NetPnL: number(t.net), RealizedR: number(*t.r), Grade: t.grade, RollingWinRate: rolling.winRate(), RollingExpectancy: rolling.expectancy()})
+		rolling.addTrade(*t.r, t.outcome)
+		out = append(out, c.Last100RBar{TradeID: t.id, CloseOutcome: t.outcome, Symbol: t.symbol, TradingDay: t.day, NetPnL: number(t.net), RealizedR: number(*t.r), Grade: t.grade, RollingWinRate: rolling.winRate(), RollingExpectancy: rolling.expectancy()})
 	}
 	return out
 }

@@ -37,7 +37,7 @@ func readTrade(row scanner) (t c.Trade, err error) {
 		&t.Direction, &t.TradeStyle, &t.TotalQty, &t.AvgEntryPrice, &t.AvgExitPrice, &t.InitialStopPrice, &t.TargetPrice,
 		&t.MultiplierSnapshot, &t.GrossPnL, &t.TotalFees, &t.NetPnL, &t.InitialRisk1R, &t.PlannedR, &t.RealizedR, &t.IsManualR,
 		&t.MAEPrice, &t.MFEPrice, &t.MAER, &t.MFER, &t.MarketCycle, &t.AlwaysIn, &setups, &mistakes,
-		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID, &t.AttachmentCount, &t.Revision, &t.LessonSummaryMD, &t.SignalBarQuality, &t.EntryOrderType, &t.OpenType, &t.RefAligned); err != nil {
+		&t.PlanAdherence, &t.Grade, &t.NotesMD, &t.ScreenshotAttachmentID, &t.ImportBatchID, &t.AttachmentCount, &t.Revision, &t.LessonSummaryMD, &t.SignalBarQuality, &t.EntryOrderType, &t.OpenType, &t.RefAligned, &t.CloseOutcome); err != nil {
 		return t, err
 	}
 	if t.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {
@@ -138,6 +138,9 @@ func writeTrade(ctx context.Context, tx *sql.Tx, t *c.TradeDetail) error {
 	if err := writeReviewMeta(ctx, tx, &t.Trade); err != nil {
 		return err
 	}
+	if err := writeCloseOutcome(ctx, tx, &t.Trade); err != nil {
+		return err
+	}
 	return writeAttachments(ctx, tx, t)
 }
 
@@ -184,6 +187,7 @@ func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.T
 		return nil, err
 	}
 	if previous != nil {
+		base.CloseOutcome = previous.CloseOutcome
 		base.Revision = previous.Revision + 1
 		base.LessonSummaryMD, base.SignalBarQuality = previous.LessonSummaryMD, previous.SignalBarQuality
 		base.EntryOrderType, base.OpenType, base.RefAligned = previous.EntryOrderType, previous.OpenType, previous.RefAligned
@@ -211,6 +215,14 @@ func prepareTrade(ctx context.Context, q querier, in c.TradeInput, previous *c.T
 	}
 	if err != nil {
 		return nil, err
+	}
+	for j := range trades {
+		if trades[j].ClosedAt == nil {
+			if in.CloseOutcome != nil && *in.CloseOutcome != c.CloseOutcomeUnset {
+				return nil, invalidRequest("持仓中交易不能设置平仓结果")
+			}
+			trades[j].CloseOutcome = c.CloseOutcomeUnset
+		}
 	}
 	if in.TradingDay != nil {
 		day, err := time.Parse(dateLayout, *in.TradingDay)

@@ -23,6 +23,7 @@ insufficient_evidence 必须为 JSON 布尔值 true 或 false，不能写成字�
 const diagnosisSnapshot = `
 WITH day_trades AS (
  SELECT json_object('id',id,'revision',COALESCE((SELECT revision FROM trade_review_meta WHERE trade_id=trades.id),1),'hold_minutes',CASE WHEN closed_at IS NOT NULL THEN round((julianday(closed_at)-julianday(opened_at))*1440,2) END,'symbol',symbol,'direction',direction,'trade_style',trade_style,
+  'close_outcome',COALESCE((SELECT close_outcome FROM trade_close_outcomes WHERE trade_id=trades.id),''),
   'opened_at',opened_at,'closed_at',closed_at,'total_qty',total_qty,'avg_entry_price',avg_entry_price,
   'avg_exit_price',avg_exit_price,'initial_stop_price',initial_stop_price,'target_price',target_price,
   'multiplier_amount',multiplier_snapshot,'gross_pnl',gross_pnl,'total_fees_amount',total_fees,'initial_risk_amount',initial_risk_1r,

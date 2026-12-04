@@ -104,6 +104,7 @@ func Tilt(grade c.Grade, adherence c.PlanAdherence) string {
 // SQL-backed history pushes the direct fields down and uses MatchExact for the
 // time-zone and decimal predicates; workbook history uses Matches for both.
 type DrillFilter struct {
+	CloseOutcome                                                           string
 	TradeID, SetupTag, MarketCycle, Session, HoldDuration, Tilt, Excursion string
 	Weekday                                                                *int
 	MissingR                                                               bool
@@ -111,7 +112,7 @@ type DrillFilter struct {
 
 func ParseDrillFilter(q url.Values) (DrillFilter, error) {
 	f := DrillFilter{
-		TradeID: q.Get("trade_id"), SetupTag: q.Get("setup_tag"), MarketCycle: q.Get("market_cycle"),
+		CloseOutcome: q.Get("close_outcome"), TradeID: q.Get("trade_id"), SetupTag: q.Get("setup_tag"), MarketCycle: q.Get("market_cycle"),
 		Session: q.Get("session"), HoldDuration: q.Get("hold_duration"), Tilt: q.Get("tilt"), Excursion: q.Get("excursion"),
 	}
 	for _, x := range []struct {
@@ -139,6 +140,9 @@ func ParseDrillFilter(q url.Values) (DrillFilter, error) {
 		}
 		f.MissingR = v
 	}
+	if f.CloseOutcome != UnsetFilter && !c.ValidCloseOutcome(c.CloseOutcome(f.CloseOutcome)) {
+		return f, fmt.Errorf("Invalid close_outcome")
+	}
 	return f, nil
 }
 
@@ -147,7 +151,8 @@ func (f DrillFilter) NeedsExact() bool {
 }
 
 func (f DrillFilter) MatchExact(t c.Trade) bool {
-	return (f.Session == "" || f.Session == Session(t.OpenedAt)) &&
+	return (f.CloseOutcome == "" || (t.ClosedAt != nil && matchesLabel(f.CloseOutcome, string(t.CloseOutcome)))) &&
+		(f.Session == "" || f.Session == Session(t.OpenedAt)) &&
 		(f.HoldDuration == "" || (t.ClosedAt != nil && f.HoldDuration == HoldBucket(t.ClosedAt.Sub(t.OpenedAt)))) &&
 		(f.Excursion == "" || (t.ClosedAt != nil && matchExcursion(t, f.Excursion)))
 }

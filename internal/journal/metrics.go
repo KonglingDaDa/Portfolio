@@ -63,14 +63,17 @@ func sortExecutions(legs []c.TradeExecution) {
 // keep the result null when no trade has an observed R.
 func Performance(trades []c.TradeDetail) (out c.DayPerformance) {
 	var best *c.TradeDetail
-	var wins int64
+	var wins, losses int64
 	for i := range trades {
 		v := &trades[i]
 		out.TradeCount++
 		out.NetPnL = money(out.NetPnL.Add(v.NetPnL.Decimal))
 		out.PnLSequence = append(out.PnLSequence, v.NetPnL)
-		if v.NetPnL.IsPositive() {
+		switch c.ClassifyCloseOutcome(v.CloseOutcome, v.NetPnL.Sign()) {
+		case 1:
 			wins++
+		case -1:
+			losses++
 		}
 		if v.RealizedR != nil {
 			if out.RealizedR == nil {
@@ -82,9 +85,11 @@ func Performance(trades []c.TradeDetail) (out c.DayPerformance) {
 			best = v
 		}
 	}
-	if best != nil {
-		rate := decimal.NewFromInt(wins).Mul(hundred).Div(decimal.NewFromInt(int64(out.TradeCount)))
+	if wins+losses > 0 {
+		rate := decimal.NewFromInt(wins).Mul(hundred).DivRound(decimal.NewFromInt(wins+losses), 24)
 		out.WinRate = moneyPtr(rate)
+	}
+	if best != nil {
 		out.BestTradeID = &best.ID
 	}
 	out.DeepestNetLoss = money(deepestNetLoss(trades))
@@ -202,10 +207,12 @@ func discipline(trades []c.TradeDetail, rules map[c.RedLineKey]c.RedLineRule) c.
 	var streak int64
 	running, peak := decimal.Zero, decimal.Zero
 	for _, t := range closing {
-		if t.NetPnL.IsNegative() {
-			streak++
-		} else {
-			streak = 0
+		if t.CloseOutcome != c.CloseOutcomeBreakeven {
+			if c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) < 0 {
+				streak++
+			} else {
+				streak = 0
+			}
 		}
 		running = running.Add(t.NetPnL.Decimal)
 		peak = decimal.Max(peak, running)

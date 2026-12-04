@@ -28,7 +28,7 @@ func buildBreakdown(trades []trade, unit c.Unit, dimension c.AnalyticsDimension)
 		for _, label := range dimensionLabels(t, dimension) {
 			labels[label] = true
 			s := buckets[label]
-			s.add(v)
+			s.addTrade(v, t.outcome)
 			buckets[label] = s
 		}
 	}
@@ -36,7 +36,7 @@ func buildBreakdown(trades []trade, unit c.Unit, dimension c.AnalyticsDimension)
 		s := buckets[label]
 		out.Buckets = append(out.Buckets, c.DimensionBucket{
 			Key: label, TradeCount: s.size(), Wins: s.wins, Losses: s.losses, BreakEven: s.flat,
-			WinRate: s.winRate(), AvgWin: divide(s.gains, count(s.wins)), AvgLoss: divide(s.pain, count(s.losses)),
+			WinRate: s.winRate(), AvgWin: divide(s.winSum, count(s.wins)), AvgLoss: divide(s.lossSum, count(s.losses)),
 			PayoffRatio: s.payoff(), ProfitFactor: s.profitFactor(), Expectancy: s.expectancy(), NetPnL: number(s.net()),
 		})
 	}
@@ -56,8 +56,8 @@ func streaks(trades []trade, unit c.Unit) c.StreakSummary {
 	var mae, mfe, capture mean
 	one := decimal.NewFromInt(1)
 	for _, t := range trades {
-		if v, ok := t.metric(unit); ok {
-			switch v.Sign() {
+		if v, ok := t.metric(unit); ok && t.outcome != c.CloseOutcomeBreakeven {
+			switch c.ClassifyCloseOutcome(t.outcome, v.Sign()) {
 			case 1:
 				out.CurrentStreak = max(out.CurrentStreak, 0) + 1
 				out.MaxWinStreak = max(out.MaxWinStreak, out.CurrentStreak)

@@ -87,7 +87,7 @@ func scanTrade(row scanner) (v c.Trade, err error) {
 	v.KeyTradeReasons = c.List[string]{}
 	var opened, setup, mistakes string
 	var closed *string
-	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount, &v.Revision, &v.LessonSummaryMD, &v.SignalBarQuality, &v.EntryOrderType, &v.OpenType, &v.RefAligned); err != nil {
+	if err = row.Scan(&v.ID, &v.WorkbookID, &v.Symbol, &v.RawSymbol, &v.TradingDay, &opened, &closed, &v.Weekday, &v.Direction, &v.TradeStyle, &v.TotalQty, &v.AvgEntryPrice, &v.AvgExitPrice, &v.InitialStopPrice, &v.TargetPrice, &v.MultiplierSnapshot, &v.GrossPnL, &v.TotalFees, &v.NetPnL, &v.InitialRisk1R, &v.PlannedR, &v.RealizedR, &v.IsManualR, &v.MAEPrice, &v.MFEPrice, &v.MAER, &v.MFER, &v.MarketCycle, &v.AlwaysIn, &setup, &mistakes, &v.PlanAdherence, &v.Grade, &v.NotesMD, &v.ScreenshotAttachmentID, &v.ImportBatchID, &v.AttachmentCount, &v.Revision, &v.LessonSummaryMD, &v.SignalBarQuality, &v.EntryOrderType, &v.OpenType, &v.RefAligned, &v.CloseOutcome); err != nil {
 		return v, err
 	}
 	if v.OpenedAt, err = time.Parse(time.RFC3339Nano, opened); err != nil {

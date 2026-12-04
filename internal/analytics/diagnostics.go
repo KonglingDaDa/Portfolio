@@ -20,12 +20,14 @@ func dimensionParam(raw string) c.AnalyticsDimension {
 }
 
 func validDimension(v c.AnalyticsDimension) bool {
-	return slices.Contains([]c.AnalyticsDimension{c.AnalyticsDimensionSymbol, c.AnalyticsDimensionSession, c.AnalyticsDimensionWeekday, c.AnalyticsDimensionMarketCycle, c.AnalyticsDimensionSetup, c.AnalyticsDimensionHoldDuration, c.AnalyticsDimensionDirection, c.AnalyticsDimensionAdherence, c.AnalyticsDimensionTradeStyle}, v)
+	return slices.Contains([]c.AnalyticsDimension{c.AnalyticsDimensionSymbol, c.AnalyticsDimensionSession, c.AnalyticsDimensionWeekday, c.AnalyticsDimensionMarketCycle, c.AnalyticsDimensionSetup, c.AnalyticsDimensionHoldDuration, c.AnalyticsDimensionDirection, c.AnalyticsDimensionAdherence, c.AnalyticsDimensionTradeStyle, c.AnalyticsDimensionCloseOutcome}, v)
 }
 
 func dimensionLabels(t trade, d c.AnalyticsDimension) []string {
 	var v string
 	switch d {
+	case c.AnalyticsDimensionCloseOutcome:
+		v = string(t.outcome)
 	case c.AnalyticsDimensionSymbol:
 		v = t.symbol
 	case c.AnalyticsDimensionSession:
@@ -69,6 +71,8 @@ func axisLabels(d c.AnalyticsDimension, labels map[string]bool) []string {
 	}
 	var order []string
 	switch d {
+	case c.AnalyticsDimensionCloseOutcome:
+		order = []string{string(c.CloseOutcomeTakeProfit), string(c.CloseOutcomeTrailProfit), string(c.CloseOutcomeBreakeven), string(c.CloseOutcomeTrailLoss), string(c.CloseOutcomeStopLoss), tradequery.UnsetLabel}
 	case c.AnalyticsDimensionSession:
 		order = tradequery.SessionLabels()
 	case c.AnalyticsDimensionHoldDuration:
@@ -104,7 +108,7 @@ func matrix(trades []trade, unit c.Unit, x, y c.AnalyticsDimension) c.CrossMatri
 				seenY[b] = true
 				key := coordinate{a, b}
 				s := cells[key]
-				s.add(v)
+				s.addTrade(v, t.outcome)
 				cells[key] = s
 			}
 		}
