@@ -7,14 +7,14 @@
 
 ## 1. Group 1: Close Outcome Persistence, Canonical Win-Rate Engine, and AI Gateway Export (Disjoint Backend A)
 
-- [ ] 1.1 Wire `close_outcome` read/write/validation and `CLOSE_OUTCOME` drill filtering across `internal/intraday/` (`store.go, review.go, history.go, tradequery/drill.go`) and verify `go test -race ./internal/intraday/...` passes
-- [ ] 1.2 Unify win/loss/breakeven, win-rate, streak, `CLOSE_OUTCOME` breakdown/matrix, and consecutive-loss red-line math across `internal/analytics/`, `internal/journal/metrics.go`, and `internal/aicoach/`, and verify unit + property tests pass for `TAKE_PROFIT / TRAIL_PROFIT / TRAIL_LOSS / STOP_LOSS / BREAKEVEN` (including fee-negative breakeven trades)
+- [x] 1.1 Wire `close_outcome` read/write/validation and `CLOSE_OUTCOME` drill filtering across `internal/intraday/` (`store.go, review.go, history.go, tradequery/drill.go`) and verify `go test -race ./internal/intraday/...` passes
+- [x] 1.2 Unify win/loss/breakeven, win-rate, streak, `CLOSE_OUTCOME` breakdown/matrix, and consecutive-loss red-line math across `internal/analytics/`, `internal/journal/metrics.go`, and `internal/aicoach/`, and verify unit + property tests pass for `TAKE_PROFIT / TRAIL_PROFIT / TRAIL_LOSS / STOP_LOSS / BREAKEVEN` (including fee-negative breakeven trades)
 - [x] 1.3 Export reusable SSRF-safe streaming completion helper `StreamCompletion` (with reasoning/content deltas and Zen latch helpers) in `internal/ai/` and verify `go test -race ./internal/ai/...` passes
 
 ## 2. Group 2: Native Chart Agent Backend Engine (`internal/paagent` & `internal/marketdata` Helper, Disjoint Backend B)
 
-- [ ] 2.1 Implement `internal/paagent/{store.go,features.go,incremental.go}` (`state/pa_agent.db` WAL store, forming-bar separation, bug-free `EMA20/ATR14` + per-bar geometry + window structure + Measured Move + `shiftKlineRefs` incremental delta) and verify deterministic geometry & incremental unit tests pass
-- [ ] 2.2 Implement `internal/paagent/{prompts.go,validator.go,orchestrator.go,chat.go,routes.go}` (100% generic neutral two-stage prompts, dynamic local `TradingPlaybook` + `memory_entries` + closed-trade experience routing, Stage-1 `wait` short-circuit & overlay continuity, strict monotonic price validator, SSE streaming, `K1`-anchored multi-turn chat, and `zen_mode` redaction) and wire into `internal/server/router.go` with full race-enabled unit/HTTP tests
+- [x] 2.1 Implement `internal/paagent/{store.go,features.go,incremental.go}` (`state/pa_agent.db` WAL store, forming-bar separation, bug-free `EMA20/ATR14` + per-bar geometry + window structure + Measured Move + `shiftKlineRefs` incremental delta) and verify deterministic geometry & incremental unit tests pass
+- [x] 2.2 Implement `internal/paagent/{prompts.go,validator.go,orchestrator.go,chat.go,routes.go}` (100% generic neutral two-stage prompts, dynamic local `TradingPlaybook` + `memory_entries` + closed-trade experience routing, Stage-1 `wait` short-circuit & overlay continuity, strict monotonic price validator, SSE streaming, `K1`-anchored multi-turn chat, and `zen_mode` redaction) and wire into `internal/server/router.go` with full race-enabled unit/HTTP tests
 
 ## 3. Group 3: Standalone Chart Agent Workbench UI & Close Outcome Pills (Disjoint Frontend)
 
