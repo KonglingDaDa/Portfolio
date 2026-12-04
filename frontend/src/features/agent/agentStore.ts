@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { agentRunChatURL, agentRunStreamURL, api } from '../../contracts/api';
-import type { AgentCreateRunRequest, AgentFollowupTurn, AgentRunDetail, AgentRunState, AgentStreamEvent, AgentStreamEventKind } from '../../contracts/types';
+import type { AgentChatRequest, AgentCreateRunRequest, AgentFollowupTurn, AgentRunDetail, AgentRunState, AgentStreamEvent, AgentStreamEventKind } from '../../contracts/types';
 import { errorText } from '../statistics/shared/hooks';
 import { isRunning } from './agentLabels';
 
@@ -24,9 +24,15 @@ export interface AgentRunEntry {
   error: string | null;
   /** Latest stage-boundary or system line, shown in the stream tab ("阶段一完成", "阶段二已本地短路"…). */
   events: readonly { seq: number; kind: AgentStreamEventKind; text: string }[];
+  /** A follow-up is in flight for this run (survives tab switches and page changes). */
+  chatSending: boolean;
 }
 
-interface Conn { controller: AbortController; lastSeq: number; live: LiveText; failures: number; timer: number | null }
+/**
+ * One SSE connection. `base` is the persisted text at open time, shown for any field the stream has not (re)sent
+ * yet, e.g. stage 1 while a forced stage 2 streams. `notBefore` (ms) skips events older than a forced re-run.
+ */
+interface Conn { controller: AbortController; lastSeq: number; live: LiveText; base: LiveText; notBefore: number | null; failures: number; timer: number | null }
 
 const EMPTY_LIVE: LiveText = { stage1Thinking: '', stage1Content: '', stage2Thinking: '', stage2Content: '' };
 const entries = new Map<string, AgentRunEntry>();
@@ -51,7 +57,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 function put(id: string, patch: Partial<AgentRunEntry>, soon = false) {
-  const prev = entries.get(id) ?? { id, detail: null, live: EMPTY_LIVE, chatLive: null, state: null, streaming: false, error: null, events: [] };
+  const prev = entries.get(id) ?? { id, detail: null, live: EMPTY_LIVE, chatLive: null, state: null, streaming: false, error: null, events: [], chatSending: false };
   entries.set(id, { ...prev, ...patch });
   if (soon) notifySoon(); else notify();
 }
@@ -101,15 +107,22 @@ export function shouldAcceptSnapshot(currentState: AgentRunState | null, incomin
 }
 
 export function reconcileLive(detail: AgentRunDetail, streamLive: LiveText | null, hasStreamEvents: boolean): LiveText {
-  const authoritative: LiveText = {
-    stage1Thinking: detail.stage1_thinking,
-    stage1Content: detail.stage1_content,
-    stage2Thinking: detail.stage2_thinking,
-    stage2Content: detail.stage2_content,
-  };
+  const authoritative = persistedLive(detail);
   if (!isRunning(detail.state)) return authoritative;
-  if (hasStreamEvents && streamLive) return streamLive;
+  if (hasStreamEvents && streamLive) return overlayLive(authoritative, streamLive);
   return authoritative;
+}
+
+export function persistedLive(detail: AgentRunDetail): LiveText {
+  return { stage1Thinking: detail.stage1_thinking, stage1Content: detail.stage1_content, stage2Thinking: detail.stage2_thinking, stage2Content: detail.stage2_content };
+}
+
+/** Per field: streamed text replaces the base once it exists (never concatenated); untouched fields keep the base. */
+export function overlayLive(base: LiveText, stream: LiveText): LiveText {
+  return {
+    stage1Thinking: stream.stage1Thinking || base.stage1Thinking, stage1Content: stream.stage1Content || base.stage1Content,
+    stage2Thinking: stream.stage2Thinking || base.stage2Thinking, stage2Content: stream.stage2Content || base.stage2Content,
+  };
 }
 
 async function refresh(id: string) {
@@ -159,15 +172,26 @@ function dispatch(id: string, conn: Conn, name: string, data: string): boolean {
   if (!event || event.seq <= conn.lastSeq) return true;
   conn.lastSeq = event.seq;
   conn.failures = 0;
+  if (skipBeforeForce(conn.notBefore, event)) return true;
   conn.live = applyDelta(conn.live, event);
   const entry = entries.get(id);
   const line = EVENT_TEXT[event.kind] ?? (event.kind === 'STAGE' && event.delta ? event.delta : null);
   const events = line ? [...(entry?.events ?? []), { seq: event.seq, kind: event.kind, text: event.kind === 'ERROR' && event.delta ? `${line}：${event.delta}` : line }].slice(-30) : entry?.events ?? [];
-  put(id, { live: conn.live, state: event.state, events, streaming: true, ...(event.kind === 'ERROR' ? { error: event.delta || '分析失败' } : {}) }, !line);
+  put(id, { live: overlayLive(conn.base, conn.live), state: event.state, events, streaming: true, ...(event.kind === 'ERROR' ? { error: event.delta || '分析失败' } : {}) }, !line);
   // Terminal by kind or by state (DONE / ERROR / CANCELLED): stop reading and pull the persisted detail once.
   const terminal = event.kind === 'DONE' || event.kind === 'ERROR' || !isRunning(event.state);
   if (terminal || BOUNDARY.has(event.kind)) void refresh(id);
   return !terminal;
+}
+
+/**
+ * After a forced stage 2 the server may replay the original run's events (ending in DONE) before the new ones.
+ * Those carry an occurred_at older than the force request and are skipped (their seq still advances the cursor).
+ */
+export function skipBeforeForce(notBefore: number | null, event: AgentStreamEvent): boolean {
+  if (notBefore === null) return false;
+  const at = Date.parse(event.occurred_at);
+  return Number.isFinite(at) && at < notBefore;
 }
 
 async function connect(id: string, conn: Conn) {
@@ -224,9 +248,9 @@ function retry(id: string, conn: Conn, why: string) {
   conn.timer = window.setTimeout(() => { if (conns.get(id) === conn) run(id, conn); }, delay);
 }
 
-function openStream(id: string) {
+function openStream(id: string, base: LiveText = EMPTY_LIVE, notBefore: number | null = null) {
   if (conns.has(id)) return;
-  const conn: Conn = { controller: new AbortController(), lastSeq: -1, live: EMPTY_LIVE, failures: 0, timer: null };
+  const conn: Conn = { controller: new AbortController(), lastSeq: -1, live: EMPTY_LIVE, base, notBefore, failures: 0, timer: null };
   conns.set(id, conn);
   put(id, { streaming: true });
   run(id, conn);
@@ -263,15 +287,49 @@ export async function cancelRun(id: string): Promise<void> {
   closeStream(id);
 }
 
-/** Follow-up question; streams THINKING/CONTENT chunks in real time and appends the persisted turn on completion. */
-export async function sendFollowup(id: string, message: string): Promise<AgentFollowupTurn> {
+/**
+ * 「强制深入阶段二」: POST /agent/runs/{id}/stage2 re-runs stage 2 on the run's own stage-1 snapshot. The entry is moved
+ * to ROUTING explicitly (an operator action, not a delayed GET, so the terminal→running guard of shouldAcceptSnapshot
+ * does not apply here) and refreshSeq is bumped so an older in-flight GET carrying DONE cannot land afterwards.
+ */
+export async function forceStage2(id: string): Promise<void> {
+  const entry = entries.get(id);
+  if (!entry?.detail || isRunning(entry.state)) return;
+  const startedAt = Date.now();
+  const detail = await api.forceAgentStage2(id);
+  closeStream(id);
+  const state: AgentRunState = isRunning(detail.state) ? detail.state : 'ROUTING';
+  const next = forcedEntry(entries.get(id) ?? entry, detail, state);
+  refreshSeq.set(id, (refreshSeq.get(id) ?? 0) + 1);
+  put(id, next);
+  openStream(id, next.live, startedAt - FORCE_CLOCK_SLACK_MS);
+}
+
+/** Allows for a client clock running ahead of the server when filtering replayed pre-force events. */
+const FORCE_CLOCK_SLACK_MS = 5000;
+
+/** Entry patch right after a forced stage 2 was accepted: running state, stage-2 text cleared, stage 1 kept. */
+export function forcedEntry(prev: AgentRunEntry, detail: AgentRunDetail, state: AgentRunState): Partial<AgentRunEntry> & { live: LiveText } {
+  const live: LiveText = { ...persistedLive(detail), stage2Thinking: '', stage2Content: '' };
+  return {
+    detail: { ...detail, state, gate_short_circuited: false }, state, live, error: null,
+    events: [...prev.events, { seq: (prev.events.at(-1)?.seq ?? 0) + 0.5, kind: 'STAGE' as const, text: '已请求强制深入阶段二推演' }].slice(-30),
+  };
+}
+
+/**
+ * Follow-up question; streams THINKING/CONTENT chunks in real time and appends the persisted turn on completion.
+ * `refreshSnapshot` asks the backend to fold the bars closed since the run into the answer (refresh_snapshot).
+ */
+export async function sendFollowup(id: string, message: string, refreshSnapshot = true): Promise<AgentFollowupTurn> {
+  if (entries.get(id)?.chatSending) throw new Error('上一条追问仍在生成，请稍候');
   let reasoning = '', answer = '';
-  put(id, { chatLive: { question: message, reasoning: '', answer: '' } });
+  put(id, { chatLive: { question: message, reasoning: '', answer: '' }, chatSending: true });
   try {
     const response = await fetch(sameOriginChatURL(id), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, refresh_snapshot: refreshSnapshot } satisfies AgentChatRequest),
     });
     const ct = response.headers.get('Content-Type') ?? '';
     if (!response.ok) {
@@ -281,8 +339,8 @@ export async function sendFollowup(id: string, message: string): Promise<AgentFo
     if (!ct.includes('text/event-stream') || !response.body) {
       const turn = await response.json() as AgentFollowupTurn;
       const entry = entries.get(id);
-      if (entry?.detail) put(id, { chatLive: null, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== turn.id), turn] } });
-      else put(id, { chatLive: null });
+      if (entry?.detail) put(id, { chatLive: null, chatSending: false, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== turn.id), turn] } });
+      else put(id, { chatLive: null, chatSending: false });
       return turn;
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -316,11 +374,11 @@ export async function sendFollowup(id: string, message: string): Promise<AgentFo
       throw new Error('追问连接中断，未收到持久化回答，请重试');
     }
     const entry = entries.get(id);
-    if (entry?.detail) put(id, { chatLive: null, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== finalTurn.id), finalTurn] } });
-    else put(id, { chatLive: null });
+    if (entry?.detail) put(id, { chatLive: null, chatSending: false, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== finalTurn.id), finalTurn] } });
+    else put(id, { chatLive: null, chatSending: false });
     return finalTurn;
   } catch (error) {
-    put(id, { chatLive: null });
+    put(id, { chatLive: null, chatSending: false });
     throw error;
   }
 }
@@ -349,6 +407,8 @@ export async function resumeAgentRuns(): Promise<void> {
   }
 }
 
+/** Current page run id outside React (async continuations that must not act on a stale closure). */
+export const getPageRun = () => pageRunId;
 export const getAgentEntry = (id: string | null) => (id ? entries.get(id) ?? null : null);
 const activeCount = () => [...entries.values()].filter((e) => isRunning(e.state)).length;
 

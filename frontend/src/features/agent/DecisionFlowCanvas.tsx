@@ -13,6 +13,8 @@ interface Props {
   shortCircuited: boolean; zen: boolean;
   /** Demo replay drives the progress from outside (0..steps); null = own play controls. */
   externalProgress?: number | null;
+  /** Called with the traced node when a step node is picked (drives the chart bar focus). */
+  onPickNode?: ((node: AgentTraceNode) => void) | null;
 }
 
 /**
@@ -20,7 +22,7 @@ interface Props {
  * is a dim dashed ghost. Particles flow along taken Bézier edges; the terminal node breathes. With reduced motion
  * the flow is drawn complete and still, and particles / pulse are off.
  */
-export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, zen, externalProgress = null }: Props) {
+export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, zen, externalProgress = null, onPickNode = null }: Props) {
   const layout = useMemo(() => layoutDecisionFlow(gates, strategy, terminal, shortCircuited), [gates, strategy, terminal, shortCircuited]);
   const reduced = reducedMotion();
   const [progress, setProgress] = useState(() => (reduced ? layout.steps : 0));
@@ -92,7 +94,7 @@ export function DecisionFlowCanvas({ gates, strategy, terminal, shortCircuited, 
             <text x={10} y={35} className="ag-node-sub">{nodeSubtitle(n)}</text>
             <foreignObject x="0" y="0" width={NODE_W} height={NODE_H}>
               <button type="button" className="ag-node-hit" tabIndex={n.kind === 'alt' ? -1 : 0}
-                aria-label={`${maskPrices(n.title, zen)}${n.answer ? `：${n.answer}` : ''}`} onClick={() => setPicked(n)} />
+                aria-label={`${maskPrices(n.title, zen)}${n.answer ? `：${n.answer}` : ''}`} onClick={() => { setPicked(n); if (n.source && onPickNode) onPickNode(n.source); }} />
             </foreignObject>
           </g>)}
         </svg>

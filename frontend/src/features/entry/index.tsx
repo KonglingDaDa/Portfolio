@@ -34,12 +34,16 @@ function seedFrom(t: TradeDetail): EntrySeed {
 
 const nowNY = () => isoToZoned(new Date().toISOString(), 'America/New_York').slice(0, 16);
 
-/** #agent pending order → a QUICK form seed. Prices stay as typed text; nothing is submitted until the user saves. */
+/**
+ * #agent pending order → a QUICK form seed. Prices stay as typed text; nothing is submitted until the user saves.
+ * Stage-1 context (市场周期 / Always-In), the order type and the plan notes pre-fill their chips and fields.
+ */
 function seedFromAgent(draft: AgentEntryDraft, workbookId: string): EntrySeed {
   return {
     workbookId, symbol: draft.symbol, direction: draft.direction, style: 'SCALP', mode: 'QUICK', zone: 'America/New_York',
-    at: nowNY(), marketCycle: '', alwaysIn: '',
+    at: nowNY(), marketCycle: draft.marketCycle ?? '', alwaysIn: draft.alwaysIn ?? '',
     ...(draft.entry ? { entry: draft.entry } : {}), ...(draft.stop ? { stop: draft.stop } : {}), ...(draft.target ? { target: draft.target } : {}),
+    ...(draft.entryOrder ? { entryOrder: draft.entryOrder } : {}), ...(draft.notes ? { notes: draft.notes } : {}),
   };
 }
 
@@ -136,11 +140,11 @@ export function EntryPage() {
       {workbooks.length === 0 && <ErrorBanner message="尚未读取到工作表，录入需要先有工作表。" onRetry={reloadWorkbooks} />}
 
       <div role="tabpanel" aria-labelledby="ix-tab-manual" hidden={tab !== 'manual'}>
-        {pendingEdit ? <Loading label="正在读取待编辑交易…" /> : instruments.data
-          ? <ManualEntry key={editing ? `edit-${editing.id}` : `new-${fresh.rev}`} instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId}
-            zen={prefs.zen_mode} redLines={redLines.data} editing={editing} seed={editing ? null : fresh.seed}
-            onDoneEditing={doneEditing} onSaved={(result, edited) => setSaved({ result, edited })} />
-          : instruments.loading && <Loading label="正在读取品种表…" />}
+        {pendingEdit && <Loading label="正在读取待编辑交易…" />}
+        {!pendingEdit && instruments.data && <ManualEntry key={editing ? `edit-${editing.id}` : `new-${fresh.rev}`} instruments={instruments.data} workbooks={workbooks} defaultWorkbookId={workbookId}
+          zen={prefs.zen_mode} redLines={redLines.data} editing={editing} seed={editing ? null : fresh.seed}
+          onDoneEditing={doneEditing} onSaved={(result, edited) => setSaved({ result, edited })} />}
+        {!pendingEdit && !instruments.data && instruments.loading && <Loading label="正在读取品种表…" />}
       </div>
       <div role="tabpanel" aria-labelledby="ix-tab-csv" hidden={tab !== 'csv'}>
         {tab === 'csv' && <CsvImport workbooks={workbooks} defaultWorkbookId={workbookId} zen={prefs.zen_mode} onViewBatch={viewBatch} />}

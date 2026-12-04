@@ -1,23 +1,58 @@
 import { useState } from 'react';
 import type { AgentTerminalVerdict, AgentTraceNode } from '../../contracts/types';
 import { PHASE_LABEL, TERMINAL_LABEL } from './agentLabels';
+import { nodeFocus } from './barRefs';
+import { DecisionFlowCanvas } from './DecisionFlowCanvas';
+import type { FocusBars } from './KRefText';
 import { maskPrices } from './privacy';
+
+export type TreeMode = 'list' | 'viz';
 
 interface Props {
   gates: readonly AgentTraceNode[]; strategy: readonly AgentTraceNode[]; terminal: AgentTerminalVerdict | null;
   shortCircuited: boolean; zen: boolean;
+  mode: TreeMode; onMode: (mode: TreeMode) => void;
+  /** Demo replay drives the animation progress (0..steps); null = own play controls. */
+  externalProgress: number | null;
+  onFocus: FocusBars | null;
+}
+
+/** 二元决策树: one tab, two views (路径列表 table + grouped nodes / 动画推演 SVG flow); either one focuses the chart. */
+export function TreeTab(props: Props) {
+  const { mode, onMode, onFocus, gates, strategy, terminal, shortCircuited, zen, externalProgress } = props;
+  const focusNode = (node: AgentTraceNode) => { const f = nodeFocus(node); if (f && onFocus) onFocus(f); };
+  return (
+    <div className="ag-tree-tab">
+      <div className="ix-seg ix-seg-sm ag-tree-modes" role="group" aria-label="决策树视图">
+        <button type="button" aria-pressed={mode === 'list'} onClick={() => onMode('list')} data-testid="agent-tree-mode-list">路径列表</button>
+        <button type="button" aria-pressed={mode === 'viz'} onClick={() => onMode('viz')} data-testid="agent-tree-mode-viz">动画推演</button>
+      </div>
+      {mode === 'list'
+        ? <TreeList gates={gates} strategy={strategy} terminal={terminal} shortCircuited={shortCircuited} zen={zen} onNode={focusNode} />
+        : <DecisionFlowCanvas gates={gates} strategy={strategy} terminal={terminal} shortCircuited={shortCircuited} zen={zen}
+          externalProgress={externalProgress} onPickNode={focusNode} />}
+    </div>
+  );
+}
+
+interface ListProps {
+  gates: readonly AgentTraceNode[]; strategy: readonly AgentTraceNode[]; terminal: AgentTerminalVerdict | null;
+  shortCircuited: boolean; zen: boolean; onNode: (node: AgentTraceNode) => void;
 }
 
 const nodeKey = (phase: string, index: number, node: AgentTraceNode) => `${phase}-${index}-${node.node_id}`;
 
-/** 二元决策树: terminal banner, a 6-column path replay table (row click opens the node below), grouped node tree. */
-export function TreeTab({ gates, strategy, terminal, shortCircuited, zen }: Props) {
+/** 路径列表: terminal banner, a 6-column path replay table (row click opens the node below and focuses its bars), grouped nodes. */
+function TreeList({ gates, strategy, terminal, shortCircuited, zen, onNode }: ListProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const rows = [...gates.map((n, i) => ({ n, key: nodeKey('GATE', i, n) })), ...strategy.map((n, i) => ({ n, key: nodeKey('STRATEGY', i, n) }))];
   if (rows.length === 0 && !terminal) return <p className="ag-empty">分析完成后，这里列出逐步判定的二元决策路径。</p>;
 
+  const byKey = new Map(rows.map((r) => [r.key, r.n]));
   const reveal = (key: string) => {
     setFocus(key);
+    const node = byKey.get(key);
+    if (node) onNode(node);
     requestAnimationFrame(() => {
       const el = document.getElementById(`ag-node-${key}`);
       el?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });

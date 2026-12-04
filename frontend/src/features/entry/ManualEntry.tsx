@@ -44,6 +44,8 @@ export interface EntrySeed {
   at: string; marketCycle: string; alwaysIn: string;
   /** Pending-order levels handed over from #agent (decimal strings); never auto-submitted. */
   entry?: string; stop?: string; target?: string;
+  /** #agent pending-order type (入场方式 facet code) and plan notes; notes are never set in privacy mode. */
+  entryOrder?: string; notes?: string;
 }
 
 const checklistMarker = '<!-- entry-checklist -->';
@@ -108,7 +110,8 @@ function initialDraft(editing: TradeDetail | null, seed: EntrySeed | null, fallb
   if (seed) {
     return blankDraft({ workbookId: seed.workbookId, symbol: seed.symbol, direction: seed.direction, style: seed.style, mode: seed.mode, zone: seed.zone,
       opened: seed.at, marketCycle: seed.marketCycle, alwaysIn: seed.alwaysIn,
-      ...(seed.entry ? { entry: seed.entry } : {}), ...(seed.stop ? { stop: seed.stop } : {}), ...(seed.target ? { target: seed.target } : {}) });
+      ...(seed.entry ? { entry: seed.entry } : {}), ...(seed.stop ? { stop: seed.stop } : {}), ...(seed.target ? { target: seed.target } : {}),
+      ...(seed.entryOrder ? { entryOrder: seed.entryOrder } : {}), ...(seed.notes ? { notes: seed.notes } : {}) });
   }
   const memory = readEntryMemory();
   const rememberedBook = memory.workbookId && openBooks.some((w) => w.id === memory.workbookId) ? memory.workbookId : null;

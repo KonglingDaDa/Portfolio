@@ -481,10 +481,11 @@ export interface AgentPlanLevels {
 
 /**
  * Dashed semantic lines for the chart agent: Entry (dodger blue), SL (crimson), TP1 (emerald), TP2 (light green),
- * plus the outermost support (lowest, green) and resistance (highest, amber). Titles carry no price, so they are
- * safe in privacy mode; the host hides the axis labels there.
+ * plus support S1 (nearest to `referencePrice`, the same pick as the 「最近支撑」 summary cell) and S2 (outermost,
+ * lowest) and resistance R1 (nearest) / R2 (outermost, highest). S2 / R2 are only drawn when they differ from S1 / R1.
+ * Titles carry no price, so they are safe in privacy mode; the host hides the axis labels there.
  */
-export function agentOverlayLines(plan: AgentPlanLevels): OverlayLine[] {
+export function agentOverlayLines(plan: AgentPlanLevels, referencePrice: number | null = null): OverlayLine[] {
   const tail = plan.carried ? ' (延续)' : '';
   const out: OverlayLine[] = [];
   const push = (value: Decimal | null | undefined, label: string, tone: OverlayTone) => {
@@ -495,9 +496,51 @@ export function agentOverlayLines(plan: AgentPlanLevels): OverlayLine[] {
   push(plan.stop, 'SL', 'plan-stop');
   push(plan.tp1, 'TP1', 'plan-tp1');
   push(plan.tp2, 'TP2', 'plan-tp2');
-  const supports = (plan.supports ?? []).map(finite).filter((v): v is number => v !== null);
-  const resistances = (plan.resistances ?? []).map(finite).filter((v): v is number => v !== null);
-  if (supports.length > 0) out.push({ price: Math.min(...supports), label: '支撑', tone: 'support', dashed: true });
-  if (resistances.length > 0) out.push({ price: Math.max(...resistances), label: '阻力', tone: 'resistance', dashed: true });
+  const reference = referencePrice !== null && Number.isFinite(referencePrice) ? referencePrice : null;
+  const levelPair = (levels: readonly Decimal[] | undefined, side: 'support' | 'resistance') => {
+    const values = (levels ?? []).map(finite).filter((v): v is number => v !== null);
+    if (values.length === 0) return;
+    const near = finite(nearestLevel(levels ?? [], reference, side));
+    const outer = side === 'support' ? Math.min(...values) : Math.max(...values);
+    const [name, tag] = side === 'support' ? ['支撑', 'S'] : ['阻力', 'R'];
+    const first = near ?? outer;
+    out.push({ price: first, label: `${name} ${tag}1`, tone: side, dashed: true });
+    if (outer !== first) out.push({ price: outer, label: `${name} ${tag}2`, tone: side, dashed: true });
+  };
+  levelPair(plan.supports, 'support');
+  levelPair(plan.resistances, 'resistance');
   return out;
+}
+
+/**
+ * Visible window for a bar-number focus (K`fromSeq`..K`toSeq`, either order) on an agent series: the open times of
+ * the matching closed bars plus `pad` bars of context on each side. Null when none of the bars is on the chart.
+ */
+export function barFocusWindow(bars: readonly SequencedBar[], fromSeq: number, toSeq: number, pad = 6): { from: number; to: number; times: number[] } | null {
+  const lo = Math.min(fromSeq, toSeq), hi = Math.max(fromSeq, toSeq);
+  const sorted = [...bars].sort((a, b) => a.open_time - b.open_time);
+  const hits: number[] = [];
+  sorted.forEach((bar, index) => { if (bar.closed && bar.seq >= lo && bar.seq <= hi && bar.seq > 0) hits.push(index); });
+  if (hits.length === 0) return null;
+  const first = hits[0] ?? 0, last = hits[hits.length - 1] ?? first;
+  const from = sorted[Math.max(0, first - pad)]?.open_time, to = sorted[Math.min(sorted.length - 1, last + pad)]?.open_time;
+  if (from === undefined || to === undefined) return null;
+  return { from, to, times: hits.map((i) => sorted[i]?.open_time ?? 0) };
+}
+
+/**
+ * Focus highlight below the targeted bars: labelled dots on the range ends ("K5" … "K1"), quiet dots in between
+ * (ends only for ranges over 24 bars). Emphasis `focus` draws them larger than any other marker.
+ */
+export function focusMarkers(bars: readonly SequencedBar[], fromSeq: number, toSeq: number): ReplayMarker[] {
+  const lo = Math.min(fromSeq, toSeq), hi = Math.max(fromSeq, toSeq);
+  const hits = bars.filter((bar) => bar.closed && bar.seq > 0 && bar.seq >= lo && bar.seq <= hi);
+  const ends = new Set([lo, hi]);
+  return hits
+    .filter((bar) => hits.length <= 24 || ends.has(bar.seq))
+    .map((bar): ReplayMarker => ({
+      id: `focus:${bar.seq}`, tradeId: '', time: bar.open_time, side: 'buy', position: 'belowBar', shape: 'circle',
+      text: ends.has(bar.seq) ? `K${bar.seq}` : '', emphasis: 'focus',
+    }))
+    .sort((a, b) => a.time - b.time);
 }

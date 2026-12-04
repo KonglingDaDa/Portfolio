@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KlineBar, TradeDetail, TradeExecution } from '../../contracts/types';
 import {
-  agentOverlayLines, directionMarker, hasFormingBar, mergeMarkers, nearestLevel, sequenceMarkers,
+  agentOverlayLines, barFocusWindow, directionMarker, focusMarkers, hasFormingBar, mergeMarkers, nearestLevel, sequenceMarkers,
   alignToBucket, backfillSummary, buildMarkers, buildPriceLines, candleData, changePct, chartPriceFormatter, createReadGuard, csvProblem,
   defaultInterval, emaData, focusRange, legendFor, MASK, priceText, replayQuery, rLabel, snapToBar, tradeSymbols, tradesForSymbol,
   volumeData,
@@ -192,13 +192,20 @@ describe('chart agent overlays', () => {
     expect(merged.map((m) => m.time)).toEqual([100, 300, 500, 500]);
   });
 
-  it('draws semantic dashed plan lines plus the outermost support and resistance, without prices in titles', () => {
-    const lines = agentOverlayLines({ entry: '6012.25', stop: '6008', tp1: '6020', tp2: '6028.5', supports: ['6000', '5990.5', 'x'], resistances: ['6030', '6044'] });
+  it('draws semantic dashed plan lines plus S1/S2 and R1/R2 matching the nearest-level summary, without prices in titles', () => {
+    const plan = { entry: '6012.25', stop: '6008', tp1: '6020', tp2: '6028.5', supports: ['6000', '5990.5', 'x'], resistances: ['6030', '6044'] };
+    const lines = agentOverlayLines(plan, 6010);
     expect(lines.map((l) => [l.label, l.tone, l.price, l.dashed])).toEqual([
       ['Entry', 'plan-entry', 6012.25, true], ['SL', 'plan-stop', 6008, true], ['TP1', 'plan-tp1', 6020, true], ['TP2', 'plan-tp2', 6028.5, true],
-      ['支撑', 'support', 5990.5, true], ['阻力', 'resistance', 6044, true],
+      ['支撑 S1', 'support', 6000, true], ['支撑 S2', 'support', 5990.5, true], ['阻力 R1', 'resistance', 6030, true], ['阻力 R2', 'resistance', 6044, true],
     ]);
-    expect(lines.every((l) => !/\d/.test(l.label.replace(/TP\d/, '')))).toBe(true);
+    // S1 / R1 are exactly the 「最近支撑 / 阻力」 summary picks for the same reference price.
+    expect(Number(nearestLevel(plan.supports, 6010, 'support'))).toBe(6000);
+    expect(Number(nearestLevel(plan.resistances, 6010, 'resistance'))).toBe(6030);
+    expect(lines.every((l) => !/\d/.test(l.label.replace(/TP\d|[SR][12]/g, '')))).toBe(true);
+    // A single level (or S1 == outermost) draws only S1 / R1; no reference falls back to the first level.
+    expect(agentOverlayLines({ supports: ['6000'], resistances: ['6044', '6030'] }, 6010).map((l) => l.label)).toEqual(['支撑 S1', '阻力 R1', '阻力 R2']);
+    expect(agentOverlayLines({ supports: ['5990', '6000'] }).map((l) => [l.label, l.price])).toEqual([['支撑 S1', 5990]]);
     expect(agentOverlayLines({ entry: '1', stop: null, carried: true }).map((l) => l.label)).toEqual(['Entry (延续)']);
     expect(agentOverlayLines({})).toEqual([]);
   });
@@ -215,5 +222,30 @@ describe('chart agent overlays', () => {
     const legend = legendFor(bars, [{ open_time: 200, value: '10.8' }], null, '5m', true, 2);
     expect([legend?.open, legend?.high, legend?.low, legend?.close, legend?.ema]).toEqual([MASK, MASK, MASK, MASK, MASK]);
     expect(legend?.change).toBe('+9.52%');
+  });
+});
+
+describe('agent K# focus window', () => {
+  const bars = Array.from({ length: 20 }, (_, i) => ({ open_time: 1000 + i * 300, seq: 20 - i, closed: true }));
+  const withForming = [...bars, { open_time: 1000 + 20 * 300, seq: 0, closed: false }];
+
+  it('maps a K-range (either order) to its open times padded by 6 bars of context', () => {
+    const w = barFocusWindow(withForming, 5, 1);
+    expect(w?.times).toEqual([1000 + 15 * 300, 1000 + 16 * 300, 1000 + 17 * 300, 1000 + 18 * 300, 1000 + 19 * 300]);
+    expect(w?.from).toBe(1000 + 9 * 300);
+    expect(w?.to).toBe(1000 + 20 * 300); // clamps at the forming bar, the last bar on the chart
+    expect(barFocusWindow(withForming, 1, 5)).toEqual(w);
+    expect(barFocusWindow(withForming, 12, 12)?.times).toEqual([1000 + 8 * 300]);
+  });
+
+  it('returns null for bars outside the snapshot and never targets the forming bar', () => {
+    expect(barFocusWindow(withForming, 44, 34)).toBeNull();
+    expect(barFocusWindow(withForming, 0, 0)).toBeNull();
+  });
+
+  it('emphasises the focused bars with labelled range ends', () => {
+    const m = focusMarkers(bars, 3, 1);
+    expect(m.map((x) => [x.text, x.emphasis])).toEqual([['K3', 'focus'], ['', 'focus'], ['K1', 'focus']]);
+    expect(m.map((x) => x.time)).toEqual([...m.map((x) => x.time)].sort((a, b) => a - b));
   });
 });

@@ -7,11 +7,16 @@ import { INTERVAL_SECONDS } from '../../components/charts/klineReplayModel';
  * session) and for any local time zone: only the difference between two instants and the bar length matter.
  */
 
-/** Seconds (1..step) until the bar that contains `nowMs` closes; null without an anchor. */
-export function secondsUntilBarCloses(nowMs: number, openTimeSec: number | null | undefined, interval: KlineInterval): number | null {
+/**
+ * Seconds (1..step) until the bar that contains `nowMs` closes upstream; null without an anchor.
+ * `dataLagSeconds` is the feed's publication delay (`data_lag_seconds`): a 10-minute delayed source closes its bar
+ * `lag` seconds of wall time later, so the phase is measured on the feed clock `nowMs - lag`.
+ */
+export function secondsUntilBarCloses(nowMs: number, openTimeSec: number | null | undefined, interval: KlineInterval, dataLagSeconds = 0): number | null {
   if (openTimeSec == null || !Number.isFinite(openTimeSec) || !Number.isFinite(nowMs)) return null;
   const step = INTERVAL_SECONDS[interval];
-  const elapsed = Math.floor(nowMs / 1000) - Math.floor(openTimeSec);
+  const lag = Number.isFinite(dataLagSeconds) && dataLagSeconds > 0 ? dataLagSeconds : 0;
+  const elapsed = Math.floor((nowMs - lag * 1000) / 1000) - Math.floor(openTimeSec);
   const phase = ((elapsed % step) + step) % step;
   return step - phase;
 }
