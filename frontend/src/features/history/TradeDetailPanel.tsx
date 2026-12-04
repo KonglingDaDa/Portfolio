@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import { ArrowLeftRight, ArrowUpRight, Check, ClipboardPaste, Copy, Images, Layers, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { AttachmentLightbox } from '../../components/attachments/AttachmentLightbox';
@@ -8,6 +8,7 @@ import { missingReviewParts, patchReview, reviewErrorText } from '../../componen
 import { TradeAIDraftCard } from '../../components/trade/TradeAIDraftCard';
 import { TradeGalleryGrid } from '../../components/trade/TradeGalleryGrid';
 import { TradeReviewNotes } from '../../components/trade/TradeReviewNotes';
+import { KlineReplayCard } from '../../components/charts/KlineReplayCard';
 import { PriceRuler } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
 import type { Decimal, TradeAIDraft, TradeAttachmentInput, TradeDetail, TradeReviewPatch, Workbook } from '../../contracts/types';
@@ -148,6 +149,22 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
     setAiDraft(null);
     accept(updated, 'AI 草稿已采纳，该行与顶部汇总已刷新');
   }
+
+  /** After a MAE/MFE backfill: re-read the trade so the price ruler, the six price rows and the list row update. */
+  async function refreshAfterBackfill(updated: number) {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+    try {
+      const fresh = await api.getTrade(id, signal);
+      if (signal.aborted || fresh.id !== id) return;
+      if (updated > 0) accept(fresh, 'MAE/MFE 已回填，价格标尺已刷新');
+      else setTrade(fresh);
+    } catch (e) {
+      if (!signal.aborted) setError(errorText(e));
+    }
+  }
+
+  const replayTrades = useMemo(() => (trade ? [trade] : []), [trade]);
 
   if (error && !trade) return <ErrorBanner message={error} />;
   if (!trade) return <Loading label="正在读取交易档案…" />;
@@ -294,6 +311,9 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
         </p>}
 
         {aiDraft && <TradeAIDraftCard draft={aiDraft} trade={t} zen={zen} onAdopt={adoptDraft} onDismiss={() => setAiDraft(null)} />}
+
+        <KlineReplayCard key={t.id} data-testid="history-kline-replay" className="dz-kline" compact trades={replayTrades} tradeId={t.id} zen={zen}
+          onExcursionsUpdated={(result) => void refreshAfterBackfill(result.updated)} />
 
         {bare ? <div className="dz-todo" role="group" aria-label="待补全复盘">
           <span className="dz-todo-text"><b>待补全复盘</b>{missing.join(' · ')}</span>

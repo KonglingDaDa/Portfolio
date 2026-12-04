@@ -890,3 +890,7 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .jr-chat-form textarea { flex: 1; min-inline-size: 0; min-block-size: 2.8rem; max-block-size: 14rem; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .86rem; line-height: 1.55; resize: vertical; field-sizing: content; }
 .jr-chat-form textarea:focus-visible { border-color: var(--violet); outline: none; }
 @media (max-width: 40rem) { .jr-chat-form { flex-direction: column; align-items: stretch; } .jr-chat-q { max-inline-size: 100%; } }
+
+/* K-line replay card (components/charts/KlineReplayCard) inside 02 关键交易 and the trade drawer */
+.jr-kline { margin-block-end: 1.1rem; }
+.jr-drawer-body > .kr-card { flex-shrink: 0; }
