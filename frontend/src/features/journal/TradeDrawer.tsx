@@ -10,7 +10,8 @@ import { TradeReviewNotes } from '../../components/trade/TradeReviewNotes';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
-import type { Grade, PlanAdherence, TradeDetail } from '../../contracts/types';
+import type { CloseOutcome, Grade, PlanAdherence, TradeDetail } from '../../contracts/types';
+import { CloseOutcomePill, CloseOutcomeSelect } from '../../components/trade/CloseOutcomePill';
 import { dayTitle, etClock, money, rText, toneClass, WEEKDAY_CN } from './format';
 import { AttachmentGalleryEditor, attachmentItems, draftsOf, inputsOf, mergeDrafts, useGalleryUploads } from './JournalGallery';
 import type { GalleryDraft, GalleryItem } from './JournalGallery';
@@ -34,6 +35,7 @@ interface Props {
 interface Draft {
   grade: Grade;
   plan_adherence: PlanAdherence;
+  close_outcome: CloseOutcome;
   /** Free-form 交易心得 only; the entry checklist tail stays in trade.notes_md and is re-attached on save. */
   notes: string;
   lesson: string;
@@ -45,7 +47,7 @@ interface Draft {
 }
 
 const toDraft = (trade: TradeDetail): Draft => ({
-  grade: trade.grade, plan_adherence: trade.plan_adherence, notes: splitTradeNotes(trade.notes_md).notes, lesson: trade.lesson_summary_md,
+  grade: trade.grade, plan_adherence: trade.plan_adherence, close_outcome: trade.close_outcome, notes: splitTradeNotes(trade.notes_md).notes, lesson: trade.lesson_summary_md,
   meta: { signal_bar_quality: trade.signal_bar_quality, entry_order_type: trade.entry_order_type, open_type: trade.open_type, ref_aligned: trade.ref_aligned },
   mistake_tags: [...trade.mistake_tags],
   setup_text: trade.setup_tags.join(', '), market_cycle: trade.market_cycle, attachments: draftsOf(trade.attachments),
@@ -112,7 +114,9 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
     try {
       const setup = draft.setup_text.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
       const review = {
-        grade: draft.grade, plan_adherence: draft.plan_adherence, notes_md: joinTradeNotes(draft.notes, splitTradeNotes(trade.notes_md).tail),
+        grade: draft.grade, plan_adherence: draft.plan_adherence,
+        // An open trade can never carry a close outcome (backend rejects it with 400).
+        close_outcome: trade.closed_at ? draft.close_outcome : '' as CloseOutcome, notes_md: joinTradeNotes(draft.notes, splitTradeNotes(trade.notes_md).tail),
         lesson_summary_md: draft.lesson.trim(), mistake_tags: draft.mistake_tags, setup_tags: setup, market_cycle: draft.market_cycle, ...draft.meta,
       };
       let result: TradeDetail[];
@@ -159,6 +163,7 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
             <DirectionPill direction={trade.direction} /><StylePill style={trade.trade_style} />
             <span className={`jr-big-num ${toneClass(trade.net_pnl)}`}>{money(trade.net_pnl, zen, true)}</span>
             <span className={`jr-r ${toneClass(trade.realized_r)}`}>{rText(trade.realized_r)}</span>
+            <CloseOutcomePill value={trade.close_outcome} />
             <span className="jr-muted">{trade.trading_day} {WEEKDAY_CN[trade.weekday]}</span>
           </div>}
         </div>
@@ -174,6 +179,14 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
         <KlineReplayCard key={trade.id} data-testid="drawer-kline-replay" compact trades={replayTrades} tradeId={trade.id} zen={zen}
           onExcursionsUpdated={() => void refreshTrade()} />
         <ScaleInWarning trade={trade} zen={zen} />
+
+        <section className="jr-drawer-section" aria-label="平仓结果">
+          <div className="jr-field">
+            <span className="jr-field-label">平仓结果</span>
+            <CloseOutcomeSelect value={trade.closed_at ? draft.close_outcome : ''} onChange={(close_outcome) => patch({ close_outcome })}
+              disabled={!trade.closed_at} disabledHint="平仓后可选" size="sm" data-testid="drawer-close-outcome" />
+          </div>
+        </section>
 
         <section className="jr-drawer-section" aria-label="评级与计划一致性">
           <div className="jr-form-row">

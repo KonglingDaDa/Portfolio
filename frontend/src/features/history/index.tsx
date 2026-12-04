@@ -4,6 +4,8 @@ import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, use
 import type { SortingFn, SortingState } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { missingReviewParts } from '../../components/trade/review';
+import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
+import { CLOSE_OUTCOMES, CLOSE_OUTCOME_LABEL, decimalTextSign, tallyCloseOutcomes } from '../../components/trade/closeOutcome';
 import { api } from '../../contracts/api';
 import type { HistorySummary, PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
@@ -177,8 +179,8 @@ export function HistoryPage() {
         winRate: rate ? toFixed(rate, 2) : null, missing: historySummary.missing_r_count, images: historySummary.screenshot_count };
     }
     const closed = rows.filter((t) => t.closed_at !== null);
-    const wins = closed.filter((t) => (parseDec(t.net_pnl)?.v ?? 0n) > 0n).length;
-    const losses = closed.filter((t) => (parseDec(t.net_pnl)?.v ?? 0n) < 0n).length;
+    // Fallback (no server summary): the canonical close-outcome rule; 推保 stays out of the denominator.
+    const { wins, losses } = tallyCloseOutcomes(closed.map((t) => ({ outcome: t.close_outcome, sign: decimalTextSign(t.net_pnl) })));
     const rate = wins + losses ? div(fromInt(wins * 100), fromInt(wins + losses), 2) : null;
     return { count: total, net: toFixed(sumDecimals(closed.map((t) => t.net_pnl)), 2),
       r: closed.some((t) => t.realized_r !== null) ? toFixed(sumDecimals(closed.map((t) => t.realized_r)), 4) : null,
@@ -238,6 +240,8 @@ export function HistoryPage() {
     col.accessor((t) => t.realized_r ?? undefined, { id: 'r', header: 'R', sortingFn: decimalSort('realized_r'), sortUndefined: 'last', meta: { num: true },
       cell: ({ row: { original: t } }) => t.realized_r === null ? <span className="ix-tag ix-tag-warn">缺 R</span>
         : <b className={toneClass(t.realized_r)}>{fmtR(t.realized_r)}{t.is_manual_r && <sup title="手填 R">*</sup>}</b> }),
+    col.accessor('close_outcome', { header: '平仓结果', enableSorting: false, cell: ({ row: { original: t } }) => t.closed_at
+      ? <CloseOutcomePill value={t.close_outcome} size="sm" /> : <span className="ix-quiet">—</span> }),
     col.accessor('grade', { header: '评级', enableSorting: false, cell: ({ getValue }) => <GradeBadge grade={getValue()} size="sm" /> }),
     col.accessor('plan_adherence', { header: '执行度', enableSorting: false, cell: ({ getValue }) => <AdherenceBadge value={getValue()} /> }),
     col.display({ id: 'tags', header: 'Setup / 错误', cell: ({ row: { original: t } }) => <span className="ix-cell-tags">
@@ -270,8 +274,8 @@ export function HistoryPage() {
     setParams({ ...patch, expand: null });
     window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
   };
-  const select = (key: HistoryURLKey, label: string, options: readonly { value: string; label: string }[]) => (
-    <select className="ix-select ix-select-compact" aria-label={label} value={state[key]} onChange={(e) => setParams({ [key]: e.target.value || null })}>
+  const select = (key: HistoryURLKey, label: string, options: readonly { value: string; label: string }[], testId?: string) => (
+    <select className="ix-select ix-select-compact" aria-label={label} value={state[key]} data-testid={testId} onChange={(e) => setParams({ [key]: e.target.value || null })}>
       <option value="">{label}</option>
       {state[key] && !options.some((o) => o.value === state[key]) && <option value={state[key]}>{filterChipLabel(key, state[key]).value}</option>}
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -296,6 +300,8 @@ export function HistoryPage() {
         {select('style', '风格', plainOptions(['SWING', 'SCALP']))}
         {select('grade', '评级', (['A', 'B', 'C', 'F', 'NONE'] as const).map((g) => ({ value: g, label: g === 'NONE' ? '未评级' : `${g} 级` })))}
         {select('adh', '执行度', (Object.keys(adherenceLabel) as PlanAdherence[]).map((a) => ({ value: a, label: adherenceLabel[a] })))}
+        {select('outcome', '平仓结果', [...CLOSE_OUTCOMES.map((o) => ({ value: o, label: CLOSE_OUTCOME_LABEL[o] })), { value: UNSET_FILTER, label: '未标记' }],
+          'history-filter-outcome')}
         <DateRangePopover from={state.from} to={state.to} onChange={({ from, to }) => setParams({ from: from || null, to: to || null })} label="交易日期区间" placeholder="起止日期" />
         <select className="ix-select ix-select-compact" aria-label="排序方式" value={activePreset} onChange={(e) => setSorting(sortPresets.find((p) => p.value === e.target.value)?.sorting ?? [])}>
           {!activePreset && <option value="">自定义排序</option>}

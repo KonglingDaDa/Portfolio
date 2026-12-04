@@ -21,6 +21,7 @@ import { holdLabel, sessionName, UNSET_FILTER, weekdayName } from '../statistics
 import { AdherenceBadge, DirectionBadge, ErrorBanner, GradeBadge, Loading, StyleBadge } from '../statistics/shared/ui';
 import { etDate, etFull, holdBucketOf, positionPath, sessionOf, splitTradeNotes } from './dossier';
 import { QuickEdit } from './QuickEdit';
+import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
 
 interface Props {
   id: string; zen: boolean; workbooks: readonly Workbook[];
@@ -201,6 +202,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
             <span className="dz-sym">{t.symbol}{t.raw_symbol !== t.symbol && <small>{t.raw_symbol}</small>}</span></h2>
           <span className="dz-book" title={`工作表 ID ${t.workbook_id}`}><Layers size={12} aria-hidden="true" />{book ? `${book.name} · ${book.kind}` : t.workbook_id}</span>
           <DirectionBadge direction={t.direction} /><StyleBadge style={t.trade_style} /><GradeBadge grade={t.grade} size="sm" /><AdherenceBadge value={t.plan_adherence} />
+          {t.closed_at && <span data-testid="detail-close-outcome"><CloseOutcomePill value={t.close_outcome} size="sm" /></span>}
           {t.import_batch_id
             ? <button type="button" className="dz-chip is-link" onClick={() => onFilter({ batch: t.import_batch_id ?? '' })} title={`只看批次 ${t.import_batch_id}`}>CSV 批次 #{t.import_batch_id.slice(-6)}</button>
             : <span className="dz-chip">手工录入</span>}

@@ -9,9 +9,10 @@ import { bucketLabel } from './shared/labels';
 import { Empty, ErrorBanner, Loading } from './shared/ui';
 
 /** The four attribution lenses offered on the overview (the full nine live in #analytics). */
-export type AttributionDimension = Extract<AnalyticsDimension, 'SYMBOL' | 'SETUP' | 'TRADE_STYLE' | 'SESSION'>;
+export type AttributionDimension = Extract<AnalyticsDimension, 'SYMBOL' | 'SETUP' | 'TRADE_STYLE' | 'SESSION' | 'CLOSE_OUTCOME'>;
 export const attributionOptions: readonly { value: AttributionDimension; label: string }[] = [
   { value: 'SYMBOL', label: '品种' }, { value: 'SETUP', label: '形态' }, { value: 'TRADE_STYLE', label: '风格' }, { value: 'SESSION', label: '时段' },
+  { value: 'CLOSE_OUTCOME', label: '平仓结果' },
 ];
 const SMALL_SAMPLE = 5;
 

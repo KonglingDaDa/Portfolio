@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { BarChart3, ChevronRight, Eye, EyeOff, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
 import { DateFieldPopover, MonthFieldPopover } from '../ui/DatePopover';
 import { resumeRemoteDiagnoses, useActiveDiagnosisCount } from '../../features/journal/diagnosisStore';
+import { resumeAgentRuns, useActiveAgentRunCount } from '../../features/agent/agentStore';
 import { SETTINGS_TAB_PARAM, updateBadge, useUpdateSnapshot } from '../../features/settings/updateStore';
 import type { UpdateBadge } from '../../features/settings/updateStore';
 import { useAppShell } from './AppShellContext';
@@ -14,7 +15,7 @@ import { QuantPulse } from './QuantPulse';
 import './shell.css';
 
 /** Data workbenches stretch on ultra-wide screens; journal keeps its reading width, entry/settings stay narrow. */
-const dataPages: ReadonlySet<PageID> = new Set<PageID>(['statistics', 'analytics', 'history', 'stocks-overview', 'stocks-holdings', 'stocks-performance', 'stocks-activities']);
+const dataPages: ReadonlySet<PageID> = new Set<PageID>(['statistics', 'agent', 'analytics', 'history', 'stocks-overview', 'stocks-holdings', 'stocks-performance', 'stocks-activities']);
 
 const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 const themeName = { light: '亮色', dark: '深色' } as const;
@@ -33,9 +34,10 @@ function updatePill(badge: NonNullable<UpdateBadge>) {
  */
 function topbarScope(page: PageID) {
   const intraday = !page.startsWith('stocks-') && page !== 'settings';
+  // #agent reads prices, not ledger amounts: only the workbook (which ledger's playbook and cases to mount) applies.
   return {
     workbook: intraday,
-    unit: intraday,
+    unit: intraday && page !== 'agent',
     month: page === 'statistics' || page === 'analytics',
     date: page === 'journal',
   };
@@ -57,10 +59,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const journalWorkbookId = visibleWorkbooks.find((book) => book.id === workbookId)?.id ?? visibleWorkbooks.find((book) => book.kind === 'LIVE')?.id ?? visibleWorkbooks[0]?.id ?? '';
   // Journal AI diagnoses outlive the journal page; the sidebar keeps them visible from every page.
   const activeDiagnosisCount = useActiveDiagnosisCount();
+  const activeAgentRuns = useActiveAgentRunCount();
   const update = updateBadge(useUpdateSnapshot());
 
   // After a reload, re-attach to server diagnosis jobs that are still running.
-  useEffect(() => { void resumeRemoteDiagnoses(); }, []);
+  useEffect(() => { void resumeRemoteDiagnoses(); void resumeAgentRuns(); }, []);
 
   useEffect(() => {
     if (page === 'journal' && journalWorkbookId && workbookId !== journalWorkbookId) setWorkbookId(journalWorkbookId);
@@ -127,9 +130,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
   function renderLink(item: typeof settingsPage) {
     const Icon = item.icon;
     const aiBadge = item.id === 'journal' && activeDiagnosisCount > 0;
+    const agentBadge = item.id === 'agent' && activeAgentRuns > 0;
     const pill = item.id === 'settings' && update ? updatePill(update) : null;
-    return <li key={item.id} className={[aiBadge || pill ? 'nav-has-badge' : '', pill ? 'nav-has-update' : ''].filter(Boolean).join(' ') || undefined}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
-      onClick={(event) => followLink(event, pill !== null)}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a>
+    return <li key={item.id} className={[aiBadge || agentBadge || pill ? 'nav-has-badge' : '', pill ? 'nav-has-update' : ''].filter(Boolean).join(' ') || undefined}><a href={`#${item.id}`} aria-current={page === item.id ? 'page' : undefined}
+      onClick={(event) => followLink(event, pill !== null)} data-testid={`nav-${item.id}`}><Icon size={16} aria-hidden="true" /><span>{item.label}</span></a>
+      {agentBadge && <span className="nav-ai-pill" data-testid="nav-agent-running" role="status" title={`盘面 Agent 后台有 ${activeAgentRuns} 个分析任务正在进行`}>
+        <i aria-hidden="true" />分析中
+      </span>}
       {aiBadge && <span className="nav-ai-pill" data-testid="nav-journal-ai-running" role="status"
         title={`复盘日志后台有 ${activeDiagnosisCount} 天 AI 诊断正在进行`}>
         <i aria-hidden="true" />{activeDiagnosisCount === 1 ? '诊断中' : `${activeDiagnosisCount}天诊断中`}

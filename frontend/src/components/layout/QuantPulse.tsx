@@ -4,6 +4,7 @@ import type { Last100RBar } from '../../contracts/types';
 import { meter, rColumns } from '../ascii/glyphs';
 import { nyseHolidayLabel } from '../ui/nyseHoliday';
 import { useAppShell } from './AppShellContext';
+import { tallyCloseOutcomes } from '../trade/closeOutcome';
 
 const WINDOW = 20;
 const RTH_OPEN = 9 * 60 + 30, RTH_CLOSE = 16 * 60, PRE_OPEN = 4 * 60, POST_CLOSE = 20 * 60;
@@ -82,8 +83,7 @@ export function QuantPulse() {
   const stats = useMemo(() => {
     const samples = (bars ?? []).map((bar) => ({ bar, value: Number(bar.realized_r) })).filter((sample) => Number.isFinite(sample.value));
     const values = samples.map((sample) => sample.value);
-    const wins = values.filter((v) => v > 0).length;
-    const losses = values.filter((v) => v < 0).length;
+    const { wins, losses } = tallyCloseOutcomes(samples.map((sample) => ({ outcome: sample.bar.close_outcome, sign: Math.sign(sample.value) })));
     const sum = values.reduce((a, v) => a + v, 0);
     return { samples, values, wins, losses, sum, cells: rColumns(values, 4, 1.5) };
   }, [bars]);

@@ -5,7 +5,8 @@ import { AttachmentGalleryEditor } from '../../components/attachments/Attachment
 import { galleryProblem, useAttachmentGallery } from '../../components/attachments/gallery';
 import { PriceRuler } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
-import type { Grade, PlanAdherence, TradeDetail, TradeInput, TradeReviewPatch } from '../../contracts/types';
+import type { CloseOutcome, Grade, PlanAdherence, TradeDetail, TradeInput, TradeReviewPatch } from '../../contracts/types';
+import { CloseOutcomeSelect } from '../../components/trade/CloseOutcomePill';
 import { ReviewMetaFields } from '../../components/trade/ReviewMetaFields';
 import type { ReviewMeta } from '../../components/trade/ReviewMetaFields';
 import { joinTradeNotes } from '../../components/trade/notes';
@@ -19,7 +20,7 @@ import { ErrorBanner, Segmented } from '../statistics/shared/ui';
 import { splitTradeNotes } from './dossier';
 
 interface Form {
-  stop: string; target: string; mae: string; mfe: string; grade: Grade; adherence: PlanAdherence;
+  stop: string; target: string; mae: string; mfe: string; grade: Grade; adherence: PlanAdherence; outcome: CloseOutcome;
   cycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; notes: string; lesson: string; meta: ReviewMeta;
 }
 type PriceKey = 'stop' | 'target' | 'mae' | 'mfe';
@@ -43,7 +44,7 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
   const split = splitTradeNotes(trade.notes_md);
   const [form, setForm] = useState<Form>(() => ({
     stop: trade.initial_stop_price ?? '', target: trade.target_price ?? '', mae: trade.mae_price ?? '', mfe: trade.mfe_price ?? '',
-    grade: trade.grade, adherence: trade.plan_adherence, cycle: trade.market_cycle, alwaysIn: trade.always_in,
+    grade: trade.grade, adherence: trade.plan_adherence, outcome: trade.close_outcome, cycle: trade.market_cycle, alwaysIn: trade.always_in,
     setups: trade.setup_tags, mistakes: trade.mistake_tags, notes: split.notes, lesson: trade.lesson_summary_md,
     meta: { signal_bar_quality: trade.signal_bar_quality, entry_order_type: trade.entry_order_type, open_type: trade.open_type, ref_aligned: trade.ref_aligned },
   }));
@@ -86,7 +87,7 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
     if (problems.length) { setError(problems.join(' ')); return; }
     const notesMd = joinTradeNotes(form.notes, split.tail);
     const review: TradeReviewPatch = {
-      grade: form.grade, plan_adherence: form.adherence, market_cycle: form.cycle, always_in: form.alwaysIn,
+      grade: form.grade, plan_adherence: form.adherence, close_outcome: trade.closed_at ? form.outcome : '', market_cycle: form.cycle, always_in: form.alwaysIn,
       setup_tags: form.setups, mistake_tags: form.mistakes, notes_md: notesMd, lesson_summary_md: form.lesson.trim(), ...form.meta,
     };
     const pricesChanged = priceFields.some(({ key, field }) => (prices[key] ?? null) !== (trade[field] ?? null));
@@ -143,6 +144,9 @@ export function QuickEdit({ trade, zen, onCancel, onSaved }: {
         <div className="ix-field"><span>单笔评级</span>
           <Segmented<Grade> label="单笔评级" size="sm" value={form.grade} onChange={(v) => set('grade', v)} options={[
             { value: 'A', label: 'A' }, { value: 'B', label: 'B' }, { value: 'C', label: 'C' }, { value: 'F', label: 'F 违纪' }, { value: 'NONE', label: '未评' }]} /></div>
+        <div className="ix-field"><span>平仓结果</span>
+          <CloseOutcomeSelect value={trade.closed_at ? form.outcome : ''} onChange={(v) => set('outcome', v)} size="sm"
+            disabled={!trade.closed_at} disabledHint="平仓后可选" data-testid="quickedit-close-outcome" /></div>
         <div className="ix-field"><span>计划遵守度</span>
           <Segmented<PlanAdherence> label="计划遵守度" size="sm" value={form.adherence} onChange={(v) => set('adherence', v)} options={[
             { value: 'ON_PLAN', label: '按计划' }, { value: 'PARTIAL', label: '部分' }, { value: 'OFF_PLAN', label: '没按计划' }, { value: 'UNRATED', label: '免评' }]} /></div>

@@ -291,7 +291,7 @@ interface CsvDialogProps {
 }
 
 /** Native modal: drop / pick / paste an OHLCV CSV, choose symbol, interval and the file's time zone. */
-function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: CsvDialogProps) {
+export function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: CsvDialogProps) {
   const [csv, setCsv] = useState('');
   const [filename, setFilename] = useState('');
   const [target, setTarget] = useState(symbol);

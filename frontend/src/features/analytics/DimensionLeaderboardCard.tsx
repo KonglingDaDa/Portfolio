@@ -12,7 +12,7 @@ type SortKey = 'net' | 'exp' | 'win' | 'count';
 const sortColumns: { key: SortKey; label: string }[] = [
   { key: 'net', label: '净盈亏' }, { key: 'win', label: '胜率' }, { key: 'exp', label: '期望值 / 笔' }, { key: 'count', label: '笔数' },
 ];
-const dimensionOrder: readonly AnalyticsDimension[] = ['SETUP', 'SYMBOL', 'SESSION', 'WEEKDAY', 'HOLD_DURATION', 'MARKET_CYCLE', 'DIRECTION', 'ADHERENCE', 'TRADE_STYLE'];
+const dimensionOrder: readonly AnalyticsDimension[] = ['SETUP', 'SYMBOL', 'SESSION', 'WEEKDAY', 'HOLD_DURATION', 'MARKET_CYCLE', 'DIRECTION', 'ADHERENCE', 'TRADE_STYLE', 'CLOSE_OUTCOME'];
 
 function compareBuckets(a: DimensionBucket, b: DimensionBucket, key: SortKey): number {
   if (key === 'count') return a.trade_count - b.trade_count;

@@ -26,6 +26,10 @@ export interface KlineReplayHostProps {
   label: string;
   onHover: (time: number | null) => void;
   onPickTrade?: (tradeId: string) => void;
+  /** Agent snapshot: odd closed bars carry "#n" marks (already in `markers`); shows the sequence legend chip. */
+  barSequenceNumbers?: boolean;
+  /** The snapshot has a still-forming bar: a 「实时未收盘」 chip tells the reader the last candle is live. */
+  formingBar?: boolean;
 }
 
 interface Tokens {
@@ -50,9 +54,21 @@ function toneColor(tone: LineTone, t: Tokens): string {
     case 'stop': return t.negative;
     case 'target': return t.positive;
     case 'excursion': return t.violet;
+    case 'plan-entry': return PLAN.entry;
+    case 'plan-stop': return PLAN.stop;
+    case 'plan-tp1': return PLAN.tp1;
+    case 'plan-tp2': return PLAN.tp2;
+    case 'support': return PLAN.support;
+    case 'resistance': return PLAN.resistance;
     default: return t.muted;
   }
 }
+
+/**
+ * Agent plan colors. The agent canvas always sits in the obsidian hero scope, so one bright set reads on it in
+ * both themes: dodger-blue entry, crimson stop, emerald TP1, light-green TP2, green support, amber resistance.
+ */
+const PLAN = { entry: '#3d9bff', stop: '#f0475a', tp1: '#19c37d', tp2: '#8be3b4', support: '#2fbf71', resistance: '#f2a93b' } as const;
 
 const etClock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const etDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'America/New_York', month: '2-digit', day: '2-digit' });
@@ -82,7 +98,7 @@ interface Built {
 }
 
 export default function KlineReplayHost(props: KlineReplayHostProps) {
-  const { candles, volume, ema, markers, lines, interval, places, zen, focus, label } = props;
+  const { candles, volume, ema, markers, lines, interval, places, zen, focus, label, barSequenceNumbers = false, formingBar = false } = props;
   const host = useRef<HTMLDivElement>(null);
   const theme = useTheme();
   const [built, setBuilt] = useState<Built | null>(null);
@@ -179,8 +195,12 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
   useEffect(() => {
     if (!built) return;
     const { positive, negative } = built.tokens;
-    markerTrades.current = new Map(markers.map((m) => [m.id, m.tradeId]));
+    markerTrades.current = new Map(markers.filter((m) => m.tradeId).map((m) => [m.id, m.tradeId]));
     const list: SeriesMarker<Time>[] = markers.map((m) => {
+      // Sequence numbers are quiet text only (size 0 draws no shape); fills and the K1 arrow keep the side color.
+      if (m.kind === 'seq') {
+        return { id: m.id, time: m.time as UTCTimestamp, position: m.position, shape: 'circle', text: m.text, color: alphaHex(built.tokens.quiet, 0.9), size: 0 };
+      }
       const base = m.side === 'buy' ? positive : negative;
       return {
         id: m.id, time: m.time as UTCTimestamp, position: m.position, shape: m.shape, text: m.text,
@@ -236,7 +256,11 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
   return (
     <div className="kr-host" ref={host} role="img" aria-label={zen ? `${label}（隐私模式：价格已隐藏）` : label}
       data-zen={zen ? 'true' : 'false'} style={{ touchAction: 'pan-y' }}>
-      {zen && <span className="kr-zen-badge" aria-hidden="true">{MASK} 价格已隐藏 · 纵轴为涨跌幅</span>}
+      {(zen || barSequenceNumbers || formingBar) && <span className="kr-chip-row" aria-hidden="true">
+        {zen && <span className="kr-zen-badge">{MASK} 价格已隐藏 · 纵轴为涨跌幅</span>}
+        {barSequenceNumbers && <span className="kr-zen-badge">#n = 第 n 根已收盘 K（K1 最新）</span>}
+        {formingBar && <span className="kr-zen-badge is-live" data-testid="kline-forming-bar">实时未收盘</span>}
+      </span>}
     </div>
   );
 }

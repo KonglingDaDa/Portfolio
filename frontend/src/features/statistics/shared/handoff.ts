@@ -77,3 +77,41 @@ export function drillWorkbook(workbooks: readonly Workbook[], selected: string |
   const live = workbooks.filter((w) => w.kind === 'LIVE' && w.include_in_stats && !w.is_archived);
   return live.length === 1 ? live[0]?.id ?? null : null;
 }
+
+/* ---- #agent → #entry pending-order draft (one-shot, never auto-submitted). ---- */
+
+export interface AgentEntryDraft {
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  /** Decimal strings; omitted when privacy mode was on at hand-off time. */
+  entry?: string; stop?: string; target?: string;
+  /** Short provenance shown in the entry banner, e.g. "MES 5m · 限价单". */
+  source: string;
+}
+
+const agentEntryKey = 'portfolio.agent.entry-draft';
+const decimalText = /^-?\d+(?:\.\d+)?$/;
+
+export function setAgentEntryDraft(draft: AgentEntryDraft) { sessionStorage.setItem(agentEntryKey, JSON.stringify(draft)); }
+export function clearAgentEntryDraft() { sessionStorage.removeItem(agentEntryKey); }
+/** Re-validates every field; anything malformed is dropped rather than typed into the form. */
+export function peekAgentEntryDraft(): AgentEntryDraft | null {
+  const raw = sessionStorage.getItem(agentEntryKey);
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record = parsed as Record<string, unknown>; // SAFETY: non-null object checked above; fields re-validated below.
+    const symbol = typeof record.symbol === 'string' ? record.symbol.trim().toUpperCase() : '';
+    const direction = record.direction === 'LONG' || record.direction === 'SHORT' ? record.direction : null;
+    if (!symbol || symbol.length > 32 || !direction) return null;
+    const out: AgentEntryDraft = { symbol, direction, source: typeof record.source === 'string' ? record.source.slice(0, 80) : '' };
+    for (const key of ['entry', 'stop', 'target'] as const) {
+      const v = record[key];
+      if (typeof v === 'string' && decimalText.test(v)) out[key] = v;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}

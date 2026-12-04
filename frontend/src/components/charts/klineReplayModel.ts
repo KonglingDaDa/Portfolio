@@ -15,16 +15,20 @@ export const INTERVAL_SECONDS: Readonly<Record<KlineInterval, number>> = {
 };
 export const INTRADAY_INTERVALS: ReadonlySet<KlineInterval> = new Set(['1m', '5m', '15m']);
 
-/** Caller-drawn horizontal level (pending orders, plan levels); the next PA agent workspace reuses it. */
-export interface OverlayLine { price: number; label: string; tone: 'entry' | 'stop' | 'target' | 'neutral'; dashed?: boolean }
+/** Caller-drawn horizontal level (pending orders, plan levels, support / resistance from the chart agent). */
+export type OverlayTone = 'entry' | 'stop' | 'target' | 'neutral' | 'plan-entry' | 'plan-stop' | 'plan-tp1' | 'plan-tp2' | 'support' | 'resistance';
+export interface OverlayLine { price: number; label: string; tone: OverlayTone; dashed?: boolean }
 export type LineTone = OverlayLine['tone'] | 'exit' | 'excursion';
 export interface ReplayPriceLine { id: string; price: number; title: string; tone: LineTone; dashed: boolean }
 
 export type MarkerSide = 'buy' | 'sell';
 export type MarkerEmphasis = 'focus' | 'normal' | 'dim';
+/** `fill` = an execution; `seq` = a bar sequence number (text only); `direction` = the chart agent's K1 arrow. */
+export type MarkerKind = 'fill' | 'seq' | 'direction';
 export interface ReplayMarker {
   id: string; tradeId: string; time: number; side: MarkerSide;
-  position: 'belowBar' | 'aboveBar'; shape: 'arrowUp' | 'arrowDown'; text: string; emphasis: MarkerEmphasis;
+  position: 'belowBar' | 'aboveBar'; shape: 'arrowUp' | 'arrowDown' | 'circle'; text: string; emphasis: MarkerEmphasis;
+  kind?: MarkerKind;
 }
 
 /** Unix seconds of an RFC3339 timestamp, or null when it does not parse. */
@@ -410,4 +414,90 @@ export function createReadGuard() {
     invalidate: () => { gen += 1; },
     isCurrent: (token: number) => token === gen,
   };
+}
+
+/* ---------- chart agent: bar sequence numbers, plan / level overlays, K1 direction arrow ---------- */
+
+/** One bar of an agent snapshot: seq 1 = newest closed bar (K1), seq 0 = the forming (unclosed) bar. */
+export interface SequencedBar { open_time: number; seq: number; closed: boolean }
+
+/** Restrained "#1, #3, #5…" labels above odd closed bars (text only, the host draws no shape for them). */
+export function sequenceMarkers(bars: readonly SequencedBar[]): ReplayMarker[] {
+  return bars
+    .filter((bar) => bar.closed && bar.seq > 0 && bar.seq % 2 === 1)
+    .map((bar): ReplayMarker => ({
+      id: `seq:${bar.seq}`, tradeId: '', time: bar.open_time, side: 'buy', position: 'aboveBar', shape: 'circle',
+      text: `#${bar.seq}`, emphasis: 'dim', kind: 'seq',
+    }))
+    .sort((a, b) => a.time - b.time);
+}
+
+/** True when the snapshot carries a still-forming bar (shown as 「实时未收盘」 in the legend). */
+export function hasFormingBar(bars: readonly SequencedBar[]): boolean {
+  return bars.some((bar) => !bar.closed || bar.seq === 0);
+}
+
+/** Long ▲ below / short ▼ above the newest closed bar K1; null without a direction or a K1. */
+export function directionMarker(bars: readonly SequencedBar[], direction: 'LONG' | 'SHORT' | null | undefined): ReplayMarker | null {
+  const k1 = bars.find((bar) => bar.closed && bar.seq === 1);
+  if (!k1 || !direction) return null;
+  const long = direction === 'LONG';
+  return {
+    id: `dir:${direction}`, tradeId: '', time: k1.open_time, side: long ? 'buy' : 'sell', position: long ? 'belowBar' : 'aboveBar',
+    shape: long ? 'arrowUp' : 'arrowDown', text: long ? '▲ 做多' : '▼ 做空', emphasis: 'focus', kind: 'direction',
+  };
+}
+
+/** Markers merged in the ascending time order the chart requires. */
+export function mergeMarkers(...groups: readonly (readonly ReplayMarker[])[]): ReplayMarker[] {
+  return groups.flat().sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+}
+
+const finite = (value: Decimal | null | undefined) => {
+  const n = value == null ? NaN : Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * The level closest to `reference` on its side: highest support at or below it, lowest resistance at or above it.
+ * When no level lies on the expected side the nearest one overall is used. Null for an empty list.
+ */
+export function nearestLevel(levels: readonly Decimal[], reference: number | null, side: 'support' | 'resistance'): Decimal | null {
+  const parsed = levels.map((text) => ({ text, value: finite(text) })).filter((l): l is { text: Decimal; value: number } => l.value !== null);
+  if (parsed.length === 0) return null;
+  if (reference === null) return parsed[0]?.text ?? null;
+  const onSide = parsed.filter((l) => (side === 'support' ? l.value <= reference : l.value >= reference));
+  const pool = onSide.length > 0 ? onSide : parsed;
+  return pool.reduce((best, l) => (Math.abs(l.value - reference) < Math.abs(best.value - reference) ? l : best)).text;
+}
+
+/** Plan + levels of one agent decision, as decimal strings (straight from the run DTO). */
+export interface AgentPlanLevels {
+  entry?: Decimal | null; stop?: Decimal | null; tp1?: Decimal | null; tp2?: Decimal | null;
+  supports?: readonly Decimal[]; resistances?: readonly Decimal[];
+  /** The plan was carried over from the previous run (stage 1 short-circuit) and is labelled 「(延续)」. */
+  carried?: boolean;
+}
+
+/**
+ * Dashed semantic lines for the chart agent: Entry (dodger blue), SL (crimson), TP1 (emerald), TP2 (light green),
+ * plus the outermost support (lowest, green) and resistance (highest, amber). Titles carry no price, so they are
+ * safe in privacy mode; the host hides the axis labels there.
+ */
+export function agentOverlayLines(plan: AgentPlanLevels): OverlayLine[] {
+  const tail = plan.carried ? ' (延续)' : '';
+  const out: OverlayLine[] = [];
+  const push = (value: Decimal | null | undefined, label: string, tone: OverlayTone) => {
+    const price = finite(value);
+    if (price !== null) out.push({ price, label: `${label}${tail}`, tone, dashed: true });
+  };
+  push(plan.entry, 'Entry', 'plan-entry');
+  push(plan.stop, 'SL', 'plan-stop');
+  push(plan.tp1, 'TP1', 'plan-tp1');
+  push(plan.tp2, 'TP2', 'plan-tp2');
+  const supports = (plan.supports ?? []).map(finite).filter((v): v is number => v !== null);
+  const resistances = (plan.resistances ?? []).map(finite).filter((v): v is number => v !== null);
+  if (supports.length > 0) out.push({ price: Math.min(...supports), label: '支撑', tone: 'support', dashed: true });
+  if (resistances.length > 0) out.push({ price: Math.max(...resistances), label: '阻力', tone: 'resistance', dashed: true });
+  return out;
 }
