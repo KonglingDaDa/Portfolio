@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCheck, CornerUpLeft, Loader2, MessageCircleQuestion, PenLine, Save, Sparkles, Trophy, Undo2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
+import { KlineReplayCard } from '../../components/charts/KlineReplayCard';
 import { draftRows, isConflict, patchReview } from '../../components/trade/review';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
 import type {
@@ -457,6 +458,11 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
           switch (id) {
             case 'overview': return <OverviewSection overview={draft.overview} onChange={(value) => patch('overview', value)} review={review} zen={zen} ai={ai} />;
             case 'key-trades': return <>
+              {review.trades.length > 0 && <KlineReplayCard data-testid="day-kline-replay" className="jr-kline" trades={review.trades} zen={zen}
+                workbookId={workbook.id} tradingDay={date} focusTradeId={focusTrade} onExcursionsUpdated={() => {
+                  setCalendarTick((v) => v + 1);
+                  void refreshReview();
+                }} />}
               <ReferenceCharts reference={draft.reference} onChange={(value) => patch('reference', value)} day={date} onZoomChart={openGalleryAt} />
               <h3 className="jr-h3 jr-gap">当日逐笔交易时间线</h3>
               <TradeTimeline trades={review.trades} zen={zen} redLines={review.discipline.red_lines} focusId={focusTrade} onOpenTrade={setDrawerId}

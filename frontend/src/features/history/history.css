@@ -235,3 +235,6 @@ th[aria-sort="ascending"] .ix-sort-icon { border-block-start: none; border-block
   .ix-drawer[open] { animation: ix-slide 180ms ease-out; }
   @keyframes ix-slide { from { translate: 2rem 0; opacity: 0; } }
 }
+
+/* K-line replay card in the trade dossier, between the tiles and the notes */
+.dz-kline { margin-block: .75rem; }

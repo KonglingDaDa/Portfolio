@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowLeftRight, CalendarDays, Loader2, Save } from 'lucide-react';
 import { api } from '../../contracts/api';
+import { KlineReplayCard } from '../../components/charts/KlineReplayCard';
 import { ReviewMetaFields } from '../../components/trade/ReviewMetaFields';
 import type { ReviewMeta } from '../../components/trade/ReviewMetaFields';
 import { joinTradeNotes, splitTradeNotes } from '../../components/trade/notes';
@@ -82,7 +83,26 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
     return () => controller.abort();
   }, [tradeId]);
 
+  // Stable identity so typing in the drawer does not redraw the replay chart's markers and price lines.
+  const replayTrades = useMemo(() => (trade ? [trade] : []), [trade]);
   const dirty = trade && draft ? JSON.stringify(toDraft(trade)) !== JSON.stringify(draft) : false;
+
+  /**
+   * After a MAE/MFE backfill: re-read the trade so metrics and its revision are current. The review draft is
+   * kept as is (MAE/MFE are not draft fields), so unsaved edits survive and the next save uses the new revision.
+   */
+  async function refreshTrade() {
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+    try {
+      const fresh = await api.getTrade(tradeId, signal);
+      if (signal.aborted || fresh.id !== tradeId) return;
+      setTrade(fresh);
+      onSaved(fresh);
+    } catch (error) {
+      if (!signal.aborted && !isAbort(error)) setMessage({ tone: 'error', text: describeError(error, '刷新交易') });
+    }
+  }
   const patch = (next: Partial<Draft>) => setDraft((current) => current ? { ...current, ...next } : current);
 
   async function save() {
@@ -151,6 +171,8 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
       {trade && draft && <>
         {zen && <PrivacyEditNotice className="jr-notice" />}
         <TradeMetricsGrid trade={trade} zen={zen} />
+        <KlineReplayCard key={trade.id} data-testid="drawer-kline-replay" compact trades={replayTrades} tradeId={trade.id} zen={zen}
+          onExcursionsUpdated={() => void refreshTrade()} />
         <ScaleInWarning trade={trade} zen={zen} />
 
         <section className="jr-drawer-section" aria-label="评级与计划一致性">
