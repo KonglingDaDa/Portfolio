@@ -116,6 +116,13 @@ func (e *Engine) RegisterRoutes(mux *http.ServeMux) {
 		}
 		return err
 	})
+	register("POST "+prefix+"/runs/{id}/stage2", func(w http.ResponseWriter, r *http.Request) error {
+		out, err := e.ForceStage2(r.Context(), r.PathValue("id"))
+		if err == nil {
+			c.WriteJSON(w, 200, out)
+		}
+		return err
+	})
 	register("POST "+prefix+"/runs/{id}/chat", func(w http.ResponseWriter, r *http.Request) error {
 		var input c.AgentChatRequest
 		if err := c.DecodeJSON(w, r, &input, 1<<20); err != nil {
@@ -212,7 +219,16 @@ func (e *Engine) stream(w http.ResponseWriter, r *http.Request) error {
 	for {
 		j.mu.Lock()
 		total := len(j.events)
-		events := append([]c.AgentStreamEvent(nil), j.events[min(cursor, int64(total)):]...)
+		start := min(cursor, int64(total))
+		// Replaying the prior DONE would terminate a new subscriber before the rerun.
+		for i := int64(total) - 1; i >= start; i-- {
+			event := j.events[i]
+			if event.Kind == c.AgentStreamEventStage && event.Stage == "stage2" && event.State == c.AgentRunStateRouting {
+				start = i
+				break
+			}
+		}
+		events := append([]c.AgentStreamEvent(nil), j.events[start:]...)
 		hasTerminal := total > 0 && (j.events[total-1].Kind == c.AgentStreamEventDone || j.events[total-1].Kind == c.AgentStreamEventError)
 		changed := j.changed
 		done := terminal(j.detail.State) || j.deleted

@@ -222,7 +222,7 @@ func TestHTTPWaitShortCircuitSSEAndPersistentReplay(t *testing.T) {
 	var calls atomic.Int32
 	f := newFixture(t, 90, func(w http.ResponseWriter, r *http.Request, req wireRequest) {
 		calls.Add(1)
-		if len(req.Messages) != 2 || strings.Contains(req.Messages[1].Content, "local_playbook") {
+		if len(req.Messages) != 2 || !strings.Contains(req.Messages[1].Content, `"local_playbook":""`) {
 			t.Error("empty playbook injected")
 		}
 		streamJSON(w, strings.Replace(validDiagnosis, `"proceed"`, `"wait"`, 1))
@@ -332,6 +332,9 @@ func TestStage2RetryMountingAndFollowupPrivacy(t *testing.T) {
 	initial := f.create(t, c.AgentDataSourcePublic, c.AgentSubmitModeFull)
 	d := f.finish(t, initial.ID)
 	requireDone(t, d)
+	if d.Stage2Content != validPlan {
+		t.Fatalf("stage2 content mixed multiple attempts: %q", d.Stage2Content)
+	}
 	if stage2Calls.Load() != 2 || len(d.DebugStages) != 3 || d.DebugStages[1].ValidationNote == "" || d.Stage2.Decision.RiskRewardRatio.String() != "2" {
 		t.Fatalf("retry failed %+v", d.DebugStages)
 	}
@@ -362,7 +365,7 @@ func TestStage2RetryMountingAndFollowupPrivacy(t *testing.T) {
 	}
 	captured.Lock()
 	defer captured.Unlock()
-	if len(chats[0].Messages) != 3 || len(chats[1].Messages) != 5 || !strings.Contains(chats[0].Messages[1].Content, `"original_K1_geometry"`) || !strings.Contains(chats[1].Messages[1].Content, `"refreshed_K1"`) {
+	if len(chats[0].Messages) != 3 || len(chats[1].Messages) != 5 || !strings.Contains(chats[0].Messages[1].Content, `"original_k1_open_time"`) || !strings.Contains(chats[1].Messages[1].Content, `"refresh_delta"`) {
 		t.Fatal("chat lacks stable prefix or history")
 	}
 	got := f.request(t, "GET", "/runs/"+d.ID, nil, 200)

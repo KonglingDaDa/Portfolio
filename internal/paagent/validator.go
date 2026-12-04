@@ -3,6 +3,8 @@ package paagent
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	c "portfolio/internal/contracts"
@@ -19,10 +21,18 @@ func unfence(raw string) string {
 	return raw
 }
 func validateStage1(raw string) (*c.AgentStage1Diagnosis, error) {
-	var s c.AgentStage1Diagnosis
-	if err := json.Unmarshal([]byte(unfence(raw)), &s); err != nil {
+	var payload struct {
+		c.AgentStage1Diagnosis
+		BarByBarSummary []struct {
+			c.AgentBarSummaryItem
+			BarFrom int `json:"bar_from"`
+			BarTo   int `json:"bar_to"`
+		} `json:"bar_by_bar_summary"`
+	}
+	if err := json.Unmarshal([]byte(unfence(raw)), &payload); err != nil {
 		return nil, fmt.Errorf("阶段一 JSON 格式错误：%w", err)
 	}
+	s := payload.AgentStage1Diagnosis
 	if s.GateResult != c.AgentGateResultWait && s.GateResult != c.AgentGateResultProceed {
 		return nil, fmt.Errorf("gate_result 必须为 wait 或 proceed")
 	}
@@ -41,6 +51,22 @@ func validateStage1(raw string) (*c.AgentStage1Diagnosis, error) {
 	}
 	if s.DiagnosisConfidence < 0 || s.DiagnosisConfidence > 100 {
 		return nil, fmt.Errorf("diagnosis_confidence 必须在 0..100")
+	}
+	for _, item := range payload.BarByBarSummary {
+		if item.Bar == "" && item.BarFrom > 0 && item.BarTo > 0 {
+			item.Bar = formatBarRange(item.BarFrom, item.BarTo)
+		} else {
+			normalizeBarField(&item.Bar)
+		}
+		normalizeText(&item.Reason, &item.ContextEffect, &item.FollowThrough)
+		s.BarByBarSummary = append(s.BarByBarSummary, item.AgentBarSummaryItem)
+	}
+	normalizeTrace(s.GateTrace)
+	normalizeText(&s.ContextSummary, &s.TransitionRisk, &s.RiskWarning)
+	normalizeList(s.DetectedPatterns)
+	normalizeList(s.KeySignals)
+	if s.IncrementalDelta != nil {
+		normalizeText(&s.IncrementalDelta.Summary)
 	}
 	return &s, nil
 }
@@ -92,8 +118,8 @@ func validateStage2(raw string) (*c.AgentStage2Decision, error) {
 		if d.EstimatedWinRate != nil && (*d.EstimatedWinRate < 0 || *d.EstimatedWinRate > 100) {
 			return nil, fmt.Errorf("estimated_win_rate 必须在 0..100")
 		}
-		d.RiskRewardRatio = ptr(ratio(tp1.Sub(entry).Abs(), entry.Sub(stop).Abs()))
-		d.PlannedRR2 = ptr(ratio(tp2.Sub(entry).Abs(), entry.Sub(stop).Abs()))
+		d.RiskRewardRatio = ptr(tp1.Sub(entry).Abs().DivRound(entry.Sub(stop).Abs(), 2))
+		d.PlannedRR2 = ptr(tp2.Sub(entry).Abs().DivRound(entry.Sub(stop).Abs(), 2))
 		d.OverlayCarried = false
 	default:
 		return nil, fmt.Errorf("decision.order_type 缺失或无效")
@@ -101,7 +127,72 @@ func validateStage2(raw string) (*c.AgentStage2Decision, error) {
 	s.GateShortCircuited = false
 	normalizeForecast(s.NextBarForecast)
 	normalizeForecast(s.NextStateForecast)
+	normalizeTrace(s.DecisionTrace)
+	normalizeBarField(&d.EntryBasisBar)
+	normalizeText(&d.Reasoning, &d.EntryRule, &d.InvalidationCondition, &d.RiskAssessment)
+	normalizeList(d.KeyFactors)
+	normalizeList(d.WatchPoints)
 	return &s, nil
+}
+
+var seqRef = regexp.MustCompile(`(?i)\bseq\s*(\d+)\b`)
+var barRange = regexp.MustCompile(`(?i)^(?:k|#|seq\s*)?(\d+)(?:\s*-\s*(?:k|#|seq\s*)?(\d+))?$`)
+
+func normalizeSeq(s string) string { return seqRef.ReplaceAllString(s, "K$1") }
+
+func normalizeText(fields ...*string) {
+	for _, f := range fields {
+		*f = normalizeSeq(*f)
+	}
+}
+
+func normalizeList(fields []string) {
+	for i := range fields {
+		normalizeText(&fields[i])
+	}
+}
+
+func parseBarRange(s string) (from, to int, ok bool) {
+	match := barRange.FindStringSubmatch(strings.TrimSpace(s))
+	if match == nil {
+		return 0, 0, false
+	}
+	from, err := strconv.Atoi(match[1])
+	if err != nil || from <= 0 {
+		return 0, 0, false
+	}
+	if match[2] == "" {
+		return from, from, true
+	}
+	to, err = strconv.Atoi(match[2])
+	return from, to, err == nil && to > 0
+}
+
+func formatBarRange(from, to int) string {
+	if from == to {
+		return kref(from)
+	}
+	return kref(from) + "-" + kref(to)
+}
+
+func normalizeBarField(field *string) {
+	*field = normalizeSeq(*field)
+	if from, to, ok := parseBarRange(*field); ok {
+		*field = formatBarRange(from, to)
+	}
+}
+
+func normalizeTrace(nodes []c.AgentTraceNode) {
+	for i := range nodes {
+		n := &nodes[i]
+		normalizeText(&n.Reason, &n.Title, &n.Question, &n.AltLabel, &n.BarRange)
+		if n.BarFrom != nil && *n.BarFrom > 0 && n.BarTo != nil && *n.BarTo > 0 {
+			n.BarRange = formatBarRange(*n.BarFrom, *n.BarTo)
+		} else if from, to, ok := parseBarRange(n.BarRange); ok {
+			n.BarFrom, n.BarTo = &from, &to
+			n.BarRange = formatBarRange(from, to)
+		}
+	}
 }
 
 // Largest-remainder allocation preserves relative weights and guarantees exactly 100.

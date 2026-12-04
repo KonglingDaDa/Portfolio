@@ -49,7 +49,20 @@ func newYahoo(base string) *yahoo {
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
+
+type metaProvider interface {
+	FetchWithMeta(context.Context, string, c.KlineInterval, time.Time, time.Time) ([]c.KlineBar, int64, error)
+}
+
 func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterval, from, to time.Time) ([]c.KlineBar, error) {
+	bars, _, err := p.FetchWithMeta(ctx, symbol, interval, from, to)
+	return bars, err
+}
+
+func (p *yahoo) FetchWithMeta(ctx context.Context, symbol string, interval c.KlineInterval, from, to time.Time) ([]c.KlineBar, int64, error) {
+	if step := intradayBucketSeconds(interval); step != 0 {
+		from = time.Unix(floorBucket(from.Unix(), step), 0).UTC()
+	}
 	// Fetch whole UTC buckets so narrow requests cannot replace a complete 4h
 	// cache record with an aggregate missing its first or last hourly bars.
 	if interval == "4h" {
@@ -64,7 +77,7 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 	}
 	u, err := url.Parse(p.base + "/v8/finance/chart/" + url.PathEscape(symbol))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	q := u.Query()
 	q.Set("interval", upstream)
@@ -74,29 +87,33 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("User-Agent", "Portfolio/1.0")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("公开行情请求失败: %w；%s", err, publicHint)
+		return nil, 0, fmt.Errorf("公开行情请求失败: %w；%s", err, publicHint)
 	}
 	defer resp.Body.Close()
 	const maxResponse = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(body) > maxResponse {
-		return nil, fmt.Errorf("公开行情响应超过 8 MiB")
+		return nil, 0, fmt.Errorf("公开行情响应超过 8 MiB")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("公开行情 HTTP %d；%s", resp.StatusCode, publicHint)
+		return nil, 0, fmt.Errorf("公开行情 HTTP %d；%s", resp.StatusCode, publicHint)
 	}
 	var data struct {
 		Chart struct {
 			Error  json.RawMessage `json:"error"`
 			Result []struct {
+				Meta struct {
+					RegularMarketTime     int64 `json:"regularMarketTime"`
+					ExchangeDataDelayedBy int   `json:"exchangeDataDelayedBy"`
+				} `json:"meta"`
 				Timestamp  []int64 `json:"timestamp"`
 				Indicators struct {
 					Quote []struct {
@@ -111,21 +128,23 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 		} `json:"chart"`
 	}
 	if err = json.Unmarshal(body, &data); err != nil {
-		return nil, fmt.Errorf("公开行情 JSON 无效: %w", err)
+		return nil, 0, fmt.Errorf("公开行情 JSON 无效: %w", err)
 	}
 	if len(data.Chart.Result) == 0 || (len(data.Chart.Error) > 0 && string(data.Chart.Error) != "null") {
-		return nil, fmt.Errorf("公开源未返回有效行情；%s", publicHint)
+		return nil, 0, fmt.Errorf("公开源未返回有效行情；%s", publicHint)
 	}
 	r := data.Chart.Result[0]
 	if len(r.Indicators.Quote) == 0 {
-		return nil, fmt.Errorf("公开源未返回价格；%s", publicHint)
+		return nil, 0, fmt.Errorf("公开源未返回价格；%s", publicHint)
 	}
 	prices := r.Indicators.Quote[0]
 	bars := []c.KlineBar{}
+	var rawMaxTs int64
 	for n, ts := range r.Timestamp {
 		if ts < from.Unix() || ts >= to.Unix() {
 			continue
 		}
+		rawMaxTs = max(rawMaxTs, ts)
 		b := c.KlineBar{OpenTime: ts, Source: c.KlineSourcePublic}
 		missing := false
 		for j, series := range [][]*json.Number{prices.Open, prices.High, prices.Low, prices.Close} {
@@ -135,7 +154,7 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 			}
 			d, err := parseDecimal(series[n].String())
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			switch j {
 			case 0:
@@ -154,16 +173,16 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 		if n < len(prices.Volume) && prices.Volume[n] != nil {
 			d, err := parseDecimal(prices.Volume[n].String())
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			b.Volume = decPtr(d)
 		}
 		if err := validateBar(b); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		bars = append(bars, b)
 	}
-	slices.SortFunc(bars, func(a, b c.KlineBar) int {
+	slices.SortStableFunc(bars, func(a, b c.KlineBar) int {
 		if a.OpenTime < b.OpenTime {
 			return -1
 		}
@@ -172,10 +191,62 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 		}
 		return 0
 	})
+	feedAsOf := r.Meta.RegularMarketTime
+	bars = mergeYahooBuckets(bars, interval)
+	if feedAsOf <= 0 && len(bars) > 0 {
+		lastBucket := bars[len(bars)-1].OpenTime
+		step := intervals[interval]
+		if interval == "4h" {
+			step = intervals["1h"]
+		}
+		if rawMaxTs > lastBucket && rawMaxTs < lastBucket+step {
+			feedAsOf = rawMaxTs
+		}
+	}
 	if interval == "4h" {
 		bars = aggregate4h(bars, symbol)
 	}
-	return bars, nil
+	return bars, max(0, feedAsOf), nil
+}
+
+func intradayBucketSeconds(interval c.KlineInterval) int64 {
+	switch interval {
+	case "1m", "5m", "15m":
+		return intervals[interval]
+	}
+	return 0
+}
+
+// mergeBar folds later samples into the opening sample of the same bucket.
+func mergeBar(first *c.KlineBar, later c.KlineBar) {
+	first.High = dec(decimal.Max(first.High.Decimal, later.High.Decimal))
+	first.Low = dec(decimal.Min(first.Low.Decimal, later.Low.Decimal))
+	first.Close = later.Close
+	if first.Volume == nil {
+		first.Volume = later.Volume
+	} else if later.Volume != nil {
+		first.Volume = decPtr(first.Volume.Add(later.Volume.Decimal))
+	}
+}
+
+func mergeYahooBuckets(bars []c.KlineBar, interval c.KlineInterval) []c.KlineBar {
+	step := intradayBucketSeconds(interval)
+	hourly := interval == "1h" || interval == "4h"
+	out := bars[:0]
+	for _, b := range bars {
+		if step != 0 {
+			b.OpenTime = floorBucket(b.OpenTime, step)
+		}
+		if len(out) > 0 {
+			last := &out[len(out)-1]
+			if b.OpenTime == last.OpenTime || (hourly && b.OpenTime < last.OpenTime+3600) {
+				mergeBar(last, b)
+				continue
+			}
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 func isClosedYahooHour(hourStart int64, providerSym string) bool {
@@ -260,7 +331,15 @@ func (e *Engine) fetchWindow(ctx context.Context, symbol, ps string, i c.KlineIn
 	out := c.KlineFetchResult{Symbol: symbol, ProviderSymbol: ps, Interval: i}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	bars, err := e.provider.Fetch(ctx, ps, i, from, to)
+	var bars []c.KlineBar
+	var feedAsOf int64
+	var err error
+	if provider, ok := e.provider.(metaProvider); ok {
+		bars, feedAsOf, err = provider.FetchWithMeta(ctx, ps, i, from, to)
+	} else {
+		bars, err = e.provider.Fetch(ctx, ps, i, from, to)
+	}
+	fetchedAt := time.Now().Unix()
 	if err != nil {
 		return out, err
 	}
@@ -294,7 +373,7 @@ func (e *Engine) fetchWindow(ctx context.Context, symbol, ps string, i c.KlineIn
 		out.Notice = "未取得 K 线；" + publicHint
 		return out, nil
 	}
-	counts, err := e.store(ctx, symbol, i, filtered, c.KlineSourcePublic, true)
+	counts, err := e.storeBars(ctx, symbol, i, filtered, c.KlineSourcePublic, true, &feedObservation{asOf: feedAsOf, fetchedAt: fetchedAt})
 	if err != nil {
 		return out, err
 	}

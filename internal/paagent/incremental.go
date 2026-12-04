@@ -24,6 +24,12 @@ func shiftKlineRefs(raw []byte, n int) ([]byte, error) {
 	walk = func(v any, key string) (any, error) {
 		switch x := v.(type) {
 		case string:
+			x = normalizeSeq(x)
+			if key == "bar" || key == "bar_range" || key == "entry_basis_bar" {
+				if from, to, ok := parseBarRange(x); ok {
+					x = formatBarRange(from, to)
+				}
+			}
 			var shiftErr error
 			s := klineRef.ReplaceAllStringFunc(x, func(s string) string {
 				v, err := strconv.Atoi(s[1:])
@@ -40,7 +46,9 @@ func shiftKlineRefs(raw []byte, n int) ([]byte, error) {
 				if err != nil || v > int(^uint(0)>>1)-n {
 					return nil, fmt.Errorf("invalid bar endpoint")
 				}
-				return v + n, nil
+				if v > 0 {
+					return v + n, nil
+				}
 			}
 		case []any:
 			for i := range x {
@@ -67,24 +75,25 @@ func shiftKlineRefs(raw []byte, n int) ([]byte, error) {
 	}
 	return json.Marshal(out)
 }
-func incrementalBase(current c.AgentRunDetail, base *c.AgentRunDetail) (int, int64) {
+func incrementalBase(current c.AgentRunDetail, base *c.AgentRunDetail, force bool) (int, int64) {
 	if base == nil || base.State != c.AgentRunStateDone || base.Symbol != current.Symbol || base.Interval != current.Interval || len(base.Bars) == 0 {
 		return 0, 0
 	}
-	anchor := base.Bars[len(base.Bars)-1].OpenTime
-	found, n := false, 0
-	for _, b := range current.Bars {
-		if b.OpenTime == anchor {
-			found = true
-		}
-		if b.OpenTime > anchor {
-			n++
+	anchor := base.Bars[len(base.Bars)-1]
+	limit := 24
+	if force {
+		limit = max(limit, len(current.Bars)-5)
+	}
+	for i, b := range current.Bars {
+		if b.OpenTime == anchor.OpenTime && b.Close.Equal(anchor.Close.Decimal) {
+			n := len(current.Bars) - 1 - i
+			if n >= 1 && n <= limit {
+				return n, anchor.OpenTime
+			}
+			break
 		}
 	}
-	if !found || n < 1 || n > 10 {
-		return 0, anchor
-	}
-	return n, anchor
+	return 0, anchor.OpenTime
 }
 func deltaFor(base *c.AgentRunDetail, n int) *c.AgentIncrementalDelta {
 	if base == nil || n == 0 {

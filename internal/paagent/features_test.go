@@ -130,11 +130,11 @@ func TestShiftReferencesAndIncrementalAnchor(t *testing.T) {
 	base := c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Symbol: "MES", Interval: "5m", State: c.AgentRunStateDone}, Bars: c.List[c.AgentSnapshotBar]{{KlineBar: bar(1000, "1", "2", "1", "2"), Seq: 1, Closed: true}}}
 	current := base
 	current.Bars = append(append(c.List[c.AgentSnapshotBar]{}, base.Bars...), c.AgentSnapshotBar{KlineBar: bar(1300, "1", "2", "1", "2"), Seq: 1, Closed: true})
-	if n, a := incrementalBase(current, &base); n != 1 || a != 1000 {
+	if n, a := incrementalBase(current, &base, false); n != 1 || a != 1000 {
 		t.Fatalf("anchor %d/%d", n, a)
 	}
 	current.Bars = current.Bars[1:]
-	if n, _ := incrementalBase(current, &base); n != 0 {
+	if n, _ := incrementalBase(current, &base, false); n != 0 {
 		t.Fatal("missing anchor accepted")
 	}
 }

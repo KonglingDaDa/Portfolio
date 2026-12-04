@@ -31,15 +31,19 @@ func (e *Engine) Create(ctx context.Context, r c.AgentCreateRunRequest) (c.Agent
 	if err = enoughBars(d); err != nil {
 		return d, err
 	}
-	d.MountedContext, _, err = e.mountPlaybook(ctx, r.WorkbookID)
+	mounted, playbook, err := e.mountPlaybook(ctx, d.WorkbookID)
+	d.MountedContext = mounted
 	if err != nil {
 		return d, err
 	}
-	base, err := e.previous(ctx, d.Symbol, d.Interval)
+	base, err := e.previous(ctx, d.Symbol, d.Interval, d.WorkbookID)
 	if err != nil {
 		return d, err
 	}
-	n, _ := incrementalBase(d, base)
+	if base != nil {
+		d.BaseRunID = &base.ID
+	}
+	n, _ := incrementalBase(d, base, r.SubmitMode == c.AgentSubmitModeIncremental)
 	if r.SubmitMode == c.AgentSubmitModeIncremental && n == 0 {
 		return d, invalid("没有可用的增量锚点，请使用全量分析")
 	}
@@ -68,16 +72,7 @@ func (e *Engine) Create(ctx context.Context, r c.AgentCreateRunRequest) (c.Agent
 		return d, err
 	}
 	e.jobs[d.ID] = j
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-		defer cancel()
-		defer close(j.done)
-		e.run(j, base)
-		j.mu.Lock()
-		j.running = false
-		j.mu.Unlock()
-	}()
+	e.startRunJob(j, func() error { return e.execute(j, base, playbook) })
 	return initial, nil
 }
 func (e *Engine) update(j *runJob, stage string, kind c.AgentStreamEventKind, apply func(*c.AgentRunDetail)) error {
@@ -93,34 +88,49 @@ func (e *Engine) update(j *runJob, stage string, kind c.AgentStreamEventKind, ap
 	emitLocked(j, stage, kind, "")
 	return e.saveLocked(j)
 }
-func (e *Engine) fail(j *runJob, err error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if errors.Is(err, context.Canceled) || j.ctx.Err() != nil {
-		j.detail.State = c.AgentRunStateCancelled
-		j.detail.ErrorMessage = "分析已取消"
-	} else {
-		j.detail.State = c.AgentRunStateError
-		j.detail.ErrorMessage = contextualError("盘面分析", err)
-	}
-	j.detail.UpdatedAt = time.Now().UTC()
-	emitLocked(j, "", c.AgentStreamEventError, j.detail.ErrorMessage)
-	if saveErr := e.saveLocked(j); saveErr != nil {
-		j.persistErr = saveErr
-		slog.Error("persist chart agent terminal state", "run_id", j.detail.ID, "error", saveErr)
-	}
+
+// startRunJob is called with Engine.mu held so Close cannot race job admission.
+func (e *Engine) startRunJob(j *runJob, run func() error) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		err := run()
+		zen := e.privacy(j.ctx)
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		defer close(j.done)
+		defer j.cancel()
+		j.running = false
+		j.detail.ZenRedacted = j.detail.ZenRedacted || zen
+		j.detail.UpdatedAt = time.Now().UTC()
+		if j.ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			j.detail.State = c.AgentRunStateCancelled
+			j.detail.ErrorMessage = "分析已取消"
+		} else if err != nil {
+			j.detail.State = c.AgentRunStateError
+			j.detail.ErrorMessage = contextualError("盘面分析", err)
+		} else {
+			j.detail.State = c.AgentRunStateDone
+		}
+		kind := c.AgentStreamEventDone
+		if j.detail.State != c.AgentRunStateDone {
+			kind = c.AgentStreamEventError
+		}
+		events := j.events
+		emitLocked(j, "", kind, j.detail.ErrorMessage)
+		if saveErr := e.saveLocked(j); saveErr != nil {
+			j.events = events
+			j.detail.State = c.AgentRunStateError
+			j.detail.ErrorMessage = contextualError("保存分析结果", saveErr)
+			emitLocked(j, "", c.AgentStreamEventError, j.detail.ErrorMessage)
+			j.persistErr = errors.Join(saveErr, e.saveLocked(j))
+			slog.Error("persist chart agent terminal state", "run_id", j.detail.ID, "error", j.persistErr)
+		}
+	}()
 }
-func (e *Engine) run(j *runJob, base *c.AgentRunDetail) {
-	if err := e.execute(j, base); err != nil {
-		e.fail(j, err)
-	}
-}
-func (e *Engine) execute(j *runJob, base *c.AgentRunDetail) error {
-	mounted, playbook, err := e.mountPlaybook(j.ctx, j.detail.MountedContext.WorkbookID)
-	if err != nil {
-		return err
-	}
-	if err = e.update(j, "stage1", c.AgentStreamEventStage, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateStage1Running; d.MountedContext = mounted }); err != nil {
+
+func (e *Engine) execute(j *runJob, base *c.AgentRunDetail, playbook string) error {
+	if err := e.update(j, "stage1", c.AgentStreamEventStage, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateStage1Running }); err != nil {
 		return err
 	}
 	j.mu.Lock()
@@ -167,44 +177,110 @@ func (e *Engine) execute(j *runJob, base *c.AgentRunDetail) error {
 	if err != nil {
 		return err
 	}
-	var s2 *c.AgentStage2Decision
-	if s1.GateResult == c.AgentGateResultWait {
-		overlay, err := e.previousOverlay(j.ctx, d.Symbol, d.Interval)
-		if err != nil {
-			return err
-		}
-		s2 = waitDecision(d, overlay)
+	if err = e.mountEvidence(j.ctx, &d); err != nil {
+		return err
+	}
+	if err = e.update(j, "routing", c.AgentStreamEventRoutingDone, func(v *c.AgentRunDetail) { v.MountedContext = d.MountedContext }); err != nil {
+		return err
+	}
+	shortCircuit := s1.GateResult == c.AgentGateResultWait && !d.BypassGate &&
+		!(d.Stance == c.AgentStanceExtreme && s1.MarketState != c.AgentMarketStateUnknown)
+	if shortCircuit {
+		s2 := waitDecision(d, base)
 		if err = e.update(j, "stage2", c.AgentStreamEventShortCircuit, func(d *c.AgentRunDetail) { d.Stage2 = s2; d.GateShortCircuited = true }); err != nil {
 			return err
 		}
-	} else {
-		if err = e.mountEvidence(j.ctx, &d); err != nil {
-			return err
-		}
-		if err = e.update(j, "routing", c.AgentStreamEventRoutingDone, func(v *c.AgentRunDetail) { v.MountedContext = d.MountedContext }); err != nil {
-			return err
-		}
-		if err = e.update(j, "stage2", c.AgentStreamEventStage, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateStage2Running }); err != nil {
-			return err
-		}
-		messages, err = stage2Messages(d, playbook)
-		if err != nil {
-			return err
-		}
-		err = e.complete(j, "stage2", messages, func(raw string) error { var err error; s2, err = validateStage2(raw); return err })
-		if err != nil {
-			return err
-		}
+		return e.finishStage2(j, s2)
 	}
-	if err = e.update(j, "stage2", c.AgentStreamEventStage2Done, func(d *c.AgentRunDetail) {
+	return e.executeStage2(j, d, playbook)
+}
+
+func (e *Engine) executeStage2(j *runJob, d c.AgentRunDetail, playbook string) error {
+	if err := e.update(j, "stage2", c.AgentStreamEventStage, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateStage2Running }); err != nil {
+		return err
+	}
+	messages, err := stage2Messages(d, playbook)
+	if err != nil {
+		return err
+	}
+	var s2 *c.AgentStage2Decision
+	if err = e.complete(j, "stage2", messages, func(raw string) error { var err error; s2, err = validateStage2(raw); return err }); err != nil {
+		return err
+	}
+	return e.finishStage2(j, s2)
+}
+
+func (e *Engine) finishStage2(j *runJob, s2 *c.AgentStage2Decision) error {
+	return e.update(j, "stage2", c.AgentStreamEventStage2Done, func(d *c.AgentRunDetail) {
 		d.Stage2 = s2
 		d.OrderType = &s2.Decision.OrderType
 		d.OrderDirection = s2.Decision.OrderDirection
 		d.TradeConfidence = &s2.Decision.TradeConfidence
-	}); err != nil {
-		return err
+	})
+}
+
+// ForceStage2 reopens a short-circuited run on its original snapshot and evidence.
+func (e *Engine) ForceStage2(ctx context.Context, id string) (c.AgentRunDetail, error) {
+	ctx, finish, err := e.begin(ctx)
+	if err != nil {
+		return c.AgentRunDetail{}, err
 	}
-	return e.update(j, "", c.AgentStreamEventDone, func(d *c.AgentRunDetail) { d.State = c.AgentRunStateDone })
+	defer finish()
+	j, err := e.job(ctx, id)
+	if err != nil {
+		return c.AgentRunDetail{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closing {
+		return c.AgentRunDetail{}, conflict("盘面引擎正在关闭")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.deleted || j.deleting || j.detail.State != c.AgentRunStateDone || !j.detail.GateShortCircuited || j.detail.Stage1 == nil || j.running || j.chatting {
+		return c.AgentRunDetail{}, conflict("只有已完成且无任务进行的闸门短路记录可补跑阶段二")
+	}
+	before := j.detail
+	next := before
+	next.State, next.GateShortCircuited = c.AgentRunStateRouting, false
+	next.Stage2, next.OrderType, next.OrderDirection, next.TradeConfidence = nil, nil, nil, nil
+	next.Stage2Thinking, next.Stage2Content, next.ErrorMessage = "", "", ""
+	next.UpdatedAt = time.Now().UTC()
+	initial, err := cloneDetail(next)
+	if err != nil {
+		return c.AgentRunDetail{}, err
+	}
+	playbook, err := recordedPlaybook(initial)
+	if err != nil {
+		return c.AgentRunDetail{}, err
+	}
+	events := j.events
+	j.detail = next
+	emitLocked(j, "stage2", c.AgentStreamEventStage, "")
+	if err = e.saveLocked(j); err != nil {
+		j.detail, j.events = before, events
+		return c.AgentRunDetail{}, err
+	}
+	j.ctx, j.cancel = context.WithCancel(e.ctx)
+	j.done = make(chan struct{})
+	j.running, j.persistErr = true, nil
+	e.startRunJob(j, func() error { return e.executeStage2(j, initial, playbook) })
+	return initial, nil
+}
+
+func recordedPlaybook(d c.AgentRunDetail) (string, error) {
+	for _, debug := range d.DebugStages {
+		if debug.Stage == "stage1" {
+			var prompt struct {
+				LocalPlaybook string `json:"local_playbook"`
+			}
+			if err := json.Unmarshal([]byte(debug.UserPrompt), &prompt); err != nil {
+				return "", fmt.Errorf("读取原阶段一本地手册：%w", err)
+			}
+			return prompt.LocalPlaybook, nil
+		}
+	}
+	return "", nil
 }
 func changedStage1Fields(a, b *c.AgentStage1Diagnosis) c.List[string] {
 	if a == nil {
@@ -227,54 +303,20 @@ func changedStage1Fields(a, b *c.AgentStage1Diagnosis) c.List[string] {
 }
 func waitDecision(d c.AgentRunDetail, base *c.AgentRunDetail) *c.AgentStage2Decision {
 	s := &c.AgentStage2Decision{GateShortCircuited: true, Decision: c.AgentDecisionPlan{OrderType: c.AgentOrderTypeNoOrder, Reasoning: "前置环境未放行，等待更多已收盘证据"}, Terminal: c.AgentTerminalVerdict{NodeID: "GATE_WAIT", Outcome: c.AgentTerminalOutcomeWait, Label: "前置环境未放行 · 观望等待"}}
-	if base == nil || base.Stage2 == nil || len(base.Bars) == 0 || len(d.Bars) == 0 {
-		return s
-	}
-	p := base.Stage2.Decision
-	if p.OrderDirection == nil || p.EntryPrice == nil || p.StopLossPrice == nil || p.TakeProfitPrice == nil || p.TakeProfitPrice2 == nil {
-		return s
-	}
-	baseCut := base.Bars[len(base.Bars)-1].OpenTime
-	latestCut := d.Bars[len(d.Bars)-1].OpenTime
-	if latestCut < baseCut {
-		return s
-	}
-	anchorFound := false
-	checked := 0
-	intact := true
-	for _, k := range d.Bars {
-		if k.OpenTime == baseCut {
-			anchorFound = true
-			if latestCut > baseCut {
-				continue
-			}
-		} else if k.OpenTime < baseCut {
-			continue
+	if stage := d.Stage1; stage != nil {
+		plan := &s.Decision
+		plan.DiagnosisConfidence = stage.DiagnosisConfidence
+		plan.Reasoning = appendNote(stage.ContextSummary, plan.Reasoning)
+		plan.KeyFactors = append(plan.KeyFactors, stage.KeySignals[:min(5, len(stage.KeySignals))]...)
+		plan.RiskAssessment = appendNote(stage.RiskWarning, stage.TransitionRisk)
+		for _, price := range stage.ResistanceLevels {
+			plan.WatchPoints = append(plan.WatchPoints, "观察收盘能否站上阻力 "+price.String())
 		}
-		checked++
-		if *p.OrderDirection == c.DirectionLong {
-			if !(k.Low.GreaterThan(p.StopLossPrice.Decimal) && k.High.LessThan(p.TakeProfitPrice.Decimal)) {
-				intact = false
-				break
-			}
-		} else if *p.OrderDirection == c.DirectionShort {
-			if !(k.High.LessThan(p.StopLossPrice.Decimal) && k.Low.GreaterThan(p.TakeProfitPrice.Decimal)) {
-				intact = false
-				break
-			}
-		} else {
-			intact = false
-			break
+		for _, price := range stage.SupportLevels {
+			plan.WatchPoints = append(plan.WatchPoints, "观察收盘是否跌破支撑 "+price.String())
 		}
 	}
-	if anchorFound && checked > 0 && intact {
-		s.Decision.EntryPrice = p.EntryPrice
-		s.Decision.StopLossPrice = p.StopLossPrice
-		s.Decision.TakeProfitPrice = p.TakeProfitPrice
-		s.Decision.TakeProfitPrice2 = p.TakeProfitPrice2
-		s.Decision.OrderDirection = p.OrderDirection
-		s.Decision.OverlayCarried = true
-	}
+	carryOverlay(&s.Decision, d, base)
 	return s
 }
 
@@ -324,6 +366,15 @@ func (e *Engine) complete(j *runJob, stage string, messages []ai.StreamMessage, 
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := j.ctx.Err(); err != nil {
 			return err
+		}
+		if attempt > 0 {
+			j.mu.Lock()
+			if stage == "stage1" {
+				j.detail.Stage1Content = ""
+			} else {
+				j.detail.Stage2Content = ""
+			}
+			j.mu.Unlock()
 		}
 		started := time.Now()
 		buffers := map[c.AIStreamKind]*moneyStream{}
@@ -408,7 +459,7 @@ func (e *Engine) Preview(ctx context.Context, r c.AgentCreateRunRequest, refresh
 	if err != nil {
 		return out, err
 	}
-	out = c.AgentContextPreview{Symbol: d.Symbol, ProviderSymbol: d.ProviderSymbol, Interval: d.Interval, ClosedBarCount: len(d.Bars), ServerNowMs: time.Now().UnixMilli(), FetchNotice: ai.ScrubCurrency(d.FetchNotice)}
+	out = c.AgentContextPreview{Symbol: d.Symbol, ProviderSymbol: d.ProviderSymbol, Interval: d.Interval, ClosedBarCount: len(d.Bars), ServerNowMs: time.Now().UnixMilli(), DataLagSeconds: d.DataLagSeconds, DataDelayed: d.DataDelayed, HTFContext: d.HTFContext, FetchNotice: ai.ScrubCurrency(d.FetchNotice)}
 	if len(d.Bars) > 0 {
 		v := d.Bars[len(d.Bars)-1].OpenTime
 		out.LatestClosedOpenTime = &v
@@ -416,11 +467,11 @@ func (e *Engine) Preview(ctx context.Context, r c.AgentCreateRunRequest, refresh
 	if d.FormingBar != nil {
 		out.FormingBarOpenTime = &d.FormingBar.OpenTime
 	}
-	base, err := e.previous(ctx, d.Symbol, d.Interval)
+	base, err := e.previous(ctx, d.Symbol, d.Interval, r.WorkbookID)
 	if err != nil {
 		return out, err
 	}
-	n, _ := incrementalBase(d, base)
+	n, _ := incrementalBase(d, base, r.SubmitMode == c.AgentSubmitModeIncremental)
 	out.IncrementalAvailable = n > 0
 	out.NewClosedBars = n
 	if n > 0 {
@@ -435,7 +486,7 @@ func (e *Engine) Preview(ctx context.Context, r c.AgentCreateRunRequest, refresh
 	if err = e.ledger.QueryRowContext(ctx, "SELECT count(*) FROM memory_entries").Scan(&out.MemoryEntryCount); err != nil {
 		return out, err
 	}
-	cases, err := e.experience(ctx, d.Symbol, r.WorkbookID)
+	cases, err := e.experience(ctx, d.Symbol, r.WorkbookID, "")
 	if err != nil {
 		return out, err
 	}

@@ -304,9 +304,15 @@ func (e *Engine) List(ctx context.Context, symbol string, interval c.KlineInterv
 	}
 	return out, rows.Err()
 }
-func (e *Engine) previous(ctx context.Context, symbol string, interval c.KlineInterval) (*c.AgentRunDetail, error) {
+func (e *Engine) previous(ctx context.Context, symbol string, interval c.KlineInterval, workbookID *string) (*c.AgentRunDetail, error) {
 	var raw string
-	err := e.store.QueryRowContext(ctx, `SELECT payload FROM pa_agent_runs WHERE symbol=? AND interval=? AND state='DONE' ORDER BY created_at DESC,id DESC LIMIT 1`, symbol, interval).Scan(&raw)
+	workbook := ""
+	if workbookID != nil {
+		workbook = *workbookID
+	}
+	err := e.store.QueryRowContext(ctx, `SELECT payload FROM pa_agent_runs WHERE symbol=? AND interval=? AND state='DONE'
+ AND COALESCE(json_extract(payload,'$.workbook_id'),json_extract(payload,'$.mounted_context.workbook_id'),'')=?
+ ORDER BY created_at DESC,id DESC LIMIT 1`, symbol, interval, workbook).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
