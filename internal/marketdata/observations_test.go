@@ -104,15 +104,34 @@ func TestFeedObservationProjectionAndLatestBarsCutoff(t *testing.T) {
 	e := testEngine(t)
 	const fetched = int64(10000)
 	bars := []c.KlineBar{bar(1200, "1", "2", "1", "2"), bar(1500, "2", "3", "1", "3"), bar(1800, "3", "4", "1", "4"), bar(2100, "4", "5", "1", "5")}
-	for _, tc := range []struct{ lag, wantLag int64 }{{0, 0}, {59, 0}, {60, 60}, {119, 119}, {120, 120}, {602, 602}, {3600, 0}} {
-		o := &feedObservation{asOf: fetched - tc.lag, fetchedAt: fetched}
+	for _, tc := range []struct {
+		lag          int64
+		closedMarket bool
+	}{{0, false}, {59, false}, {60, false}, {119, false}, {120, false}, {602, false}, {3600, true}} {
+		asOf := fetched - tc.lag
+		o := &feedObservation{asOf: asOf, fetchedAt: fetched}
 		if _, err := e.storeBars(ctx, "MES", "5m", bars, c.KlineSourcePublic, true, o); err != nil {
 			t.Fatal(err)
 		}
 		for _, now := range []int64{fetched, fetched + 421} {
-			observed, lag, delayed, err := e.FeedObservation(ctx, "mesz6", "5m", now)
-			if err != nil || observed != now-tc.wantLag || lag != tc.wantLag || delayed != (tc.wantLag >= 120) {
-				t.Fatalf("stored lag=%d: observation=%d lag=%d delayed=%t err=%v", tc.lag, observed, lag, delayed, err)
+			covered, lag, delayed, err := e.FeedObservation(ctx, "mesz6", "5m", now)
+			// Covered cutoff must stay anchored at asOf and NEVER advance when no new fetch succeeded.
+			if err != nil || covered != asOf {
+				t.Fatalf("stored lag=%d now=%d: covered=%d want=%d err=%v", tc.lag, now, covered, asOf, err)
+			}
+			if tc.closedMarket {
+				if lag != 0 || delayed {
+					t.Fatalf("closed market lag=%d: got lag=%d delayed=%t", tc.lag, lag, delayed)
+				}
+				continue
+			}
+			unfetched := now - fetched
+			wantLag := now - asOf
+			if tc.lag < 60 && unfetched < 600 {
+				wantLag = 0
+			}
+			if lag != wantLag || delayed != (wantLag >= 120) {
+				t.Fatalf("stored lag=%d now=%d: lag=%d wantLag=%d delayed=%t", tc.lag, now, lag, wantLag, delayed)
 			}
 		}
 	}

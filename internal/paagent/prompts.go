@@ -333,5 +333,6 @@ func (e *Engine) mountEvidence(ctx context.Context, d *c.AgentRunDetail) error {
 		return err
 	}
 	d.MountedContext.ExperienceCases = cases
+	d.MountedContext.EvidenceMounted = true
 	return nil
 }

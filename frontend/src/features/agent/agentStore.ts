@@ -30,9 +30,9 @@ export interface AgentRunEntry {
 
 /**
  * One SSE connection. `base` is the persisted text at open time, shown for any field the stream has not (re)sent
- * yet, e.g. stage 1 while a forced stage 2 streams. `notBefore` (ms) skips events older than a forced re-run.
+ * yet, e.g. stage 1 while a forced stage 2 streams. `lastSeq` advances monotonically and starts right before `stage2_start_seq` on reruns.
  */
-interface Conn { controller: AbortController; lastSeq: number; live: LiveText; base: LiveText; notBefore: number | null; failures: number; timer: number | null }
+interface Conn { controller: AbortController; lastSeq: number; live: LiveText; base: LiveText; failures: number; timer: number | null }
 
 const EMPTY_LIVE: LiveText = { stage1Thinking: '', stage1Content: '', stage2Thinking: '', stage2Content: '' };
 const entries = new Map<string, AgentRunEntry>();
@@ -100,8 +100,23 @@ export function applyDelta(live: LiveText, event: AgentStreamEvent): LiveText {
  * - Active runs use the deduplicated event stream (`conn.live`) once any SSE frame has arrived, falling back to
  *   the GET snapshot only before the SSE stream delivers its first replayed frame.
  */
-/** Never allow a delayed running snapshot to overwrite an already-terminal run state (DONE / ERROR / CANCELLED). */
-export function shouldAcceptSnapshot(currentState: AgentRunState | null, incomingState: AgentRunState): boolean {
+export const runGen = (d: Pick<AgentRunDetail, 'run_generation'> | null | undefined) => Math.max(1, d?.run_generation ?? 1);
+
+/**
+ * Monotonic snapshot guard across generations:
+ * - Older generations are always rejected.
+ * - Newer generations (e.g. another tab triggered ForceStage2, bumping run_generation 1 -> 2) are always accepted,
+ *   cleanly transitioning a cached DONE snapshot into ROUTING/STAGE2_RUNNING.
+ * - Within the same generation, a delayed running snapshot can never overwrite a terminal state.
+ */
+export function shouldAcceptSnapshot(
+  currentState: AgentRunState | null,
+  incomingState: AgentRunState,
+  currentGen = 1,
+  incomingGen = 1,
+): boolean {
+  if (incomingGen < currentGen) return false;
+  if (incomingGen > currentGen) return true;
   if (currentState !== null && !isRunning(currentState) && isRunning(incomingState)) return false;
   return true;
 }
@@ -131,8 +146,16 @@ async function refresh(id: string) {
   try {
     const detail = await api.getAgentRun(id);
     if ((refreshSeq.get(id) ?? 0) !== seq) return;
-    const current = entries.get(id)?.state ?? null;
-    if (!shouldAcceptSnapshot(current, detail.state)) return;
+    const prevEntry = entries.get(id);
+    const current = prevEntry?.state ?? null;
+    const prevGen = runGen(prevEntry?.detail);
+    const nextGen = runGen(detail);
+    if (!shouldAcceptSnapshot(current, detail.state, prevGen, nextGen)) return;
+    if (nextGen > prevGen && isRunning(detail.state)) {
+      closeStream(id);
+      const startAfter = (detail.stage2_start_seq ?? 1) - 1;
+      openStream(id, { ...persistedLive(detail), stage2Thinking: '', stage2Content: '' }, Math.max(-1, startAfter));
+    }
     const conn = conns.get(id);
     const live = reconcileLive(detail, conn?.live ?? null, Boolean(conn && conn.lastSeq >= 0));
     put(id, {
@@ -172,7 +195,6 @@ function dispatch(id: string, conn: Conn, name: string, data: string): boolean {
   if (!event || event.seq <= conn.lastSeq) return true;
   conn.lastSeq = event.seq;
   conn.failures = 0;
-  if (skipBeforeForce(conn.notBefore, event)) return true;
   conn.live = applyDelta(conn.live, event);
   const entry = entries.get(id);
   const line = EVENT_TEXT[event.kind] ?? (event.kind === 'STAGE' && event.delta ? event.delta : null);
@@ -184,14 +206,10 @@ function dispatch(id: string, conn: Conn, name: string, data: string): boolean {
   return !terminal;
 }
 
-/**
- * After a forced stage 2 the server may replay the original run's events (ending in DONE) before the new ones.
- * Those carry an occurred_at older than the force request and are skipped (their seq still advances the cursor).
- */
-export function skipBeforeForce(notBefore: number | null, event: AgentStreamEvent): boolean {
-  if (notBefore === null) return false;
-  const at = Date.parse(event.occurred_at);
-  return Number.isFinite(at) && at < notBefore;
+/** Starting cursor right before a forced stage-2 rerun's first event, independent of client/server wall clocks. */
+export function forceStartCursor(detail: Pick<AgentRunDetail, 'stage2_start_seq'>): number {
+  const start = detail.stage2_start_seq ?? 0;
+  return start > 0 ? start - 1 : -1;
 }
 
 async function connect(id: string, conn: Conn) {
@@ -248,9 +266,9 @@ function retry(id: string, conn: Conn, why: string) {
   conn.timer = window.setTimeout(() => { if (conns.get(id) === conn) run(id, conn); }, delay);
 }
 
-function openStream(id: string, base: LiveText = EMPTY_LIVE, notBefore: number | null = null) {
+function openStream(id: string, base: LiveText = EMPTY_LIVE, startAfterSeq = -1) {
   if (conns.has(id)) return;
-  const conn: Conn = { controller: new AbortController(), lastSeq: -1, live: EMPTY_LIVE, base, notBefore, failures: 0, timer: null };
+  const conn: Conn = { controller: new AbortController(), lastSeq: startAfterSeq, live: EMPTY_LIVE, base, failures: 0, timer: null };
   conns.set(id, conn);
   put(id, { streaming: true });
   run(id, conn);
@@ -295,18 +313,14 @@ export async function cancelRun(id: string): Promise<void> {
 export async function forceStage2(id: string): Promise<void> {
   const entry = entries.get(id);
   if (!entry?.detail || isRunning(entry.state)) return;
-  const startedAt = Date.now();
   const detail = await api.forceAgentStage2(id);
   closeStream(id);
   const state: AgentRunState = isRunning(detail.state) ? detail.state : 'ROUTING';
   const next = forcedEntry(entries.get(id) ?? entry, detail, state);
   refreshSeq.set(id, (refreshSeq.get(id) ?? 0) + 1);
   put(id, next);
-  openStream(id, next.live, startedAt - FORCE_CLOCK_SLACK_MS);
+  openStream(id, next.live, forceStartCursor(detail));
 }
-
-/** Allows for a client clock running ahead of the server when filtering replayed pre-force events. */
-const FORCE_CLOCK_SLACK_MS = 5000;
 
 /** Entry patch right after a forced stage 2 was accepted: running state, stage-2 text cleared, stage 1 kept. */
 export function forcedEntry(prev: AgentRunEntry, detail: AgentRunDetail, state: AgentRunState): Partial<AgentRunEntry> & { live: LiveText } {

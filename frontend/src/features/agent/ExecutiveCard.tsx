@@ -2,7 +2,6 @@ import { ArrowRight, Loader2, Zap } from 'lucide-react';
 import type { AgentRunDetail } from '../../contracts/types';
 import { ORDER_TYPE_LABEL } from './agentLabels';
 import { fmtRatio } from './agentModel';
-import { parseBarRange } from './barRefs';
 import { KRefText } from './KRefText';
 import type { FocusBars } from './KRefText';
 import { agentPrice } from './privacy';
@@ -40,7 +39,6 @@ export function ExecutiveCard({ detail, zen, demo, onFocus, onPrefill, onForce, 
       </section>
     );
   }
-  const basis = parseBarRange(d.entry_basis_bar);
   const cells = [['入场', d.entry_price, 'entry'], ['止损', d.stop_loss_price, 'stop'], ['TP1', d.take_profit_price, 'tp'], ['TP2', d.take_profit_price_2, 'tp']] as const;
   return (
     <section className="ag-exec" aria-label="核心决策与行动" data-testid="agent-exec-card">
@@ -55,9 +53,7 @@ export function ExecutiveCard({ detail, zen, demo, onFocus, onPrefill, onForce, 
         {cells.map(([label, value, tone]) => <div key={label} className={`is-${tone}`}><dt>{label}</dt><dd>{agentPrice(value, zen)}</dd></div>)}
       </dl>}
       {d.entry_rule && <p className="ag-rule"><b>入场规则</b>
-        {d.entry_basis_bar && <> · 依据 {basis && onFocus
-          ? <button type="button" className="ag-kref" onClick={() => onFocus(basis)} aria-label={`在 K 线图上定位依据棒 ${basis.label}`}>{d.entry_basis_bar}</button>
-          : d.entry_basis_bar}</>}
+        {d.entry_basis_bar && <> · 依据 <KRefText text={d.entry_basis_bar} zen={zen} onFocus={onFocus} labelPrefix="在 K 线图上定位依据棒" /></>}
         ：<KRefText text={d.entry_rule} zen={zen} onFocus={onFocus} /></p>}
       {(d.watch_points.length > 0 || d.invalidation_condition) && <div className="ag-exec-lists">
         {d.watch_points.length > 0 && <section><h4>观察要点</h4><ul>{d.watch_points.slice(0, 4).map((t, i) =>

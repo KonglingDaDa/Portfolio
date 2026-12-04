@@ -55,8 +55,8 @@ func validateStage1(raw string) (*c.AgentStage1Diagnosis, error) {
 	for _, item := range payload.BarByBarSummary {
 		if item.Bar == "" && item.BarFrom > 0 && item.BarTo > 0 {
 			item.Bar = formatBarRange(item.BarFrom, item.BarTo)
-		} else {
-			normalizeBarField(&item.Bar)
+		} else if err := normalizeBarField(&item.Bar, false); err != nil {
+			return nil, err
 		}
 		normalizeText(&item.Reason, &item.ContextEffect, &item.FollowThrough)
 		s.BarByBarSummary = append(s.BarByBarSummary, item.AgentBarSummaryItem)
@@ -128,7 +128,9 @@ func validateStage2(raw string) (*c.AgentStage2Decision, error) {
 	normalizeForecast(s.NextBarForecast)
 	normalizeForecast(s.NextStateForecast)
 	normalizeTrace(s.DecisionTrace)
-	normalizeBarField(&d.EntryBasisBar)
+	if err := normalizeBarField(&d.EntryBasisBar, true); err != nil {
+		return nil, err
+	}
 	normalizeText(&d.Reasoning, &d.EntryRule, &d.InvalidationCondition, &d.RiskAssessment)
 	normalizeList(d.KeyFactors)
 	normalizeList(d.WatchPoints)
@@ -175,11 +177,20 @@ func formatBarRange(from, to int) string {
 	return kref(from) + "-" + kref(to)
 }
 
-func normalizeBarField(field *string) {
-	*field = normalizeSeq(*field)
-	if from, to, ok := parseBarRange(*field); ok {
-		*field = formatBarRange(from, to)
+func normalizeBarField(field *string, allowEmpty bool) error {
+	*field = strings.TrimSpace(normalizeSeq(*field))
+	if *field == "" {
+		if allowEmpty {
+			return nil
+		}
+		return fmt.Errorf("bar_by_bar_summary.bar 不能为空")
 	}
+	from, to, ok := parseBarRange(*field)
+	if !ok {
+		return fmt.Errorf("无效棒号引用 %q：必须为纯棒号（如 K1 或 K5-K1），说明文字请放入独立字段", *field)
+	}
+	*field = formatBarRange(from, to)
+	return nil
 }
 
 func normalizeTrace(nodes []c.AgentTraceNode) {

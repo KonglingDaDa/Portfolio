@@ -40,8 +40,9 @@ func (e *Engine) latestBars(ctx context.Context, symbol string, interval c.Kline
 	return out, err
 }
 
-// FeedObservation projects the last measured upstream clock forward to now.
-func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.KlineInterval, nowUnix int64) (obsUnix, lagSec int64, delayed bool, err error) {
+// FeedObservation returns the exact upstream horizon covered by the last successful fetch
+// (never advancing cached OHLC finality merely because wall-clock time moved forward), plus feed lag.
+func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.KlineInterval, nowUnix int64) (coveredUnix, lagSec int64, delayed bool, err error) {
 	if err = checkInterval(interval); err != nil {
 		return 0, 0, false, err
 	}
@@ -54,12 +55,20 @@ func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, err
 	}
-	// Active delayed public feeds lag by ~10..25m; >45m indicates a closed session/weekend where the final session bar is already closed.
-	const maxActiveFeedLagSec = 45 * 60
-	if feedAsOf <= 0 || storedLag < 60 || storedLag > maxActiveFeedLagSec {
+	if feedAsOf <= 0 {
 		return nowUnix, 0, false, nil
 	}
-	obsUnix = min(nowUnix, feedAsOf+max(0, nowUnix-fetchedAt))
-	lagSec = nowUnix - obsUnix
-	return obsUnix, lagSec, lagSec >= 120, nil
+	coveredUnix = min(nowUnix, feedAsOf)
+	// If at fetch time the upstream market clock was already >45m behind fetchedAt, the session was closed
+	// (weekend / holiday), not streaming on an active exchange delay.
+	const maxActiveFeedLagSec = 45 * 60
+	if storedLag > maxActiveFeedLagSec {
+		return coveredUnix, 0, false, nil
+	}
+	unfetchedAge := max(0, nowUnix-fetchedAt)
+	if storedLag < 60 && unfetchedAge < 2*intervals[interval] {
+		return coveredUnix, 0, false, nil
+	}
+	lagSec = max(0, nowUnix-coveredUnix)
+	return coveredUnix, lagSec, lagSec >= 120, nil
 }

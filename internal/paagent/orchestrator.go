@@ -52,6 +52,7 @@ func (e *Engine) Create(ctx context.Context, r c.AgentCreateRunRequest) (c.Agent
 		d.NewBarsCount = n
 	}
 	d.ID = newID()
+	d.RunGeneration = 1
 	d.State = c.AgentRunStatePending
 	d.CreatedAt = time.Now().UTC()
 	d.UpdatedAt = d.CreatedAt
@@ -196,7 +197,7 @@ func (e *Engine) execute(j *runJob, base *c.AgentRunDetail, playbook string) err
 }
 
 func (e *Engine) executeStage2(j *runJob, d c.AgentRunDetail, playbook string) error {
-	if d.Stage1 != nil && len(d.MountedContext.KnowledgeSnippets) == 0 && len(d.MountedContext.ExperienceCases) == 0 {
+	if d.Stage1 != nil && !d.MountedContext.EvidenceMounted {
 		if err := e.mountEvidence(j.ctx, &d); err != nil {
 			return err
 		}
@@ -250,21 +251,24 @@ func (e *Engine) ForceStage2(ctx context.Context, id string) (c.AgentRunDetail, 
 	}
 	before := j.detail
 	next := before
+	next.RunGeneration = max(1, before.RunGeneration) + 1
 	next.State, next.GateShortCircuited = c.AgentRunStateRouting, false
 	next.Stage2, next.OrderType, next.OrderDirection, next.TradeConfidence = nil, nil, nil, nil
 	next.Stage2Thinking, next.Stage2Content, next.ErrorMessage = "", "", ""
 	next.UpdatedAt = time.Now().UTC()
-	initial, err := cloneDetail(next)
-	if err != nil {
-		return c.AgentRunDetail{}, err
-	}
-	playbook, err := recordedPlaybook(initial)
+	playbook, err := recordedPlaybook(next)
 	if err != nil {
 		return c.AgentRunDetail{}, err
 	}
 	events := j.events
 	j.detail = next
 	emitLocked(j, "stage2", c.AgentStreamEventStage, "")
+	j.detail.Stage2StartSeq = j.events[len(j.events)-1].Seq
+	initial, err := cloneDetail(j.detail)
+	if err != nil {
+		j.detail, j.events = before, events
+		return c.AgentRunDetail{}, err
+	}
 	if err = e.saveLocked(j); err != nil {
 		j.detail, j.events = before, events
 		return c.AgentRunDetail{}, err

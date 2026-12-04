@@ -1,7 +1,6 @@
 import type { AgentForecastBlock, AgentRunDetail, AgentStage1Diagnosis } from '../../contracts/types';
 import { DIRECTION_LABEL, MARKET_STATE_LABEL, ORDER_TYPE_LABEL, asPercent } from './agentLabels';
 import { fmtRatio } from './agentModel';
-import { parseBarRange } from './barRefs';
 import { ForceStage2Button } from './ExecutiveCard';
 import { KRefText } from './KRefText';
 import type { FocusBars } from './KRefText';
@@ -54,15 +53,13 @@ function Structure({ s1, zen, onFocus }: { s1: AgentStage1Diagnosis; zen: boolea
         <table className="ag-table ag-bars-table" data-testid="agent-bar-by-bar">
           <caption className="ag-sr">逐棒结构解读，点击棒号在左侧 K 线图定位</caption>
           <thead><tr><th scope="col">棒</th><th scope="col">角色</th><th scope="col">类型</th><th scope="col">结构影响</th><th scope="col">跟进</th><th scope="col">理由</th></tr></thead>
-          <tbody>{s1.bar_by_bar_summary.map((b, i) => {
-            const focus = parseBarRange(b.bar);
-            return <tr key={`${b.bar}-${i}`}>
-              <td className="ag-mono">{focus && onFocus
-                ? <button type="button" className="ag-kref" onClick={() => onFocus(focus)} aria-label={`在 K 线图上定位 ${focus.label}`}>{b.bar}</button> : b.bar}</td>
+          <tbody>{s1.bar_by_bar_summary.map((b, i) => (
+            <tr key={`${b.bar}-${i}`}>
+              <td className="ag-mono"><KRefText text={b.bar} zen={zen} onFocus={onFocus} /></td>
               <td>{maskPrices(b.role, zen)}</td><td>{maskPrices(b.bar_type, zen)}</td><td>{maskPrices(b.context_effect, zen)}</td>
               <td>{maskPrices(b.follow_through, zen)}</td><td className="ag-reason-cell"><KRefText text={b.reason} zen={zen} onFocus={onFocus} /></td>
-            </tr>;
-          })}</tbody>
+            </tr>
+          ))}</tbody>
         </table>
       </div>}
     </section>

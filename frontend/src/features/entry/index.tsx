@@ -79,9 +79,22 @@ export function EntryPage() {
     clearAgentEntryDraft();
     if (!draft || new URLSearchParams(window.location.search).get('edit')) return;
     setTab('manual');
-    setFresh((f) => ({ rev: f.rev + 1, seed: seedFromAgent(draft, workbookId ?? '') }));
-    setAgentSource(draft.source || draft.symbol);
+    const safeDraft = prefs.zen_mode ? (() => { const { entry: _e, stop: _s, target: _t, notes: _n, ...rest } = draft; return rest; })() : draft;
+    setFresh((f) => ({ rev: f.rev + 1, seed: seedFromAgent(safeDraft, workbookId ?? '') }));
+    if (!prefs.zen_mode) setAgentSource(draft.source || draft.symbol);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Turning privacy mode ON after landing on #entry immediately purges stored/seeded Agent prices and notes.
+  useEffect(() => {
+    if (!prefs.zen_mode) return;
+    clearAgentEntryDraft();
+    setAgentSource(null);
+    setFresh((f) => {
+      if (!f.seed) return f;
+      const { entry: _e, stop: _s, target: _t, notes: _n, ...rest } = f.seed;
+      return { rev: f.rev, seed: rest };
+    });
+  }, [prefs.zen_mode]);
 
   useEffect(() => {
     if (!editParam) { setLoaded(null); return; }

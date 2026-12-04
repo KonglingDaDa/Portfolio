@@ -299,6 +299,7 @@ export interface AgentMountedContext {
   playbook_name: string;
   playbook_focus_excerpt: string;
   workbook_id: string | null;
+  evidence_mounted: boolean;
   knowledge_snippets: List<AgentContextItem>;
   experience_cases: List<AgentExperienceCase>;
 }
@@ -350,6 +351,8 @@ export interface AgentRunSummary {
   bypass_gate?: boolean;
   base_run_id?: string;
   workbook_id?: string;
+  run_generation: number;
+  stage2_start_seq?: number;
   data_lag_seconds: number;
   data_delayed: boolean;
   is_incremental: boolean;

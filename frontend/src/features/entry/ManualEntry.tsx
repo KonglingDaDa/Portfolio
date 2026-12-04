@@ -146,6 +146,17 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
     if (!draft.workbookId || (openBooks.length > 0 && !openBooks.some((w) => w.id === draft.workbookId))) setDraft((d) => ({ ...d, workbookId: fallbackBook }));
   }, [fallbackBook, draft.workbookId, editing, openBooks]);
 
+  // Privacy boundary on new-trade form: turning zen_mode on clears plaintext prices, PnL, and free-text notes.
+  useEffect(() => {
+    if (!zen || editing) return;
+    setDraft((d) => ({
+      ...d,
+      entry: '', exit: '', stop: '', target: '', fees: '', mae: '', mfe: '', netPnl: '', realizedR: '',
+      notes: '', lesson: '',
+      legs: d.legs.map((l) => ({ ...l, price: '', fee: '', note: '' })),
+    }));
+  }, [zen, editing]);
+
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const currentInstrument = useMemo(() => resolveInstrument(draft.symbol, instruments), [draft.symbol, instruments]);
   const inst = currentInstrument && editing?.symbol === currentInstrument.symbol

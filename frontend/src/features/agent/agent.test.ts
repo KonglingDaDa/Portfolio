@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentContextPreview, AgentRunDetail, AgentStreamEvent, AgentTraceNode } from '../../contracts/types';
+import type { AgentContextPreview, AgentRunDetail, AgentTraceNode } from '../../contracts/types';
 import { answerSide, asPercent } from './agentLabels';
 import { cacheSeries, entryDraftFrom, fmtRatio, planDirection, planLevels, submitModel } from './agentModel';
 import {
-  applyDelta, forceStage2, forcedEntry, forgetRun, getAgentEntry, overlayLive, parseAgentEvent, reconcileLive, shouldAcceptSnapshot, skipBeforeForce, watchRun,
+  applyDelta, forceStage2, forceStartCursor, forcedEntry, forgetRun, getAgentEntry, overlayLive, parseAgentEvent, reconcileLive, shouldAcceptSnapshot, watchRun,
 } from './agentStore';
 import type { AgentRunEntry } from './agentStore';
 import { clockSkewMs, countdownAnchor, formatCountdown, newBarClosed, secondsUntilBarCloses } from './barCloseWait';
@@ -265,8 +265,10 @@ describe('forceStage2 state flow', () => {
     late(runDetail());
     await stale;
     expect(getAgentEntry('r1')?.state).toBe('STAGE2_RUNNING');
-    // The terminal→running guard still protects ordinary snapshots.
-    expect(shouldAcceptSnapshot('DONE', 'ROUTING')).toBe(false);
+    // Within the same generation, terminal→running is rejected; a newer generation (another tab forced stage 2) is accepted.
+    expect(shouldAcceptSnapshot('DONE', 'ROUTING', 1, 1)).toBe(false);
+    expect(shouldAcceptSnapshot('DONE', 'ROUTING', 1, 2)).toBe(true);
+    expect(shouldAcceptSnapshot('ROUTING', 'DONE', 2, 1)).toBe(false);
   });
 
   it('does nothing while the run is still running', async () => {
@@ -276,16 +278,19 @@ describe('forceStage2 state flow', () => {
     expect(mocks.forceAgentStage2).not.toHaveBeenCalled();
   });
 
-  it('builds the forced entry patch and filters replayed pre-force events', () => {
+  it('builds the forced entry patch, computes clock-free start cursor, and guards K# / zen edge cases', () => {
     const prev = { events: [{ seq: 7, kind: 'DONE', text: '分析完成' }] } as unknown as AgentRunEntry;
-    const patch = forcedEntry(prev, runDetail(), 'ROUTING');
+    const patch = forcedEntry(prev, runDetail({ run_generation: 2, stage2_start_seq: 9 }), 'ROUTING');
     expect(patch.events?.at(-1)).toMatchObject({ kind: 'STAGE', text: '已请求强制深入阶段二推演' });
-    const event = (at: string) => ({ seq: 1, kind: 'DONE', occurred_at: at } as AgentStreamEvent);
-    const t = Date.parse('2026-12-03T15:00:00Z');
-    expect(skipBeforeForce(t, event('2026-12-03T14:59:00Z'))).toBe(true);
-    expect(skipBeforeForce(t, event('2026-12-03T15:00:01Z'))).toBe(false);
-    expect(skipBeforeForce(null, event('2026-12-03T14:59:00Z'))).toBe(false);
-    expect(skipBeforeForce(t, event(''))).toBe(false);
+    expect(forceStartCursor(runDetail({ stage2_start_seq: 9 }))).toBe(8);
+    expect(forceStartCursor(runDetail({}))).toBe(-1);
+    // P1-2: masking before splitBarRefs ensures trailing price text in bar fields never leaks in zen mode.
+    const maskedBasis = splitBarRefs(maskPrices('K1 收于 6012.25', true));
+    expect(maskedBasis.map((p) => p.text).join('')).not.toContain('6012');
+    expect(maskedBasis[0]).toMatchObject({ kind: 'ref', text: 'K1', focus: { fromSeq: 1, toSeq: 1 } });
+    // P1-4: refreshed / post-snapshot bar qualifiers stay plain text and never bind to original snapshot K1.
+    const chatParts = splitBarRefs('原始锚点 K1 有效；刷新 K1、最新 **K1** 与 R+1 已跌破');
+    expect(chatParts.filter((p) => p.kind === 'ref')).toEqual([{ kind: 'ref', text: 'K1', focus: { fromSeq: 1, toSeq: 1, label: 'K1' } }]);
     const base = { stage1Thinking: 'A', stage1Content: 'B', stage2Thinking: '', stage2Content: '' };
     expect(overlayLive(base, { stage1Thinking: '', stage1Content: '', stage2Thinking: 'X', stage2Content: '' }))
       .toEqual({ stage1Thinking: 'A', stage1Content: 'B', stage2Thinking: 'X', stage2Content: '' });

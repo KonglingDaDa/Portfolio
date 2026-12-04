@@ -295,6 +295,7 @@ type AgentMountedContext struct {
 	PlaybookName         string                    `json:"playbook_name"`
 	PlaybookFocusExcerpt string                    `json:"playbook_focus_excerpt"`
 	WorkbookID           *string                   `json:"workbook_id"`
+	EvidenceMounted      bool                      `json:"evidence_mounted"`
 	KnowledgeSnippets    List[AgentContextItem]    `json:"knowledge_snippets"`
 	ExperienceCases      List[AgentExperienceCase] `json:"experience_cases"`
 }
@@ -368,6 +369,8 @@ type AgentRunSummary struct {
 	BypassGate         bool              `json:"bypass_gate,omitempty"`
 	BaseRunID          *string           `json:"base_run_id,omitempty"`
 	WorkbookID         *string           `json:"workbook_id,omitempty"`
+	RunGeneration      int               `json:"run_generation"`
+	Stage2StartSeq     int64             `json:"stage2_start_seq,omitempty"`
 	DataLagSeconds     int64             `json:"data_lag_seconds"`
 	DataDelayed        bool              `json:"data_delayed"`
 	IsIncremental      bool              `json:"is_incremental"`

@@ -65,6 +65,23 @@ func TestPublicFeedClockSeparatesFormingBar(t *testing.T) {
 	if err != nil || p.DataDelayed || p.DataLagSeconds != 0 || p.ClosedBarCount != 2 || p.FormingBarOpenTime != nil || calls.Load() != 3 {
 		t.Fatalf("local clock %+v err=%v", p, err)
 	}
+	// Simulate upstream outage after fetching a 35s partial bar, then jump wall clock +20m past bucket close:
+	// computeFeatures using FeedObservation must keep the partial bar as FormingBar rather than promoting it to K1.
+	upstream.Close()
+	r.DataSource = c.AgentDataSourcePublic
+	laterObs, laterLag, laterDelayed, err := market.FeedObservation(ctx, "MES", "5m", time.Now().Unix()+1200)
+	if err != nil || laterObs != observed || !laterDelayed || laterLag < 1800 {
+		t.Fatalf("offline projection must not advance coveredUnix: obs=%d want=%d lag=%d delayed=%t err=%v", laterObs, observed, laterLag, laterDelayed, err)
+	}
+	offlineCheck := c.AgentRunDetail{AgentRunSummary: c.AgentRunSummary{Interval: "5m"}}
+	series, err := market.LatestBars(ctx, "MES", "5m", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	computeFeatures(&offlineCheck, series.Bars, 20, laterObs)
+	if len(offlineCheck.Bars) != 1 || offlineCheck.FormingBar == nil || offlineCheck.FormingBar.OpenTime != bucket {
+		t.Fatalf("partial cached bar promoted during outage: bars=%+v forming=%+v", offlineCheck.Bars, offlineCheck.FormingBar)
+	}
 }
 
 func TestHTFContextExcludesLaterCloses(t *testing.T) {
@@ -298,7 +315,7 @@ func TestForceStage2KeepsSnapshotAndRestartsSSE(t *testing.T) {
 	if err := json.Unmarshal(raw, &rerun); err != nil {
 		t.Fatal(err)
 	}
-	if rerun.State != c.AgentRunStateRouting || rerun.GateShortCircuited || rerun.Stage2 != nil || rerun.OrderType != nil || rerun.Stage2Content != "" {
+	if rerun.State != c.AgentRunStateRouting || rerun.RunGeneration != 2 || rerun.Stage2StartSeq < 2 || rerun.GateShortCircuited || rerun.Stage2 != nil || rerun.OrderType != nil || rerun.Stage2Content != "" {
 		t.Fatalf("rerun admission state %+v", rerun.AgentRunSummary)
 	}
 	f.request(t, "POST", "/runs/"+wait.ID+"/stage2", nil, 409)
@@ -310,6 +327,34 @@ func TestForceStage2KeepsSnapshotAndRestartsSSE(t *testing.T) {
 	requireDone(t, done)
 	if stage1Calls.Load() != 1 || stage2Calls.Load() != 1 || f.provider.count() != calls || !reflect.DeepEqual(wait.Bars, done.Bars) || !reflect.DeepEqual(wait.Stage1, done.Stage1) || !reflect.DeepEqual(wait.MountedContext, done.MountedContext) || done.Stage2.Decision.OrderType != c.AgentOrderTypeLimit {
 		t.Fatal("force stage2 changed lineage or failed to run")
+	}
+}
+
+func TestForceStage2PreservesEmptyMountedEvidence(t *testing.T) {
+	f := newFixture(t, 75, func(w http.ResponseWriter, r *http.Request, req wireRequest) {
+		if strings.Contains(req.Messages[0].Content, "阶段一：前置环境闸门") {
+			streamJSON(w, strings.Replace(validDiagnosis, `"proceed"`, `"wait"`, 1))
+			return
+		}
+		streamJSON(w, validPlan)
+	})
+	var initRun c.AgentRunDetail
+	if err := json.Unmarshal(f.request(t, "POST", "/runs", c.AgentCreateRunRequest{Symbol: "MES", Interval: "5m"}, 201), &initRun); err != nil {
+		t.Fatal(err)
+	}
+	wait := f.finish(t, initRun.ID)
+	if !wait.MountedContext.EvidenceMounted || len(wait.MountedContext.KnowledgeSnippets) != 0 || len(wait.MountedContext.ExperienceCases) != 0 {
+		t.Fatalf("expected frozen empty evidence, got %+v", wait.MountedContext)
+	}
+	mes := "MES"
+	if _, err := memory.CreateEntry(context.Background(), f.ledger, c.MemoryEntryInput{Kind: c.MemoryKindBookNote, Title: "MES 后补笔记", ContentMD: "MES trading_range 后补笔记", Symbol: &mes}); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "POST", "/runs/"+wait.ID+"/stage2", nil, 200)
+	done := f.finish(t, wait.ID)
+	requireDone(t, done)
+	if len(done.MountedContext.KnowledgeSnippets) != 0 || len(done.MountedContext.ExperienceCases) != 0 {
+		t.Fatalf("ForceStage2 leaked post-hoc evidence into frozen empty context: %+v", done.MountedContext)
 	}
 }
 
@@ -391,7 +436,8 @@ func TestChatRefreshIncludesNewBarsAndLevelTouches(t *testing.T) {
 		t.Fatalf("chat panorama missing fields: %s", prompt)
 	}
 	delta := payload.RefreshDelta
-	if delta == nil || delta.NewClosedBars != 2 || len(delta.NewBarRows) != 2 || delta.FormingBar == nil || delta.FormingBar.Closed {
+	if delta == nil || delta.NewClosedBars != 2 || len(delta.NewBarRows) != 2 || delta.FormingBar == nil || delta.FormingBar.Closed ||
+		!strings.HasPrefix(delta.NewBarRows[0], "R+1|") || !strings.HasPrefix(delta.NewBarRows[1], "R+2|") {
 		t.Fatalf("refresh delta %+v", delta)
 	}
 	for _, level := range delta.Levels {

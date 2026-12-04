@@ -55,6 +55,12 @@ func TestValidatePlanMonotonicPricesAndRR(t *testing.T) {
 	if _, err := validateStage2(`{"decision":{}}`); err == nil {
 		t.Fatal("missing fields accepted")
 	}
+	if _, err := validateStage2(strings.Replace(validPlan, `"estimated_win_rate":60`, `"entry_basis_bar":"K1 收于 6012.25","estimated_win_rate":60`, 1)); err == nil {
+		t.Fatal("prose inside entry_basis_bar must be rejected")
+	}
+	if _, err := validateStage1(strings.Replace(validDiagnosis, `"gate_result":"proceed"`, `"bar_by_bar_summary":[{"bar":"K1 收于 6012.25"}],"gate_result":"proceed"`, 1)); err == nil {
+		t.Fatal("prose inside bar_by_bar_summary.bar must be rejected")
+	}
 }
 func TestWaitOverlayBounds(t *testing.T) {
 	p, err := validateStage2(validPlan)

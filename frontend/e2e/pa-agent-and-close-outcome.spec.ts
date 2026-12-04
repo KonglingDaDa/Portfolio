@@ -57,11 +57,12 @@ async function startSteppableYahoo() {
       close.push(lastClose);
       volume.push(0);
     }
+    const regularMarketTime = baseUnix + barCount * 300;
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
       chart: {
         error: null,
-        result: [{ timestamp: timestamps, indicators: { quote: [{ open, high, low, close, volume }] } }],
+        result: [{ meta: { regularMarketTime }, timestamp: timestamps, indicators: { quote: [{ open, high, low, close, volume }] } }],
       },
     }));
   });
@@ -407,7 +408,18 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.getByRole('button', { name: 'Tight Channel', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('button', { name: 'Always In Long', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('button', { name: '限价单 Limit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      const prefilledEntry = await page.getByLabel('入场均价').inputValue();
+      assert.ok(prefilledEntry.length > 0);
       await expect(page.getByLabel(/交易心得/)).toContainText('回踩 K1 下沿');
+      // Reverse privacy sequence (P1-3): toggling Zen ON after normal prefill wipes prices, notes, and banner in place!
+      await ui.setZen(true);
+      await expect(page.getByLabel('入场均价')).toHaveValue('');
+      await expect(page.getByLabel(/初始止损价/)).toHaveValue('');
+      await expect(page.getByLabel(/目标价/)).toHaveValue('');
+      await expect(page.getByLabel(/交易心得/)).toHaveValue('');
+      await expect(page.getByTestId('entry-agent-prefill')).toHaveCount(0);
+      await ui.noAmountsInDOM([prefilledEntry]);
+      await ui.setZen(false);
 
       // Verify Backup .zip excludes derived pa_agent.db while preserving ledger.db
       const zipRes = await fetch(`${app.base}/api/v1/settings/backup`);

@@ -9,6 +9,8 @@ export interface BarFocus { fromSeq: number; toSeq: number; label: string }
 export type BarRefPart = { kind: 'text'; text: string } | { kind: 'ref'; text: string; focus: BarFocus };
 
 const BAR_REF = /\bK(\d+)(?:\s*[-–~至到]\s*K?(\d+))?\b/g;
+/** Prefixes indicating a post-snapshot / refreshed bar rather than the frozen analysis snapshot's K1..Kn. */
+const REFRESH_QUALIFIER = /(?:[+]|R\+|(?:刷新后?|最新|新增?|新收)\s*(?:\*\*)?)$/i;
 const MAX_SEQ = 2000;
 
 /** Canonical label for a focus: "K7" or "K5–K1". */
@@ -16,7 +18,7 @@ export function focusLabel(fromSeq: number, toSeq: number): string {
   return fromSeq === toSeq ? `K${fromSeq}` : `K${fromSeq}–K${toSeq}`;
 }
 
-/** Splits text into plain runs and K# references (K0 and absurd numbers stay plain text). */
+/** Splits text into plain runs and K# references (K0, refreshed qualifiers, and absurd numbers stay plain text). */
 export function splitBarRefs(text: string): BarRefPart[] {
   const out: BarRefPart[] = [];
   let last = 0;
@@ -25,6 +27,7 @@ export function splitBarRefs(text: string): BarRefPart[] {
     const to = match[2] === undefined ? from : Number(match[2]);
     const at = match.index ?? 0;
     if (!(from > 0 && to > 0 && from <= MAX_SEQ && to <= MAX_SEQ)) continue;
+    if (REFRESH_QUALIFIER.test(text.slice(Math.max(0, at - 10), at))) continue;
     if (at > last) out.push({ kind: 'text', text: text.slice(last, at) });
     out.push({ kind: 'ref', text: match[0], focus: { fromSeq: from, toSeq: to, label: focusLabel(from, to) } });
     last = at + match[0].length;
