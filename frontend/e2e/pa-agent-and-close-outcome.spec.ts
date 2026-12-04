@@ -18,16 +18,44 @@ async function startSteppableYahoo() {
       res.writeHead(404).end();
       return;
     }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const interval = u.searchParams.get('interval') ?? '5m';
     const timestamps: number[] = [];
     const open: number[] = [], high: number[] = [], low: number[] = [], close: number[] = [], volume: number[] = [];
-    for (let i = 0; i < barCount; i++) {
-      timestamps.push(baseUnix + i * 300);
-      const o = 5500 + i * 0.5;
-      open.push(o);
-      high.push(o + 2.5);
-      low.push(o - 1.5);
-      close.push(o + 1.0);
-      volume.push(1000 + i * 20);
+    if (interval === '60m' || interval === '1d') {
+      const step = interval === '1d' ? 86400 : 3600;
+      const count = 30;
+      const endAligned = Math.floor(baseUnix / step) * step;
+      const startTs = endAligned - count * step;
+      for (let i = 0; i < count; i++) {
+        timestamps.push(startTs + i * step);
+        const o = 5460 + i * 1.5;
+        open.push(o);
+        high.push(o + 6);
+        low.push(o - 4);
+        close.push(o + 3);
+        volume.push(8000 + i * 120);
+      }
+    } else {
+      for (let i = 0; i < barCount; i++) {
+        timestamps.push(baseUnix + i * 300);
+        const o = 5500 + i * 0.5;
+        open.push(o);
+        high.push(o + 2.5);
+        low.push(o - 1.5);
+        close.push(o + 1.0);
+        volume.push(1000 + i * 20);
+      }
+      // Inject a Yahoo-style sub-bucket trailing quote (+35s, zero range/vol) in the final closed 5m bucket:
+      // marketdata must merge it into the bucket rather than storing a duplicate flat K1 ghost bar.
+      const lastOpen = baseUnix + (barCount - 1) * 300;
+      const lastClose = 5500 + (barCount - 1) * 0.5 + 1.0;
+      timestamps.push(lastOpen + 35);
+      open.push(lastClose);
+      high.push(lastClose);
+      low.push(lastClose);
+      close.push(lastClose);
+      volume.push(0);
     }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
@@ -252,7 +280,10 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('.ag-head-meta')).toContainText('本地知识库 1');
       await expect(page.locator('.ag-head-meta')).toContainText('同品种案例 3');
 
-      // Refresh market data from mockYahoo (35 closed 5m bars)
+      // CSV import button is always accessible from toolbar even in PUBLIC mode
+      await expect(page.getByTestId('agent-import-csv-btn')).toBeVisible();
+
+      // Refresh market data from mockYahoo (35 closed 5m bars; trailing +35s quote merged without ghost bar)
       await ui.submit(page.getByTestId('agent-refresh-btn'), '/marketdata/fetch', 'POST');
       await expect(page.locator('.ag-head-meta')).toContainText('35 根已收盘');
 
@@ -261,37 +292,51 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('.ag-stream-state')).toContainText('已完成', { timeout: 12_000 });
       await expect(page.locator('.ag-stream')).toContainText('阶段一 · 思考');
       await expect(page.locator('.ag-stream')).toContainText('阶段二 · 思考');
+      // No raw JSON spew in primary stream view; inline ExecutiveCard renders 2-dp RR & clickable K# ref
+      await expect(page.locator('.ag-stream')).not.toContainText('"bar_by_bar_summary"');
+      const execCard = page.getByTestId('agent-exec-card');
+      await expect(execCard).toContainText('2.00');
+      await execCard.getByRole('button', { name: /定位依据棒 K1/ }).click();
+      await expect(page.getByTestId('agent-chart-focus')).toContainText('已定位 K1');
+      // Multi-timeframe HTF resonance strip shows 1h trend + 1d background
+      await expect(page.getByTestId('agent-htf-strip')).toContainText('1h');
+      await expect(page.getByTestId('agent-htf-strip')).toContainText('1d');
 
-      // Verify DecisionTab
+      // Verify DecisionTab (结构与预测: Stage-1 structure + bar-by-bar table + Stage-2 plan)
       await page.getByTestId('agent-tab-decision').click();
+      await expect(page.getByTestId('agent-structure')).toContainText('窄通道顺势回踩');
+      await expect(page.getByTestId('agent-bar-by-bar')).toContainText('顺势回踩');
       await expect(page.locator('.ag-decision')).toContainText('RR1');
       await expect(page.locator('.ag-decision')).toContainText('回踩 K1 下沿与均线共振位挂限价多单');
       await expect(page.locator('.ag-decision')).toContainText('结合本地启用交易系统与客观结构');
 
-      // Verify TreeTab & interactive row focus
+      // Verify unified TreeTab (list mode + chart focus + inline animated SVG flow mode)
       await page.getByTestId('agent-tab-tree').click();
       await expect(page.getByTestId('agent-terminal')).toContainText('回踩均线限价做多');
       await page.getByRole('button', { name: '定位第 1 步节点' }).click();
       await expect(page.locator('#ag-node-GATE-0-G1')).toHaveAttribute('open', '');
+      await expect(page.getByTestId('agent-chart-focus')).toContainText('K5');
 
-      // Verify DecisionFlowCanvas SVG & node inspection
-      await page.getByTestId('agent-tab-viz').click();
+      await page.getByTestId('agent-tree-mode-viz').click();
       const flow = page.getByTestId('agent-flow-canvas');
       await expect(flow.locator('svg.ag-flow-svg')).toBeVisible();
       await flow.getByRole('button', { name: /波动率与流动性核验/ }).click();
-      await expect(page.getByTestId('agent-flow-detail')).toContainText('K1-K5');
+      await expect(page.getByTestId('agent-flow-detail')).toContainText('K5-K1');
 
-      // Multi-turn follow-up chat in StreamTab
+      // Multi-turn follow-up chat in StreamTab with default live snapshot refresh (+2 new closed bars)
+      yahoo.advance(2);
       await page.getByTestId('agent-tab-stream').click();
+      await expect(page.getByTestId('agent-quick-question').first()).toBeVisible();
+      await expect(page.getByTestId('agent-chat-refresh')).toBeChecked();
       await page.getByTestId('agent-chat-input').fill('如果下一根棒跌破均线但未破止损怎么处理？');
       await page.getByTestId('agent-chat-send').click();
       await expect(page.locator('.ag-turn-q')).toContainText('追问 1');
-      await expect(page.locator('.ag-turn-a')).toContainText('原始锚点 **K1**');
+      await expect(page.getByTestId('agent-turn-refreshed')).toContainText('+2 根');
+      await expect(page.locator('.ag-turn-a')).toContainText('原始锚点');
     });
 
-    await baseTest.step('M3: Incremental +2 bars detection, Stage-1 wait short-circuit with overlay carry, demo replay, #entry prefill, zen_mode, and backup isolation', async () => {
-      // Advance Yahoo by +2 closed bars & refresh
-      yahoo.advance(2);
+    await baseTest.step('M3: Incremental +2 bars detection, Stage-1 wait short-circuit, Force Stage-2 rerun, demo replay, full #entry prefill, zen_mode, and backup isolation', async () => {
+      // Refresh market view so toolbar switches to live 37-bar cache & offers ⚡ incremental (+2)
       await ui.submit(page.getByTestId('agent-refresh-btn'), '/marketdata/fetch', 'POST');
       await expect(page.locator('.ag-head-meta')).toContainText('37 根已收盘');
       await expect(page.getByTestId('agent-submit-btn')).toContainText('增量');
@@ -305,11 +350,22 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('.ag-stream-state')).toContainText('增量 +2 根');
       await expect(page.locator('.ag-stream-state')).toContainText('阶段二已本地短路');
       assert.equal(ai.upstreamRequests.length - llmCountBefore, 1, 'Stage-1 wait must short-circuit without calling Stage-2 LLM');
-      // Verify carried overlay levels & badge on DecisionTab (while #entry prefill stays absent on NO_ORDER)
+      // Verify carried overlay levels, watch points, mounted evidence on wait, and Force Stage-2 button
       await page.getByTestId('agent-tab-decision').click();
       await expect(page.locator('.ag-decision')).toContainText('延续上轮挂单');
+      await expect(page.locator('.ag-decision')).toContainText('观察收盘能否站上阻力');
       await expect(page.locator('.ag-prices')).not.toContainText('—');
       await expect(page.getByTestId('agent-prefill-entry')).toHaveCount(0);
+      await page.getByTestId('agent-tab-debug').click();
+      await expect(page.getByTestId('agent-mounted-context')).toContainText('窄通道回踩纪律 95');
+
+      // Click ⚡ 强制深入阶段二推演 on the short-circuited run -> streams Stage 2 without re-running Stage 1!
+      await page.getByTestId('agent-tab-stream').click();
+      const beforeForce = ai.upstreamRequests.length;
+      await page.getByTestId('agent-force-stage2-btn').click();
+      await expect(page.getByTestId('agent-prefill-entry')).toBeVisible({ timeout: 12_000 });
+      await expect(page.locator('.ag-stream-state')).not.toContainText('阶段二已本地短路');
+      assert.equal(ai.upstreamRequests.length - beforeForce, 1, 'Force Stage-2 must invoke exactly one Stage-2 LLM request');
 
       // Switch to HistoryTab, run frame-by-frame Demo Replay on first trade-plan run, then load it & prefill #entry
       await page.getByTestId('agent-tab-history').click();
@@ -348,6 +404,10 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.getByLabel('入场均价')).not.toHaveValue('');
       await expect(page.getByLabel(/初始止损价/)).not.toHaveValue('');
       await expect(page.getByLabel(/目标价/)).not.toHaveValue('');
+      await expect(page.getByRole('button', { name: 'Tight Channel', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'Always In Long', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: '限价单 Limit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByLabel(/交易心得/)).toContainText('回踩 K1 下沿');
 
       // Verify Backup .zip excludes derived pa_agent.db while preserving ledger.db
       const zipRes = await fetch(`${app.base}/api/v1/settings/backup`);

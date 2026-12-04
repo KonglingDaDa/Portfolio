@@ -54,7 +54,9 @@ func (e *Engine) FeedObservation(ctx context.Context, symbol string, interval c.
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, err
 	}
-	if feedAsOf <= 0 || storedLag < 60 {
+	// Active delayed public feeds lag by ~10..25m; >45m indicates a closed session/weekend where the final session bar is already closed.
+	const maxActiveFeedLagSec = 45 * 60
+	if feedAsOf <= 0 || storedLag < 60 || storedLag > maxActiveFeedLagSec {
 		return nowUnix, 0, false, nil
 	}
 	obsUnix = min(nowUnix, feedAsOf+max(0, nowUnix-fetchedAt))

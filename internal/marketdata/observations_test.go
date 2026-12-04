@@ -104,7 +104,7 @@ func TestFeedObservationProjectionAndLatestBarsCutoff(t *testing.T) {
 	e := testEngine(t)
 	const fetched = int64(10000)
 	bars := []c.KlineBar{bar(1200, "1", "2", "1", "2"), bar(1500, "2", "3", "1", "3"), bar(1800, "3", "4", "1", "4"), bar(2100, "4", "5", "1", "5")}
-	for _, tc := range []struct{ lag, wantLag int64 }{{0, 0}, {59, 0}, {60, 60}, {119, 119}, {120, 120}, {602, 602}} {
+	for _, tc := range []struct{ lag, wantLag int64 }{{0, 0}, {59, 0}, {60, 60}, {119, 119}, {120, 120}, {602, 602}, {3600, 0}} {
 		o := &feedObservation{asOf: fetched - tc.lag, fetchedAt: fetched}
 		if _, err := e.storeBars(ctx, "MES", "5m", bars, c.KlineSourcePublic, true, o); err != nil {
 			t.Fatal(err)
