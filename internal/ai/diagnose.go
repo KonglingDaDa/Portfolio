@@ -470,12 +470,13 @@ func hasPrimaryMarketEvidence(input []byte) bool {
 		Review *struct {
 			RefEnglishText string `json:"ref_english_text"`
 		} `json:"review"`
-		ExternalSources []c.ExternalContextItem `json:"external_sources"`
+		ExternalSources   []c.ExternalContextItem `json:"external_sources"`
+		MarketSessionBars []map[string]any        `json:"market_session_bars"`
 	}
 	if json.Unmarshal(input, &probe) != nil {
 		return false
 	}
-	return (probe.Review != nil && strings.TrimSpace(probe.Review.RefEnglishText) != "") || len(probe.ExternalSources) > 0
+	return (probe.Review != nil && strings.TrimSpace(probe.Review.RefEnglishText) != "") || len(probe.ExternalSources) > 0 || len(probe.MarketSessionBars) > 0
 }
 
 var allowedTopDiagnosisKeys = map[string]bool{

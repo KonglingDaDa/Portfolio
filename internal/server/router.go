@@ -27,6 +27,7 @@ import (
 	"portfolio/internal/intraday"
 	"portfolio/internal/journal"
 	"portfolio/internal/macrocal"
+	"portfolio/internal/marketdata"
 	"portfolio/internal/memory"
 	"portfolio/internal/settings"
 	"portfolio/internal/stocks"
@@ -48,6 +49,15 @@ func NewRouterWithCleanup(database *sql.DB, stateDir string) (http.Handler, func
 }
 
 func NewRouterWithUpdater(database *sql.DB, stateDir string, options updater.Options, extra ...updater.Option) (http.Handler, func() error, error) {
+	return newRouterWithMarketdata(database, stateDir, options, nil, extra...)
+}
+
+// NewRouterWithMarketdataOptions supports offline integration tests with an injected provider.
+func NewRouterWithMarketdataOptions(database *sql.DB, stateDir string, options ...marketdata.Option) (http.Handler, func() error, error) {
+	return newRouterWithMarketdata(database, stateDir, updater.Options{}, options)
+}
+
+func newRouterWithMarketdata(database *sql.DB, stateDir string, options updater.Options, marketOptions []marketdata.Option, extra ...updater.Option) (http.Handler, func() error, error) {
 	api := http.NewServeMux()
 	memEngine, err := memory.RegisterRoutes(
 		api,
@@ -63,16 +73,23 @@ func NewRouterWithUpdater(database *sql.DB, stateDir string, options updater.Opt
 	if err != nil {
 		return nil, nil, err
 	}
-	var activeJobs func() bool
-	base := newBaseRouterWithMux(api, database, stateDir, memEngine, ai.WithJobActivity(func(fn func() bool) { activeJobs = fn }))
-	options.HasActiveJobs = activeJobs
-	updates, err := updater.New(database, stateDir, options, extra...)
+	marketEngine, err := marketdata.New(database, stateDir, marketOptions...)
 	if err != nil {
 		return nil, nil, errors.Join(err, memEngine.Close())
 	}
+	marketEngine.RegisterRoutes(api)
+	var activeJobs func() bool
+	base := newBaseRouterWithMux(api, database, stateDir, memEngine,
+		ai.WithMarketSummary(marketEngine.MarketSummary),
+		ai.WithJobActivity(func(fn func() bool) { activeJobs = fn }))
+	options.HasActiveJobs = activeJobs
+	updates, err := updater.New(database, stateDir, options, extra...)
+	if err != nil {
+		return nil, nil, errors.Join(err, marketEngine.Close(), memEngine.Close())
+	}
 	updates.RegisterRoutes(api)
 	updates.Start()
-	return updates.Middleware(base), func() error { return errors.Join(updates.Close(), memEngine.Close()) }, nil
+	return updates.Middleware(base), func() error { return errors.Join(updates.Close(), marketEngine.Close(), memEngine.Close()) }, nil
 }
 
 func newBaseRouter(database *sql.DB, stateDir string, memEngine *memory.Engine) http.Handler {

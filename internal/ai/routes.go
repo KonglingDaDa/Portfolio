@@ -30,6 +30,11 @@ type PromptContext struct {
 type PromptFunc func(context.Context, PromptContext) (string, error)
 type DayEvidenceHasher func(context.Context, *sql.DB, string, string) (string, error)
 type Option func(*service)
+type MarketSummaryFunc func(context.Context, string, string, []string) ([]map[string]any, error)
+
+func WithMarketSummary(fn MarketSummaryFunc) Option {
+	return func(s *service) { s.marketSummary = fn }
+}
 
 func WithDayEvidenceHasher(fn DayEvidenceHasher) Option { return func(s *service) { s.dayHasher = fn } }
 
@@ -43,16 +48,17 @@ func WithJobActivity(receive func(func() bool)) Option {
 }
 
 type service struct {
-	database    *sql.DB
-	stateDir    string
-	client      *http.Client
-	fetchClient *http.Client
-	history     HistoryContextFunc
-	macro       MacroEventsFunc
-	prompt      PromptFunc
-	dayHasher   DayEvidenceHasher
-	bookSearch  BookSearchFunc
-	jobs        *jobRegistry
+	database      *sql.DB
+	stateDir      string
+	client        *http.Client
+	fetchClient   *http.Client
+	history       HistoryContextFunc
+	macro         MacroEventsFunc
+	prompt        PromptFunc
+	dayHasher     DayEvidenceHasher
+	bookSearch    BookSearchFunc
+	marketSummary MarketSummaryFunc
+	jobs          *jobRegistry
 }
 
 func newService(database *sql.DB, stateDir string) service {
