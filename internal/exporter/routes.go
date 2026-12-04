@@ -201,16 +201,16 @@ func build(ctx context.Context, dst io.Writer, db *sql.DB, stateDir string, in c
 }
 
 type page struct {
-	title, date, time, symbol, direction, style, net, R, grade string
-	weekday                                                    int
-	setup, mistakes                                            []string
-	body                                                       string
+	title, date, time, symbol, direction, style, net, R, grade, closeOutcome string
+	weekday                                                                  int
+	setup, mistakes                                                          []string
+	body                                                                     string
 }
 
-const columns = "Title,Date,Weekday,Time,Symbol,Direction,Style,Net P&L,Realized R,Grade,Setup Tags,Mistake Tags"
+const columns = "Title,Date,Weekday,Time,Symbol,Direction,Style,Net P&L,Realized R,Grade,Setup Tags,Mistake Tags,Close Outcome"
 
 func (p page) csvRow() []string {
-	return []string{p.title, p.date, time.Weekday(p.weekday).String(), p.time, p.symbol, p.direction, p.style, p.net, p.R, p.grade, strings.Join(p.setup, ", "), strings.Join(p.mistakes, ", ")}
+	return []string{p.title, p.date, time.Weekday(p.weekday).String(), p.time, p.symbol, p.direction, p.style, p.net, p.R, p.grade, strings.Join(p.setup, ", "), strings.Join(p.mistakes, ", "), p.closeOutcome}
 }
 func (p page) frontmatter() string {
 	var b strings.Builder
@@ -230,6 +230,7 @@ func (p page) frontmatter() string {
 		yaml("realized_r", nil)
 	}
 	yaml("grade", p.grade)
+	yaml("close_outcome", p.closeOutcome)
 	yaml("setup_tags", c.List[string](p.setup))
 	yaml("mistake_tags", c.List[string](p.mistakes))
 	b.WriteString("---\n\n")
@@ -237,12 +238,13 @@ func (p page) frontmatter() string {
 }
 
 func tradePage(t c.TradeDetail, ordinal int) page {
-	p := page{title: fmt.Sprintf("Trade %s %04d", t.TradingDay, ordinal), date: t.TradingDay, weekday: t.Weekday, time: t.OpenedAt.Format(time.RFC3339Nano), symbol: t.Symbol, direction: string(t.Direction), style: string(t.TradeStyle), net: t.NetPnL.String(), grade: string(t.Grade), setup: t.SetupTags, mistakes: t.MistakeTags}
+	p := page{title: fmt.Sprintf("Trade %s %04d", t.TradingDay, ordinal), date: t.TradingDay, weekday: t.Weekday, time: t.OpenedAt.Format(time.RFC3339Nano), symbol: t.Symbol, direction: string(t.Direction), style: string(t.TradeStyle), net: t.NetPnL.String(), grade: string(t.Grade), closeOutcome: string(t.CloseOutcome), setup: t.SetupTags, mistakes: t.MistakeTags}
 	if t.RealizedR != nil {
 		p.R = t.RealizedR.String()
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s · %s %s\n\n- Trade ID: `%s`\n- Execution grade: %s / %s\n", p.title, t.Symbol, t.Direction, t.ID, t.Grade, t.PlanAdherence)
+	fmt.Fprintf(&b, "- Close outcome: %s\n", t.CloseOutcome)
 	for _, detail := range []struct {
 		label string
 		value *c.Decimal
@@ -333,7 +335,7 @@ func dayPage(v c.DailyReview) page {
 	}
 	b.WriteString("\n## 02 Trades and reference\n\n")
 	for _, t := range v.Trades {
-		fmt.Fprintf(&b, "- %s · %s · %s %s · %s\n", t.OpenedAt.Format(time.RFC3339Nano), t.ID, t.Symbol, t.Direction, t.NetPnL)
+		fmt.Fprintf(&b, "- %s · %s · %s %s · %s · close_outcome: %s\n", t.OpenedAt.Format(time.RFC3339Nano), t.ID, t.Symbol, t.Direction, t.NetPnL, t.CloseOutcome)
 		writeTradeImages(&b, t)
 	}
 	for _, item := range []struct {

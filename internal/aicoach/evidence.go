@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
+	c "portfolio/internal/contracts"
 	"portfolio/internal/macrocal"
 )
 
@@ -58,62 +59,63 @@ type EvidencePack struct {
 
 // ProjectedTradeEvidence holds privacy-projected single-trade facts and computed physics.
 type ProjectedTradeEvidence struct {
-	ID                              string   `json:"id"`
-	Ordinal                         int      `json:"ordinal"`
-	Symbol                          string   `json:"symbol"`
-	Direction                       string   `json:"direction"`
-	TradeStyle                      string   `json:"trade_style"`
-	OpenedAtET                      string   `json:"opened_at_et"`
-	ClosedAtET                      string   `json:"closed_at_et,omitempty"`
-	Session                         string   `json:"session"`
-	HoldMinutes                     *string  `json:"hold_minutes,omitempty"`
-	HoldBucket                      string   `json:"hold_bucket,omitempty"`
-	TotalQty                        *string  `json:"total_qty,omitempty"`
-	MaxNetPositionQty               *string  `json:"max_net_position_qty,omitempty"`
-	Multiplier                      *string  `json:"multiplier,omitempty"`
-	AvgEntryPrice                   *string  `json:"avg_entry_price,omitempty"`
-	AvgExitPrice                    *string  `json:"avg_exit_price,omitempty"`
-	InitialStopPrice                *string  `json:"initial_stop_price,omitempty"`
-	TargetPrice                     *string  `json:"target_price,omitempty"`
-	GrossPnLUSD                     *string  `json:"gross_pnl_usd,omitempty"`
-	TotalFeesUSD                    *string  `json:"total_fees_usd,omitempty"`
-	NetPnLUSD                       *string  `json:"net_pnl_usd,omitempty"`
-	InitialRisk1RUSD                *string  `json:"initial_risk_1r_usd,omitempty"`
-	TheoreticalStopPoints           *string  `json:"theoretical_stop_points,omitempty"`
-	TheoreticalStopLossUSD          *string  `json:"theoretical_stop_loss_usd,omitempty"`
-	TheoreticalStopToSingleLimitPct *string  `json:"theoretical_stop_to_single_limit_pct,omitempty"`
-	PlannedR                        *string  `json:"planned_r,omitempty"`
-	RealizedR                       *string  `json:"realized_r,omitempty"`
-	MAER                            *string  `json:"mae_r,omitempty"`
-	MFER                            *string  `json:"mfe_r,omitempty"`
-	CaptureRatioPct                 *string  `json:"capture_ratio_pct,omitempty"`
-	OutcomeLabel                    string   `json:"outcome_label"` // WIN | LOSS | BREAKEVEN
-	LegCount                        int      `json:"leg_count"`
-	ScaleInCount                    int      `json:"scale_in_count"`
-	ScaleOutCount                   int      `json:"scale_out_count"`
-	FastestScaleInSec               *int     `json:"fastest_scale_in_sec,omitempty"`
-	GapFromPrevCloseSec             *int     `json:"gap_from_prev_close_sec,omitempty"`
-	AddedToLoser                    bool     `json:"added_to_loser"`
-	ImpulsiveReversal               bool     `json:"impulsive_reversal"`
-	ExceedsSingleLossAtStop         bool     `json:"exceeds_single_loss_at_stop"`
-	OversizedOrViolatedWinner       bool     `json:"oversized_or_violated_winner"`
-	DisciplinedPlannedStop          bool     `json:"disciplined_planned_stop"`
-	IsKeyTrade                      bool     `json:"is_key_trade"`
-	KeyTradeReasons                 []string `json:"key_trade_reasons,omitempty"`
-	MarketCycle                     string   `json:"market_cycle,omitempty"`
-	AlwaysIn                        string   `json:"always_in,omitempty"`
-	SetupTags                       []string `json:"setup_tags,omitempty"`
-	MistakeTags                     []string `json:"mistake_tags,omitempty"`
-	SignalBarQuality                string   `json:"signal_bar_quality,omitempty"`
-	EntryOrderType                  string   `json:"entry_order_type,omitempty"`
-	OpenType                        string   `json:"open_type,omitempty"`
-	RefAligned                      *bool    `json:"ref_aligned,omitempty"`
-	PlanAdherence                   string   `json:"plan_adherence,omitempty"`
-	Grade                           string   `json:"grade,omitempty"`
-	ReviewNotes                     string   `json:"review_notes,omitempty"`
-	LessonSummary                   string   `json:"lesson_summary,omitempty"`
-	AttachmentCount                 int      `json:"attachment_count"`
-	AttachmentCaptions              []string `json:"attachment_captions,omitempty"`
+	CloseOutcome                    c.CloseOutcome `json:"close_outcome"`
+	ID                              string         `json:"id"`
+	Ordinal                         int            `json:"ordinal"`
+	Symbol                          string         `json:"symbol"`
+	Direction                       string         `json:"direction"`
+	TradeStyle                      string         `json:"trade_style"`
+	OpenedAtET                      string         `json:"opened_at_et"`
+	ClosedAtET                      string         `json:"closed_at_et,omitempty"`
+	Session                         string         `json:"session"`
+	HoldMinutes                     *string        `json:"hold_minutes,omitempty"`
+	HoldBucket                      string         `json:"hold_bucket,omitempty"`
+	TotalQty                        *string        `json:"total_qty,omitempty"`
+	MaxNetPositionQty               *string        `json:"max_net_position_qty,omitempty"`
+	Multiplier                      *string        `json:"multiplier,omitempty"`
+	AvgEntryPrice                   *string        `json:"avg_entry_price,omitempty"`
+	AvgExitPrice                    *string        `json:"avg_exit_price,omitempty"`
+	InitialStopPrice                *string        `json:"initial_stop_price,omitempty"`
+	TargetPrice                     *string        `json:"target_price,omitempty"`
+	GrossPnLUSD                     *string        `json:"gross_pnl_usd,omitempty"`
+	TotalFeesUSD                    *string        `json:"total_fees_usd,omitempty"`
+	NetPnLUSD                       *string        `json:"net_pnl_usd,omitempty"`
+	InitialRisk1RUSD                *string        `json:"initial_risk_1r_usd,omitempty"`
+	TheoreticalStopPoints           *string        `json:"theoretical_stop_points,omitempty"`
+	TheoreticalStopLossUSD          *string        `json:"theoretical_stop_loss_usd,omitempty"`
+	TheoreticalStopToSingleLimitPct *string        `json:"theoretical_stop_to_single_limit_pct,omitempty"`
+	PlannedR                        *string        `json:"planned_r,omitempty"`
+	RealizedR                       *string        `json:"realized_r,omitempty"`
+	MAER                            *string        `json:"mae_r,omitempty"`
+	MFER                            *string        `json:"mfe_r,omitempty"`
+	CaptureRatioPct                 *string        `json:"capture_ratio_pct,omitempty"`
+	OutcomeLabel                    string         `json:"outcome_label"` // WIN | LOSS | BREAKEVEN
+	LegCount                        int            `json:"leg_count"`
+	ScaleInCount                    int            `json:"scale_in_count"`
+	ScaleOutCount                   int            `json:"scale_out_count"`
+	FastestScaleInSec               *int           `json:"fastest_scale_in_sec,omitempty"`
+	GapFromPrevCloseSec             *int           `json:"gap_from_prev_close_sec,omitempty"`
+	AddedToLoser                    bool           `json:"added_to_loser"`
+	ImpulsiveReversal               bool           `json:"impulsive_reversal"`
+	ExceedsSingleLossAtStop         bool           `json:"exceeds_single_loss_at_stop"`
+	OversizedOrViolatedWinner       bool           `json:"oversized_or_violated_winner"`
+	DisciplinedPlannedStop          bool           `json:"disciplined_planned_stop"`
+	IsKeyTrade                      bool           `json:"is_key_trade"`
+	KeyTradeReasons                 []string       `json:"key_trade_reasons,omitempty"`
+	MarketCycle                     string         `json:"market_cycle,omitempty"`
+	AlwaysIn                        string         `json:"always_in,omitempty"`
+	SetupTags                       []string       `json:"setup_tags,omitempty"`
+	MistakeTags                     []string       `json:"mistake_tags,omitempty"`
+	SignalBarQuality                string         `json:"signal_bar_quality,omitempty"`
+	EntryOrderType                  string         `json:"entry_order_type,omitempty"`
+	OpenType                        string         `json:"open_type,omitempty"`
+	RefAligned                      *bool          `json:"ref_aligned,omitempty"`
+	PlanAdherence                   string         `json:"plan_adherence,omitempty"`
+	Grade                           string         `json:"grade,omitempty"`
+	ReviewNotes                     string         `json:"review_notes,omitempty"`
+	LessonSummary                   string         `json:"lesson_summary,omitempty"`
+	AttachmentCount                 int            `json:"attachment_count"`
+	AttachmentCaptions              []string       `json:"attachment_captions,omitempty"`
 }
 
 // ProjectedRedLine represents a privacy-projected red line status.
@@ -380,7 +382,8 @@ func BuildDayEvidencePack(in DayEvidenceInput) (PreparedEvidence, error) {
 			RealizedR:        fmtOptDec(t.RealizedR, 2),
 			MAER:             fmtOptDec(t.MAER, 2),
 			MFER:             fmtOptDec(t.MFER, 2),
-			OutcomeLabel:     outcomeFromPnL(t.NetPnL),
+			CloseOutcome:     t.CloseOutcome,
+			OutcomeLabel:     outcomeLabel(t.CloseOutcome, t.NetPnL),
 			MarketCycle:      strings.TrimSpace(t.MarketCycle),
 			AlwaysIn:         strings.TrimSpace(t.AlwaysIn),
 			SetupTags:        slices.Clone(t.SetupTags),
@@ -467,10 +470,10 @@ func BuildDayEvidencePack(in DayEvidenceInput) (PreparedEvidence, error) {
 		}
 
 		deepMAE := t.MAER != nil && t.MAER.GreaterThanOrEqual(one)
-		if t.NetPnL.IsPositive() && (pt.ExceedsSingleLossAtStop || breachedPosTrades[t.ID] || pt.AddedToLoser || deepMAE || pt.Grade == "F" || pt.PlanAdherence == "OFF_PLAN") {
+		if c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) > 0 && (pt.ExceedsSingleLossAtStop || breachedPosTrades[t.ID] || pt.AddedToLoser || deepMAE || pt.Grade == "F" || pt.PlanAdherence == "OFF_PLAN") {
 			pt.OversizedOrViolatedWinner = true
 		}
-		if t.NetPnL.IsNegative() && !pt.ExceedsSingleLossAtStop && !breachedAnyTrades[t.ID] && !pt.AddedToLoser && !pt.ImpulsiveReversal &&
+		if c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) < 0 && !pt.ExceedsSingleLossAtStop && !breachedAnyTrades[t.ID] && !pt.AddedToLoser && !pt.ImpulsiveReversal &&
 			len(t.MistakeTags) == 0 && (pt.PlanAdherence == "ON_PLAN" || pt.Grade == "A" || pt.Grade == "B") {
 			pt.DisciplinedPlannedStop = true
 		}
@@ -503,7 +506,7 @@ func BuildDayEvidencePack(in DayEvidenceInput) (PreparedEvidence, error) {
 		projectedTrades = append(projectedTrades, pt)
 		ct := closeTime
 		prevClose = &ct
-		prevWasLoss = t.NetPnL.IsNegative()
+		prevWasLoss = c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) < 0
 		prevDir = t.Direction
 	}
 
@@ -990,9 +993,9 @@ func BuildAllowedNumericSet(in DayEvidenceInput) AllowedNumericSet {
 			peakUSD = runningUSD
 			set.AddUSD(peakUSD, false)
 		}
-		if t.NetPnL.IsPositive() {
+		if c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) > 0 {
 			winSumUSD = winSumUSD.Add(t.NetPnL)
-		} else if t.NetPnL.IsNegative() {
+		} else if c.ClassifyCloseOutcome(t.CloseOutcome, t.NetPnL.Sign()) < 0 {
 			lossSumUSD = lossSumUSD.Add(t.NetPnL)
 		}
 		if bestTradeUSD == nil || t.NetPnL.GreaterThan(*bestTradeUSD) {
@@ -1009,9 +1012,9 @@ func BuildAllowedNumericSet(in DayEvidenceInput) AllowedNumericSet {
 		if t.RealizedR != nil {
 			runningR = runningR.Add(*t.RealizedR)
 			set.AddR(runningR, false)
-			if t.RealizedR.IsPositive() {
+			if c.ClassifyCloseOutcome(t.CloseOutcome, t.RealizedR.Sign()) > 0 {
 				winSumR = winSumR.Add(*t.RealizedR)
-			} else if t.RealizedR.IsNegative() {
+			} else if c.ClassifyCloseOutcome(t.CloseOutcome, t.RealizedR.Sign()) < 0 {
 				lossSumR = lossSumR.Add(*t.RealizedR)
 			}
 			if bestTradeR == nil || t.RealizedR.GreaterThan(*bestTradeR) {
@@ -1344,8 +1347,8 @@ func holdDurationBucket(d time.Duration) string {
 	}
 }
 
-func outcomeFromPnL(v decimal.Decimal) string {
-	switch v.Sign() {
+func outcomeLabel(outcome c.CloseOutcome, v decimal.Decimal) string {
+	switch c.ClassifyCloseOutcome(outcome, v.Sign()) {
 	case 1:
 		return "WIN"
 	case -1:

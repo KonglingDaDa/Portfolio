@@ -13,12 +13,15 @@ import (
 	c "portfolio/internal/contracts"
 )
 
-const ReviewMetaColumns = `COALESCE(meta.revision,1), COALESCE(meta.lesson_summary_md,''), COALESCE(meta.signal_bar_quality,''), COALESCE(meta.entry_order_type,''), COALESCE(meta.open_type,''), COALESCE(meta.ref_aligned,0)`
-const ReviewMetaJoin = ` LEFT JOIN trade_review_meta meta ON meta.trade_id=trades.id `
+const ReviewMetaColumns = `COALESCE(meta.revision,1), COALESCE(meta.lesson_summary_md,''), COALESCE(meta.signal_bar_quality,''), COALESCE(meta.entry_order_type,''), COALESCE(meta.open_type,''), COALESCE(meta.ref_aligned,0), COALESCE(outcome.close_outcome,'')`
+const ReviewMetaJoin = ` LEFT JOIN trade_review_meta meta ON meta.trade_id=trades.id LEFT JOIN trade_close_outcomes outcome ON outcome.trade_id=trades.id `
 
 var errReviewConflict = errors.New("Trade was modified in another session; reload and retry")
 
 func validateReview(p c.TradeReviewPatch) error {
+	if p.CloseOutcome != nil && !c.ValidCloseOutcome(*p.CloseOutcome) {
+		return invalidRequest("Invalid close_outcome")
+	}
 	if p.ExpectedRevision != nil && *p.ExpectedRevision < 1 {
 		return invalidRequest("expected_revision must be positive")
 	}
@@ -69,6 +72,7 @@ func assign[T any](dst *T, src *T) {
 }
 
 func applyMeta(t *c.Trade, p c.TradeReviewPatch) {
+	assign(&t.CloseOutcome, p.CloseOutcome)
 	assign(&t.LessonSummaryMD, p.LessonSummaryMD)
 	assign(&t.SignalBarQuality, p.SignalBarQuality)
 	assign(&t.EntryOrderType, p.EntryOrderType)
@@ -77,7 +81,7 @@ func applyMeta(t *c.Trade, p c.TradeReviewPatch) {
 }
 
 func inputMeta(in c.TradeInput) c.TradeReviewPatch {
-	return c.TradeReviewPatch{ExpectedRevision: in.ExpectedRevision, LessonSummaryMD: in.LessonSummaryMD, SignalBarQuality: in.SignalBarQuality, EntryOrderType: in.EntryOrderType, OpenType: in.OpenType, RefAligned: in.RefAligned}
+	return c.TradeReviewPatch{CloseOutcome: in.CloseOutcome, ExpectedRevision: in.ExpectedRevision, LessonSummaryMD: in.LessonSummaryMD, SignalBarQuality: in.SignalBarQuality, EntryOrderType: in.EntryOrderType, OpenType: in.OpenType, RefAligned: in.RefAligned}
 }
 
 func writeReviewMeta(ctx context.Context, tx *sql.Tx, t *c.Trade) error {
@@ -126,6 +130,9 @@ func (s ledger) patchReview(w http.ResponseWriter, r *http.Request) {
 		if patch.ExpectedRevision != nil && *patch.ExpectedRevision != t.Revision {
 			return t, errReviewConflict
 		}
+		if t.ClosedAt == nil && patch.CloseOutcome != nil && *patch.CloseOutcome != c.CloseOutcomeUnset {
+			return t, invalidRequest("持仓中交易不能设置平仓结果")
+		}
 		assign(&t.TradeStyle, patch.TradeStyle)
 		assign(&t.MarketCycle, patch.MarketCycle)
 		assign(&t.AlwaysIn, patch.AlwaysIn)
@@ -155,6 +162,9 @@ func (s ledger) patchReview(w http.ResponseWriter, r *http.Request) {
 		}
 		t.Revision++
 		if err = writeReviewMeta(ctx, tx, &t.Trade); err != nil {
+			return t, err
+		}
+		if err = writeCloseOutcome(ctx, tx, &t.Trade); err != nil {
 			return t, err
 		}
 		return readDetail(ctx, tx, t.ID)

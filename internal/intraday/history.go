@@ -28,6 +28,8 @@ const historyFilter = ` FROM trades ` + ReviewMetaJoin + ` WHERE
 	AND (:symbol = '' OR symbol = :symbol OR raw_symbol = :symbol)
 	AND (:trade_id = '' OR id = :trade_id)
 	AND (:weekday IS NULL OR weekday = :weekday)
+	AND (:close_outcome = '' OR (closed_at IS NOT NULL AND
+		((:close_outcome = :unset AND COALESCE(outcome.close_outcome,'') = '') OR outcome.close_outcome = :close_outcome)))
 	AND (:missing_r = 0 OR (closed_at IS NOT NULL AND realized_r IS NULL))
 	AND (:tilt = '' OR (closed_at IS NOT NULL AND (
 		(:tilt = 'OFF_PLAN' AND (grade = 'F' OR plan_adherence = 'OFF_PLAN')) OR
@@ -42,7 +44,7 @@ const historyFilter = ` FROM trades ` + ReviewMetaJoin + ` WHERE
 		OR EXISTS (SELECT 1 FROM json_each(mistake_tags_json) WHERE instr(lower(value), lower(:keyword)) > 0))`
 
 const (
-	historySummaryRows = `SELECT net_pnl, realized_r, closed_at IS NOT NULL, ` + tradequery.AttachmentCount + historyFilter
+	historySummaryRows = `SELECT net_pnl, realized_r, closed_at IS NOT NULL, COALESCE(outcome.close_outcome,''), ` + tradequery.AttachmentCount + historyFilter
 	historyRows        = `SELECT ` + tradeColumns + historyFilter
 	historyNewest      = historyRows + ` ORDER BY trading_day DESC, opened_at DESC, id DESC`
 	historyOldest      = historyRows + ` ORDER BY trading_day ASC, opened_at ASC, id ASC`
@@ -87,7 +89,7 @@ func historyArgs(q url.Values, drill tradequery.DrillFilter) ([]any, error) {
 		sql.Named("adherence", q.Get("plan_adherence")), sql.Named("batch", q.Get("import_batch_id")), sql.Named("symbol", upper(q.Get("symbol"))),
 		sql.Named("setup", drill.SetupTag), sql.Named("mistake", q.Get("mistake_tag")), sql.Named("keyword", keyword),
 		sql.Named("trade_id", drill.TradeID), sql.Named("cycle", drill.MarketCycle), sql.Named("weekday", drill.Weekday),
-		sql.Named("missing_r", drill.MissingR), sql.Named("tilt", drill.Tilt),
+		sql.Named("close_outcome", drill.CloseOutcome), sql.Named("missing_r", drill.MissingR), sql.Named("tilt", drill.Tilt),
 		sql.Named("unset", tradequery.UnsetFilter), sql.Named("space", tradequery.TrimSpaceChars),
 		sql.Named("cycle_label", tradequery.DecodeLabelKey(drill.MarketCycle)), sql.Named("setup_label", tradequery.DecodeLabelKey(drill.SetupTag)),
 	}, nil
@@ -121,7 +123,7 @@ func readHistoryPage(rows *sql.Rows, drill tradequery.DrillFilter) (c.List[c.Tra
 
 // Count all matching trades and gallery images, but only closed trades enter
 // realized metrics. Decimal addition preserves precision beyond SQLite REAL.
-func addHistorySummary(out *c.HistorySummary, net c.Decimal, realizedR *c.Decimal, closed bool, attachments int) {
+func addHistorySummary(out *c.HistorySummary, net c.Decimal, realizedR *c.Decimal, closed bool, attachments int, outcome c.CloseOutcome) {
 	out.TradeCount++
 	out.ScreenshotCount += attachments
 	if !closed {
@@ -137,7 +139,7 @@ func addHistorySummary(out *c.HistorySummary, net c.Decimal, realizedR *c.Decima
 		}
 		out.RealizedR = &c.Decimal{Decimal: out.RealizedR.Add(realizedR.Decimal)}
 	}
-	switch net.Sign() {
+	switch c.ClassifyCloseOutcome(outcome, net.Sign()) {
 	case 1:
 		out.Wins++
 	case -1:
@@ -155,10 +157,11 @@ func readHistorySummary(rows *sql.Rows) (*c.HistorySummary, error) {
 		var realizedR *c.Decimal
 		var closed bool
 		var attachments int
-		if err := rows.Scan(&net, &realizedR, &closed, &attachments); err != nil {
+		var outcome c.CloseOutcome
+		if err := rows.Scan(&net, &realizedR, &closed, &outcome, &attachments); err != nil {
 			return nil, err
 		}
-		addHistorySummary(out, net, realizedR, closed, attachments)
+		addHistorySummary(out, net, realizedR, closed, attachments, outcome)
 	}
 	return out, rows.Err()
 }
@@ -236,7 +239,7 @@ func (s ledger) listTrades(w http.ResponseWriter, r *http.Request) {
 			}
 			result.HistorySummary = &c.HistorySummary{}
 			for _, t := range matches {
-				addHistorySummary(result.HistorySummary, t.NetPnL, t.RealizedR, t.ClosedAt != nil, t.AttachmentCount)
+				addHistorySummary(result.HistorySummary, t.NetPnL, t.RealizedR, t.ClosedAt != nil, t.AttachmentCount, t.CloseOutcome)
 			}
 			result.Total = result.HistorySummary.TradeCount
 			if byPnL {

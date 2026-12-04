@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/shopspring/decimal"
+	c "portfolio/internal/contracts"
 )
 
 var currencyText = regexp.MustCompile(`(?i)(?:⟦\$:[+-]?[0-9][0-9,]*(?:\.[0-9]+)?⟧|(?:US\$\s*|\$\s*|USD\s*)[+-]?[0-9][0-9,]*(?:\.[0-9]+)?|[+-]?[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:USD\b|美元|美金))`)
@@ -131,7 +132,7 @@ func redactValue(value any, key string) any {
 		if currencyText.MatchString(v) || strings.Contains(v, "$") {
 			return "[隐私内容已移除]"
 		}
-		if safeScalarKey(key) || (key == "interval" && safeIntervalLiteral.MatchString(v)) || (key == "symbol" && safeSymbolLiteral.MatchString(v)) {
+		if (key == "close_outcome" && c.ValidCloseOutcome(c.CloseOutcome(v))) || safeScalarKey(key) || (key == "interval" && safeIntervalLiteral.MatchString(v)) || (key == "symbol" && safeSymbolLiteral.MatchString(v)) {
 			return v
 		}
 		return freeNumber.ReplaceAllStringFunc(v, func(n string) string {

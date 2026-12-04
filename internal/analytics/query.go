@@ -86,6 +86,7 @@ type trade struct {
 	style                        c.TradeStyle
 	grade                        c.Grade
 	adherence                    c.PlanAdherence
+	outcome                      c.CloseOutcome
 	setups                       []string
 	net                          decimal.Decimal
 	r, mae, mfe                  *decimal.Decimal
@@ -114,7 +115,7 @@ func loadTrades(ctx context.Context, q rowsQuery, f filter) ([]trade, error) {
 	}
 	rows, err := q.QueryContext(ctx, `SELECT t.rowid, t.id, t.trading_day, t.workbook_id, t.symbol, t.market_cycle, t.opened_at,
 		t.closed_at, t.weekday, t.direction, t.trade_style, t.grade, t.plan_adherence, t.setup_tags_json,
-		t.net_pnl, t.realized_r, t.mae_r, t.mfe_r FROM trades t JOIN workbooks w ON w.id = t.workbook_id WHERE `+where, args...)
+		t.net_pnl, t.realized_r, t.mae_r, t.mfe_r, COALESCE(oc.close_outcome,'') FROM trades t JOIN workbooks w ON w.id = t.workbook_id LEFT JOIN trade_close_outcomes oc ON oc.trade_id=t.id WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +124,7 @@ func loadTrades(ctx context.Context, q rowsQuery, f filter) ([]trade, error) {
 	for rows.Next() {
 		var t trade
 		var opened, closed, setups string
-		if err := rows.Scan(&t.insertionOrder, &t.id, &t.day, &t.book, &t.symbol, &t.cycle, &opened, &closed, &t.weekday, &t.direction, &t.style, &t.grade, &t.adherence, &setups, &t.net, &t.r, &t.mae, &t.mfe); err != nil {
+		if err := rows.Scan(&t.insertionOrder, &t.id, &t.day, &t.book, &t.symbol, &t.cycle, &opened, &closed, &t.weekday, &t.direction, &t.style, &t.grade, &t.adherence, &setups, &t.net, &t.r, &t.mae, &t.mfe, &t.outcome); err != nil {
 			return nil, err
 		}
 		if t.opened, err = time.Parse(time.RFC3339Nano, opened); err != nil {
