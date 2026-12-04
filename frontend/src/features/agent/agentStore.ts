@@ -128,8 +128,10 @@ function dispatch(id: string, conn: Conn, name: string, data: string): boolean {
   const line = EVENT_TEXT[event.kind] ?? (event.kind === 'STAGE' && event.delta ? event.delta : null);
   const events = line ? [...(entry?.events ?? []), { seq: event.seq, kind: event.kind, text: event.kind === 'ERROR' && event.delta ? `${line}：${event.delta}` : line }].slice(-30) : entry?.events ?? [];
   put(id, { live, state: event.state, events, streaming: true, ...(event.kind === 'ERROR' ? { error: event.delta || '分析失败' } : {}) }, !line);
-  if (BOUNDARY.has(event.kind)) void refresh(id);
-  return event.kind !== 'DONE' && event.kind !== 'ERROR';
+  // Terminal by kind or by state (DONE / ERROR / CANCELLED): stop reading and pull the persisted detail once.
+  const terminal = event.kind === 'DONE' || event.kind === 'ERROR' || !isRunning(event.state);
+  if (terminal || BOUNDARY.has(event.kind)) void refresh(id);
+  return !terminal;
 }
 
 async function connect(id: string, conn: Conn) {
