@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,25 @@ import (
 )
 
 const publicHint = "公开行情可能超出免费源保留窗口；请切换 5m/15m/1h 或导入平台 CSV"
+const defaultYahooURL = "https://query1.finance.yahoo.com"
+
+// Only local fixture servers can override the production source via environment.
+// Parse the authority as well as the prefix to reject userinfo/hostname tricks.
+func defaultYahooBaseURL() string {
+	base := os.Getenv("PORTFOLIO_YAHOO_CHART_URL")
+	if !strings.HasPrefix(base, "http://127.0.0.1:") && !strings.HasPrefix(base, "http://localhost:") {
+		return defaultYahooURL
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
+		return defaultYahooURL
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return defaultYahooURL
+	}
+	return base
+}
 
 type yahoo struct {
 	base   string

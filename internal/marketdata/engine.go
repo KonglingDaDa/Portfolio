@@ -60,7 +60,7 @@ func sqlitePathURI(filePath string, windowsOS bool) url.URL {
 }
 
 func New(ledger *sql.DB, stateDir string, opts ...Option) (*Engine, error) {
-	e := &Engine{ledger: ledger, provider: newYahoo("https://query1.finance.yahoo.com")}
+	e := &Engine{ledger: ledger, provider: newYahoo(defaultYahooBaseURL())}
 	name := ":memory:"
 	if stateDir != "" {
 		if err := os.MkdirAll(stateDir, 0700); err != nil {
