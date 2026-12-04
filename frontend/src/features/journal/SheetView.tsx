@@ -10,6 +10,7 @@ import { firstLine, hasImage } from './Markdown';
 import { QuickTradeDialog } from './QuickTradeDialog';
 import { TradeDrawer } from './TradeDrawer';
 import { DirectionPill, GradeSeal, Notice, StylePill } from './ui';
+import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
 
 type Sort = 'OPENED_DESC' | 'OPENED_ASC' | 'NET_PNL_DESC' | 'NET_PNL_ASC';
 const PAGE = 200;
@@ -101,7 +102,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
     </th>
     <th scope="col">日期</th><th scope="col">星期</th><th scope="col">时间</th><th scope="col">品种</th><th scope="col">方向</th><th scope="col" className="num">手数</th>
     <th scope="col">风格</th><th scope="col">Setup</th><th scope="col" className="num">净盈亏</th><th scope="col" className="num">Realized R</th>
-    <th scope="col">评级</th><th scope="col">贴图</th><th scope="col">笔记摘要</th>
+    <th scope="col">平仓结果</th><th scope="col">评级</th><th scope="col">贴图</th><th scope="col">笔记摘要</th>
   </tr>, [allChecked, rows, selected, onSelectedChange]);
 
   return <section className="jr-sheet" aria-labelledby="jr-sheet-title">
@@ -166,6 +167,7 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
               <td className="jr-col-setup">{row.setup_tags.length ? row.setup_tags.join(' · ') : <span className="jr-muted">未填</span>}</td>
               <td className={`num jr-strong ${toneClass(row.net_pnl)}`}>{money(row.net_pnl, zen, true)}</td>
               <td className={`num ${toneClass(row.realized_r)}`}>{rText(row.realized_r)}</td>
+              <td data-testid="sheet-close-outcome"><CloseOutcomePill value={row.close_outcome} size="sm" /></td>
               <td><GradeSeal grade={row.grade} /></td>
               <td><PicCell count={row.attachment_count} inline={inline} /></td>
               <td className="jr-col-note">{note ? <span className="jr-col-note-text" title={note}>{note}</span> : <span className="jr-muted">—</span>}</td>

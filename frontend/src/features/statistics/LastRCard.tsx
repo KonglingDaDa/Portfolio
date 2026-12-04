@@ -5,6 +5,7 @@ import { ArrowUpRight, BarChart3, Triangle, X } from 'lucide-react';
 import type { AnalyticsDimension, AnalyticsFilter, DimensionBucket, Last100RBar, Theme } from '../../contracts/types';
 import type { TradeRef, TradeTarget } from './index';
 import { AttributionPanel, attributionOptions } from './AttributionPanel';
+import { classifyCloseOutcome } from '../../components/trade/closeOutcome';
 import type { AttributionDimension } from './AttributionPanel';
 import { cmp, div, fromInt, parseDec, sign, sumDecimals, toFixed } from './shared/decimal';
 import type { Dec } from './shared/decimal';
@@ -44,13 +45,14 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
   const setFocused = (index: number | null) => setPick(index === null ? null : { data, index });
 
   const stats = useMemo(() => {
-    let wins = 0, losses = 0;
+    let wins = 0, losses = 0, breakeven = 0;
     let best: Dec | null = null, worst: Dec | null = null;
     for (const b of data) {
       const d = parseDec(b.realized_r);
       if (!d) continue;
-      const s = sign(d);
-      if (s > 0) wins++; else if (s < 0) losses++;
+      // Canonical rule: an explicit close outcome decides; unset trades fall back to the R sign.
+      const c = classifyCloseOutcome(b.close_outcome, sign(d));
+      if (c > 0) wins++; else if (c < 0) losses++; else breakeven++;
       if (!best || cmp(d, best) > 0) best = d;
       if (!worst || cmp(d, worst) < 0) worst = d;
     }
@@ -58,7 +60,7 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
     const avg = data.length ? div(total, fromInt(data.length), 6) : null;
     const rate = wins + losses ? div(fromInt(wins * 100), fromInt(wins + losses), 4) : null;
     return {
-      total: toFixed(total, 6), wins, losses,
+      total: toFixed(total, 6), wins, losses, breakeven,
       best: best ? toFixed(best, 6) : null, worst: worst ? toFixed(worst, 6) : null,
       avg: avg ? toFixed(avg, 6) : null, winRate: rate ? toFixed(rate, 4) : null,
       fCount: data.filter((b) => b.grade === 'F').length,
@@ -204,7 +206,7 @@ export function LastRCard({ bars, loading, error, onRetry, window: size, onWindo
       {data.length > 0 && <dl className="ix-rstats">
         <div><dt>样本</dt><dd>{data.length} 单</dd></div>
         <div><dt>合计</dt><dd className={toneClass(stats.total)}>{fmtR(stats.total)}</dd></div>
-        <div><dt>胜率</dt><dd>{fmtPct(stats.winRate)} <small>{stats.wins}胜/{stats.losses}负</small></dd></div>
+        <div><dt>胜率</dt><dd>{fmtPct(stats.winRate)} <small>{stats.wins}胜/{stats.losses}负{stats.breakeven > 0 ? `/${stats.breakeven}平` : ''}</small></dd></div>
         <div><dt>平均</dt><dd className={toneClass(stats.avg)}>{fmtR(stats.avg)}</dd></div>
         <div><dt>最大盈</dt><dd className="ix-positive">{fmtR(stats.best)}</dd></div>
         <div><dt>最大亏</dt><dd className="ix-negative">{fmtR(stats.worst)}</dd></div>

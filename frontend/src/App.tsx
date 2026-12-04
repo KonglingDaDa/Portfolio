@@ -2,6 +2,7 @@ import { AppLayout } from './components/layout/AppLayout';
 import { AppShellProvider, useAppShell } from './components/layout/AppShellContext';
 import { StatisticsPage } from './features/statistics';
 import { EntryPage } from './features/entry';
+import { AgentPage } from './features/agent';
 import { JournalPage } from './features/journal';
 import { AnalyticsPage } from './features/analytics';
 import { HistoryPage } from './features/history';
@@ -10,6 +11,7 @@ import { SettingsPage } from './features/settings';
 
 const pages = {
   statistics: StatisticsPage,
+  agent: AgentPage,
   entry: EntryPage,
   journal: JournalPage,
   analytics: AnalyticsPage,

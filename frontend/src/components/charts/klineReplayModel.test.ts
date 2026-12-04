@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KlineBar, TradeDetail, TradeExecution } from '../../contracts/types';
 import {
+  agentOverlayLines, directionMarker, hasFormingBar, mergeMarkers, nearestLevel, sequenceMarkers,
   alignToBucket, backfillSummary, buildMarkers, buildPriceLines, candleData, changePct, chartPriceFormatter, createReadGuard, csvProblem,
   defaultInterval, emaData, focusRange, legendFor, MASK, priceText, replayQuery, rLabel, snapToBar, tradeSymbols, tradesForSymbol,
   volumeData,
@@ -164,5 +165,55 @@ describe('backfill and CSV helpers', () => {
 
     const freshToken = guard.next();
     expect(guard.isCurrent(freshToken)).toBe(true);
+  });
+});
+
+describe('chart agent overlays', () => {
+  const seqBars = [
+    { open_time: 100, seq: 5, closed: true }, { open_time: 200, seq: 4, closed: true }, { open_time: 300, seq: 3, closed: true },
+    { open_time: 400, seq: 2, closed: true }, { open_time: 500, seq: 1, closed: true }, { open_time: 600, seq: 0, closed: false },
+  ];
+
+  it('labels only odd closed bars #1, #3, #5 as text-only markers, never the forming bar', () => {
+    const marks = sequenceMarkers(seqBars);
+    expect(marks.map((m) => [m.time, m.text, m.position, m.kind])).toEqual([
+      [100, '#5', 'aboveBar', 'seq'], [300, '#3', 'aboveBar', 'seq'], [500, '#1', 'aboveBar', 'seq'],
+    ]);
+    expect(hasFormingBar(seqBars)).toBe(true);
+    expect(hasFormingBar(seqBars.slice(0, 5))).toBe(false);
+  });
+
+  it('puts the long ▲ below and the short ▼ above the newest closed bar K1', () => {
+    expect(directionMarker(seqBars, 'LONG')).toMatchObject({ time: 500, position: 'belowBar', shape: 'arrowUp', kind: 'direction' });
+    expect(directionMarker(seqBars, 'SHORT')).toMatchObject({ time: 500, position: 'aboveBar', shape: 'arrowDown' });
+    expect(directionMarker(seqBars, null)).toBeNull();
+    expect(directionMarker([{ open_time: 1, seq: 0, closed: false }], 'LONG')).toBeNull();
+    const merged = mergeMarkers(sequenceMarkers(seqBars), [directionMarker(seqBars, 'LONG')].filter((m) => m !== null));
+    expect(merged.map((m) => m.time)).toEqual([100, 300, 500, 500]);
+  });
+
+  it('draws semantic dashed plan lines plus the outermost support and resistance, without prices in titles', () => {
+    const lines = agentOverlayLines({ entry: '6012.25', stop: '6008', tp1: '6020', tp2: '6028.5', supports: ['6000', '5990.5', 'x'], resistances: ['6030', '6044'] });
+    expect(lines.map((l) => [l.label, l.tone, l.price, l.dashed])).toEqual([
+      ['Entry', 'plan-entry', 6012.25, true], ['SL', 'plan-stop', 6008, true], ['TP1', 'plan-tp1', 6020, true], ['TP2', 'plan-tp2', 6028.5, true],
+      ['支撑', 'support', 5990.5, true], ['阻力', 'resistance', 6044, true],
+    ]);
+    expect(lines.every((l) => !/\d/.test(l.label.replace(/TP\d/, '')))).toBe(true);
+    expect(agentOverlayLines({ entry: '1', stop: null, carried: true }).map((l) => l.label)).toEqual(['Entry (延续)']);
+    expect(agentOverlayLines({})).toEqual([]);
+  });
+
+  it('picks the nearest support below and resistance above a reference price', () => {
+    expect(nearestLevel(['5990', '6000', '6010'], 6005, 'support')).toBe('6000');
+    expect(nearestLevel(['6030', '6044'], 6005, 'resistance')).toBe('6030');
+    expect(nearestLevel(['6030'], 6005, 'support')).toBe('6030');
+    expect(nearestLevel([], 6005, 'support')).toBeNull();
+  });
+
+  it('masks every price in zen mode, including the EMA legend', () => {
+    const bars = [bar(100, '10', '11', '9', '10.5'), bar(200, '10.5', '12', '10', '11.5')];
+    const legend = legendFor(bars, [{ open_time: 200, value: '10.8' }], null, '5m', true, 2);
+    expect([legend?.open, legend?.high, legend?.low, legend?.close, legend?.ema]).toEqual([MASK, MASK, MASK, MASK, MASK]);
+    expect(legend?.change).toBe('+9.52%');
   });
 });

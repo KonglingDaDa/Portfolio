@@ -6,7 +6,8 @@ import { galleryProblem, imagesFromClipboard, useAttachmentGallery } from '../..
 import { InfoTip } from '../../components/ui/InfoTip';
 import { PriceRuler, priceRulerIssues } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
-import type { Direction, Grade, Instrument, PlanAdherence, RedLines, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
+import { CloseOutcomeSelect } from '../../components/trade/CloseOutcomePill';
+import type { CloseOutcome, Direction, Grade, Instrument, PlanAdherence, RedLines, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
 import { Markdown } from '../journal/Markdown';
 import { mergeTagOptions, usePlaybookTags } from '../journal/playbookTags';
 import { cmp, parseDec, sub, toPlain } from '../statistics/shared/decimal';
@@ -29,6 +30,8 @@ interface Draft {
   qty: string; entry: string; exit: string; stop: string; target: string; fees: string; mae: string; mfe: string;
   manualNet: boolean; manualR: boolean; netPnl: string; realizedR: string; legs: LegDraft[];
   marketCycle: string; alwaysIn: string; setups: string[]; mistakes: string[]; adherence: PlanAdherence; grade: Grade;
+  /** Schema v4 平仓结果; only sent for a closed (flat) trade. */
+  outcome: CloseOutcome;
   checklist: boolean[]; notes: string;
   /** Trade review meta (schema v3): 经验总结 and execution facets, all optional. */
   lesson: string; signalBar: string; entryOrder: string; openType: string;
@@ -39,6 +42,8 @@ export interface EntrySeed {
   workbookId: string; symbol: string; direction: Direction; style: TradeStyle; mode: Mode; zone: string;
   /** Wall clock in `zone` where the next trade starts (the previous close). */
   at: string; marketCycle: string; alwaysIn: string;
+  /** Pending-order levels handed over from #agent (decimal strings); never auto-submitted. */
+  entry?: string; stop?: string; target?: string;
 }
 
 const checklistMarker = '<!-- entry-checklist -->';
@@ -66,7 +71,7 @@ function blankDraft(base: Partial<Draft>): Draft {
     workbookId: '', symbol: 'MES', mode: 'QUICK', direction: 'LONG', style: 'SWING', zone, opened: at, closed: '', tradingDay: '',
     qty: '1', entry: '', exit: '', stop: '', target: '', fees: '', mae: '', mfe: '', manualNet: false, manualR: false, netPnl: '', realizedR: '',
     legs: [newLeg(at, open), newLeg(at, opposite(open))], marketCycle: '', alwaysIn: '', setups: [], mistakes: [],
-    adherence: 'UNRATED', grade: 'NONE', checklist: preEntryChecklist.map(() => false), notes: '',
+    adherence: 'UNRATED', grade: 'NONE', outcome: '', checklist: preEntryChecklist.map(() => false), notes: '',
     lesson: '', signalBar: '', entryOrder: '', openType: '', ...base,
   };
 }
@@ -92,7 +97,8 @@ function draftFromTrade(t: TradeDetail, zone: string): Draft {
     mfe: plain(t.mfe_price), manualNet, manualR: t.is_manual_r, netPnl: plain(t.net_pnl), realizedR: t.is_manual_r ? plain(t.realized_r) : '',
     legs: t.executions.length ? t.executions.map((e) => ({ key: legSeq++, at: at(e.executed_at), originalAt: e.executed_at, action: e.action, qty: plain(e.qty), price: plain(e.price), fee: plain(e.fee), note: e.leg_note }))
       : [newLeg(at(t.opened_at), t.direction === 'LONG' ? 'BUY' : 'SELL'), newLeg(at(t.closed_at), t.direction === 'LONG' ? 'SELL' : 'BUY')],
-    marketCycle: t.market_cycle, alwaysIn: t.always_in, setups: t.setup_tags, mistakes: t.mistake_tags, adherence: t.plan_adherence, grade: t.grade, checklist, notes,
+    marketCycle: t.market_cycle, alwaysIn: t.always_in, setups: t.setup_tags, mistakes: t.mistake_tags, adherence: t.plan_adherence, grade: t.grade,
+    outcome: t.close_outcome, checklist, notes,
     lesson: t.lesson_summary_md, signalBar: t.signal_bar_quality, entryOrder: t.entry_order_type, openType: t.open_type,
   });
 }
@@ -101,7 +107,8 @@ function initialDraft(editing: TradeDetail | null, seed: EntrySeed | null, fallb
   if (editing) return draftFromTrade(editing, 'America/New_York');
   if (seed) {
     return blankDraft({ workbookId: seed.workbookId, symbol: seed.symbol, direction: seed.direction, style: seed.style, mode: seed.mode, zone: seed.zone,
-      opened: seed.at, marketCycle: seed.marketCycle, alwaysIn: seed.alwaysIn });
+      opened: seed.at, marketCycle: seed.marketCycle, alwaysIn: seed.alwaysIn,
+      ...(seed.entry ? { entry: seed.entry } : {}), ...(seed.stop ? { stop: seed.stop } : {}), ...(seed.target ? { target: seed.target } : {}) });
   }
   const memory = readEntryMemory();
   const rememberedBook = memory.workbookId && openBooks.some((w) => w.id === memory.workbookId) ? memory.workbookId : null;
@@ -161,6 +168,8 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
     stop: draft.stop, target: draft.target, mae: draft.mae, mfe: draft.mfe,
   };
   const rulerHasStopIssue = priceRulerIssues(preview.direction, rulerPrices).some((i) => i.key === 'stop');
+  // QUICK trades are always closed by the backend; legs are closed once the position is flat.
+  const positionOpen = draft.mode === 'EXECUTIONS' && (!preview.direction || legBalance(preview).canFlatten);
   const symbolChips = useMemo(() => [...new Set([...recent, ...FAVORITE_SYMBOLS])]
     .filter((s) => resolveInstrument(s, instruments)).slice(0, 10), [recent, instruments]);
 
@@ -218,6 +227,9 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
     if (draft.alwaysIn) input.always_in = draft.alwaysIn;
     input.setup_tags = draft.setups;
     input.mistake_tags = draft.mistakes;
+    // An open position never carries a close outcome; on edit always send so reverting to open clears it.
+    const outcome: CloseOutcome = positionOpen ? '' : draft.outcome;
+    if (editing || outcome) input.close_outcome = outcome;
     const checked = preEntryChecklist.map((item, i) => `- [${draft.checklist[i] ? 'x' : ' '}] ${item}`).join('\n');
     input.notes_md = `${draft.notes.trim()}${draft.checklist.some(Boolean) ? `\n\n${checklistMarker}\n**入场前自检**\n${checked}` : ''}`.trim();
     // Review meta: on edit always send ("" clears), plus the revision guard and the untouched ref flag.
@@ -426,6 +438,9 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
             <div className="ix-field"><span>单笔评级</span>
               <Segmented<Grade> label="单笔评级" value={draft.grade} onChange={(v) => set('grade', v)} options={[
                 { value: 'A', label: 'A' }, { value: 'B', label: 'B' }, { value: 'C', label: 'C' }, { value: 'F', label: 'F 违纪' }, { value: 'NONE', label: '未评' }]} /></div>
+            <div className="ix-field"><span>平仓结果 <em>决定胜率归类；推保不计入胜率分母</em></span>
+              <CloseOutcomeSelect value={positionOpen ? '' : draft.outcome} onChange={(v) => set('outcome', v)} disabled={positionOpen}
+                disabledHint="平仓后可选" data-testid="entry-close-outcome" /></div>
             <fieldset className="ix-checklist">
               <legend>入场前纪律自检 <em>{draft.checklist.filter(Boolean).length}/{preEntryChecklist.length}</em></legend>
               {preEntryChecklist.map((item, i) => <label key={item} className="ix-check">

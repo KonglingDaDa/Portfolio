@@ -51,7 +51,9 @@
 .kr-card.is-compact .kr-stage { block-size: clamp(14rem, 30vh, 18rem); min-block-size: 13rem; }
 .kr-host { position: absolute; inset: 0; }
 .kr-host canvas { touch-action: pan-y; }
-.kr-zen-badge { position: absolute; inset-block-start: .45rem; inset-inline-start: .6rem; z-index: 2; padding: .1rem .5rem; border-radius: 999px; font: .68rem var(--font-mono); color: var(--quiet); background: color-mix(in oklab, var(--surface) 80%, transparent); pointer-events: none; }
+.kr-chip-row { position: absolute; inset-block-start: .45rem; inset-inline-start: .6rem; z-index: 2; display: flex; flex-wrap: wrap; gap: .3rem; pointer-events: none; }
+.kr-zen-badge { padding: .1rem .5rem; border-radius: 999px; font: .68rem var(--font-mono); color: var(--quiet); background: color-mix(in oklab, var(--surface) 80%, transparent); pointer-events: none; }
+.kr-zen-badge.is-live { color: var(--warning); }
 .kr-loading { position: absolute; inset: 0; display: grid; place-items: center; gap: .4rem; font-size: .8rem; color: var(--quiet); }
 
 .kr-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .55rem; padding: 1rem; text-align: center; }

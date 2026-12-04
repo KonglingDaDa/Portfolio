@@ -16,6 +16,8 @@ import { IMAGE_ACCEPT, pastedImage, useAttachmentUpload } from './paste';
 import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { positionStory } from './tradeMath';
 import { AdherencePill, CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
+import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
+import { tallyCloseOutcomes } from '../../components/trade/closeOutcome';
 
 interface ChartSlotProps {
   label: string;
@@ -264,8 +266,8 @@ function RunSummary({ run, zen, onOpen }: { run: Extract<Row, { kind: 'run' }>; 
   const first = run.trades[0]?.trade;
   const last = run.trades.at(-1)?.trade;
   const net = addDecimals(run.trades.map(({ trade }) => trade.net_pnl));
-  const wins = run.trades.filter(({ trade }) => decimalSign(trade.net_pnl) > 0).length;
-  const losses = run.trades.filter(({ trade }) => decimalSign(trade.net_pnl) < 0).length;
+  // Canonical rule: the close outcome wins over the sign; 推保 counts as neither a win nor a loss.
+  const { wins, losses, breakeven } = tallyCloseOutcomes(run.trades.map(({ trade }) => ({ outcome: trade.close_outcome, sign: decimalSign(trade.net_pnl) })));
   const rs = run.trades.map(({ trade }) => trade.realized_r);
   const r = rs.every((value) => value != null) ? addDecimals(rs) : null;
   return <li className="jr-tl-run">
@@ -273,7 +275,7 @@ function RunSummary({ run, zen, onOpen }: { run: Extract<Row, { kind: 'run' }>; 
       <span className="jr-tl-run-time">{etClock(first?.opened_at)}–{etClock(last?.closed_at ?? last?.opened_at)}</span>
       <span>{run.trades.length} 笔常规单 · 第 {(run.trades[0]?.index ?? 0) + 1}–{(run.trades.at(-1)?.index ?? 0) + 1} 笔</span>
       <span>合计 <b className={toneClass(net)}>{money(net, zen, true)}</b>{r && <> · <b className={toneClass(r)}>{rText(r)}</b></>}</span>
-      <span>{wins}胜{losses}负</span>
+      <span>{wins}胜{losses}负{breakeven > 0 ? ` · ${breakeven}平保` : ''}</span>
       <ChevronRight size={16} aria-hidden="true" />
     </button>
   </li>;
@@ -388,6 +390,7 @@ function TimelineItem({ trade, index, zen, open, focused, violated, running, dra
           <b className="jr-tl-setup">{trade.setup_tags[0] ?? '未填 Setup'}</b>
           <span className="jr-tl-qty">{story.adds > 0 ? `${numText(story.firstQty, 4)} → ${numText(story.maxQty, 4)} 手` : `${numText(trade.total_qty, 4)} 手`}</span>
           <StylePill style={trade.trade_style} />
+          <CloseOutcomePill value={trade.close_outcome} size="sm" hideUnset />
           {trade.attachments.length > 0 && <span className="jr-pic-count"><ImageIcon size={13} aria-hidden="true" />{trade.attachments.length}<span className="jr-sr-only"> 张截图</span></span>}
           {violated && <span className="jr-pill jr-pill-violation"><ShieldAlert size={12} aria-hidden="true" />触发红线</span>}
           {draft && <span className="jr-pill jr-pill-ai"><Sparkles size={11} aria-hidden="true" />AI 待审</span>}

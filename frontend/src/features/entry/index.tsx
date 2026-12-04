@@ -5,7 +5,8 @@ import { api } from '../../contracts/api';
 import type { TradeDetail, TradeSaveResult } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { InfoTip } from '../../components/ui/InfoTip';
-import { clearEditTrade, peekEditTrade } from '../statistics/shared/handoff';
+import { clearAgentEntryDraft, clearEditTrade, peekAgentEntryDraft, peekEditTrade } from '../statistics/shared/handoff';
+import type { AgentEntryDraft } from '../statistics/shared/handoff';
 import { errorText, useApi } from '../statistics/shared/hooks';
 import { isoToZoned } from '../statistics/shared/time';
 import { ErrorBanner, Loading } from '../statistics/shared/ui';
@@ -31,6 +32,17 @@ function seedFrom(t: TradeDetail): EntrySeed {
   };
 }
 
+const nowNY = () => isoToZoned(new Date().toISOString(), 'America/New_York').slice(0, 16);
+
+/** #agent pending order → a QUICK form seed. Prices stay as typed text; nothing is submitted until the user saves. */
+function seedFromAgent(draft: AgentEntryDraft, workbookId: string): EntrySeed {
+  return {
+    workbookId, symbol: draft.symbol, direction: draft.direction, style: 'SCALP', mode: 'QUICK', zone: 'America/New_York',
+    at: nowNY(), marketCycle: '', alwaysIn: '',
+    ...(draft.entry ? { entry: draft.entry } : {}), ...(draft.stop ? { stop: draft.stop } : {}), ...(draft.target ? { target: draft.target } : {}),
+  };
+}
+
 export function EntryPage() {
   const { workbooks, workbookId, prefs, navigate, reloadWorkbooks, search, updateSearchParams } = useAppShell();
   // URL ?edit=<id> is the single source of truth for edit mode. The trade body is cached per id and
@@ -45,6 +57,7 @@ export function EntryPage() {
   const [saved, setSaved] = useState<{ result: TradeSaveResult; edited: boolean } | null>(null);
   // Every new-trade form mount gets its own revision; `seed` pre-fills it after 「继续记下一笔」.
   const [fresh, setFresh] = useState<{ rev: number; seed: EntrySeed | null }>({ rev: 0, seed: null });
+  const [agentSource, setAgentSource] = useState<string | null>(null);
   const instruments = useApi((signal) => api.listInstruments(signal), []);
   const redLines = useApi((signal) => api.getRedLines(signal), []);
 
@@ -55,6 +68,16 @@ export function EntryPage() {
     clearEditTrade();
     if (!new URLSearchParams(window.location.search).get('edit')) updateSearchParams({ edit: legacy });
   }, [updateSearchParams]);
+
+  // One-shot #agent hand-off: pre-fill a new QUICK form, then forget it (edit mode wins and discards it).
+  useLayoutEffect(() => {
+    const draft = peekAgentEntryDraft();
+    clearAgentEntryDraft();
+    if (!draft || new URLSearchParams(window.location.search).get('edit')) return;
+    setTab('manual');
+    setFresh((f) => ({ rev: f.rev + 1, seed: seedFromAgent(draft, workbookId ?? '') }));
+    setAgentSource(draft.source || draft.symbol);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!editParam) { setLoaded(null); return; }
@@ -102,6 +125,10 @@ export function EntryPage() {
       </div>
 
       {editError && <ErrorBanner message={editError} />}
+      {agentSource && !editing && <div className="ix-notice ix-agent-prefill" role="status" data-testid="entry-agent-prefill">
+        已从「盘面 Agent」带入挂单草稿（{agentSource}）：请核对品种、方向与价位，成交后补填出场再保存，系统不会自动入库。
+        <button type="button" className="ix-btn ix-btn-ghost ix-btn-sm" onClick={() => setAgentSource(null)}>知道了</button>
+      </div>}
       {saved && tab === 'manual' && <SavedCard result={saved.result} edited={saved.edited} zen={prefs.zen_mode} onJournal={openJournal} onHistory={openHistory}
         onContinue={continueNext} onDismiss={() => setSaved(null)} />}
       {instruments.error && <ErrorBanner message={`品种表读取失败：${instruments.error}`} onRetry={instruments.reload} />}

@@ -1,17 +1,18 @@
 import { api, APIRequestError } from '../../contracts/api';
-import type { Grade, PlanAdherence, Trade, TradeAIDraft, TradeDetail, TradeReviewPatch, TradeStyle } from '../../contracts/types';
+import type { CloseOutcome, Grade, PlanAdherence, Trade, TradeAIDraft, TradeDetail, TradeReviewPatch, TradeStyle } from '../../contracts/types';
+import { isCloseOutcome } from './closeOutcome';
 import { joinTradeNotes, splitTradeNotes } from './notes';
 
 /** Review attributes a TradeReviewPatch may change (never fills, prices or attachments). */
 export const REVIEW_KEYS = [
-  'grade', 'plan_adherence', 'trade_style', 'market_cycle', 'always_in', 'setup_tags', 'mistake_tags',
+  'grade', 'plan_adherence', 'close_outcome', 'trade_style', 'market_cycle', 'always_in', 'setup_tags', 'mistake_tags',
   'signal_bar_quality', 'entry_order_type', 'open_type', 'ref_aligned', 'notes_md', 'lesson_summary_md',
 ] as const;
 export type ReviewKey = typeof REVIEW_KEYS[number];
 export type ReviewSource = Pick<Trade, 'id' | 'revision' | ReviewKey>;
 
 export const REVIEW_KEY_LABEL: Record<ReviewKey, string> = {
-  grade: '单笔评级', plan_adherence: '计划一致性', trade_style: '交易风格', market_cycle: '市场周期', always_in: 'Always-In',
+  grade: '单笔评级', plan_adherence: '计划一致性', close_outcome: '平仓结果', trade_style: '交易风格', market_cycle: '市场周期', always_in: 'Always-In',
   setup_tags: 'Setup 标签', mistake_tags: '错误标签', signal_bar_quality: '信号 K 质量', entry_order_type: '入场方式',
   open_type: '开盘判断', ref_aligned: '与外部参考一致', notes_md: '交易心得', lesson_summary_md: '经验总结',
 };
@@ -70,17 +71,20 @@ function isEmpty(key: ReviewKey, value: string | number | string[]) {
   if (key === 'grade') return value === 'NONE';
   if (key === 'plan_adherence') return value === 'UNRATED';
   if (key === 'ref_aligned') return value === 0;
+  if (key === 'close_outcome') return value === '';
   return typeof value === 'string' ? value.trim() === '' : false;
 }
 
 const norm = (tag: string) => tag.trim().toLowerCase();
 
 /** Proposed fields that would actually change the trade, with their default (non-destructive) action. */
-export function draftRows(draft: TradeAIDraft, trade: ReviewSource): DraftRow[] {
+export function draftRows(draft: TradeAIDraft, trade: ReviewSource & { closed_at?: string | null }): DraftRow[] {
   const rows: DraftRow[] = [];
   for (const key of REVIEW_KEYS) {
     const proposed = draft[key];
     if (proposed === undefined || proposed === null) continue;
+    // A close outcome is only valid on a closed trade and only as one of the five fixed codes.
+    if (key === 'close_outcome' && (!isCloseOutcome(proposed) || trade.closed_at === null)) continue;
     const kind = kindOf(key);
     const current = currentOf(trade, key);
     if (isEmpty(key, proposed)) continue;
@@ -131,6 +135,7 @@ export function buildDraftPatch(rows: readonly DraftRow[], choices: Partial<Reco
     switch (row.key) {
       case 'grade': patch.grade = row.proposed as Grade; break; // SAFETY: proposed came from draft.grade.
       case 'plan_adherence': patch.plan_adherence = row.proposed as PlanAdherence; break; // SAFETY: from draft.plan_adherence.
+      case 'close_outcome': if (isCloseOutcome(row.proposed)) patch.close_outcome = row.proposed as CloseOutcome; break;
       case 'trade_style': patch.trade_style = row.proposed as TradeStyle; break; // SAFETY: from draft.trade_style.
       case 'ref_aligned': patch.ref_aligned = row.proposed as number; break;
       case 'market_cycle': patch.market_cycle = row.proposed as string; break;

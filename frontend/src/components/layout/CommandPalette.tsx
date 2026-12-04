@@ -42,6 +42,7 @@ interface Command {
 
 const PAGE_WORDS: Record<PageID, string> = {
   statistics: 'statistics stats overview dashboard tjzl 统计 总览 首页 收益曲线 日历',
+  agent: 'agent chart pmagent 盘面 读图 两阶段 决策树 等待收盘 增量',
   entry: 'entry new trade jylr 录入 新建 记一笔 导入 csv',
   journal: 'journal review fprz 复盘 日志 工作表',
   analytics: 'analytics analysis sdfx 深度 分析 热力',

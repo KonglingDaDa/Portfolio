@@ -116,3 +116,49 @@
 .tx-gallery-tile img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .tx-gallery-cat { position: absolute; inset-block-start: .3rem; inset-inline-start: .3rem; display: inline-flex; align-items: center; gap: .2rem; padding: .02rem .4rem; border-radius: .35rem; font-size: .66rem; font-weight: 700; letter-spacing: .03em; color: #fff; background: rgb(12 16 22 / .74); }
 .tx-gallery-cap { position: absolute; inset-inline: 0; inset-block-end: 0; padding: .9rem .45rem .25rem; font-size: .7rem; color: #fff; text-align: start; background: linear-gradient(transparent, rgb(12 16 22 / .78)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/*
+ * Close outcome capsules (schema v4). Five fixed hues, each a text / fill pair tuned to ≥ 4.5:1 in both themes
+ * and inside the obsidian hero scope: 止盈 blue · 推盈 mint · 推损 peach · 止损 amber · 推保 orchid.
+ */
+:root {
+  --co-tp: #1d5fc4; --co-tp-bg: #e1ecfd;
+  --co-trp: #0b6b4d; --co-trp-bg: #d9f3e8;
+  --co-trl: #a5450f; --co-trl-bg: #fde6d8;
+  --co-sl: #7a5300; --co-sl-bg: #fbefc9;
+  --co-be: #8a2f87; --co-be-bg: #f6e2f4;
+}
+:root[data-theme="dark"], .hero-scope {
+  --co-tp: #7fb2ff; --co-tp-bg: #142644;
+  --co-trp: #5fe0b0; --co-trp-bg: #0f2c24;
+  --co-trl: #ffab7a; --co-trl-bg: #3a2216;
+  --co-sl: #f2c662; --co-sl-bg: #33290f;
+  --co-be: #ee9be6; --co-be-bg: #36193a;
+}
+.tx-outcome {
+  --co: var(--quiet); --co-bg: var(--sunken);
+  display: inline-flex; align-items: center; justify-content: center; gap: .25rem; padding: .1rem .55rem; border-radius: 999px;
+  border: 1px solid transparent; font-size: .72rem; font-weight: 650; line-height: 1.4; white-space: nowrap; color: var(--co); background: var(--co-bg);
+}
+.tx-outcome.is-sm { padding: .02rem .42rem; font-size: .68rem; }
+.tx-outcome.is-take-profit { --co: var(--co-tp); --co-bg: var(--co-tp-bg); }
+.tx-outcome.is-trail-profit { --co: var(--co-trp); --co-bg: var(--co-trp-bg); }
+.tx-outcome.is-trail-loss { --co: var(--co-trl); --co-bg: var(--co-trl-bg); }
+.tx-outcome.is-stop-loss { --co: var(--co-sl); --co-bg: var(--co-sl-bg); }
+.tx-outcome.is-breakeven { --co: var(--co-be); --co-bg: var(--co-be-bg); }
+.tx-outcome.is-unset { font-weight: 550; }
+
+.tx-outcome-select { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.tx-outcome.is-choice { padding: .26rem .8rem; font-size: .8rem; background: transparent; border-color: color-mix(in oklab, var(--co) 38%, transparent); transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
+.tx-outcome-select.is-sm .tx-outcome.is-choice { padding: .16rem .6rem; font-size: .74rem; }
+.tx-outcome.is-choice:hover:not(:disabled) { background: color-mix(in oklab, var(--co-bg) 60%, transparent); }
+/* Checked: solid tinted fill + a check glyph, so the state never relies on color alone. */
+.tx-outcome.is-choice[aria-checked="true"] { background: var(--co-bg); border-color: var(--co); }
+.tx-outcome.is-choice[aria-checked="true"]::before { content: "✓"; font-size: .9em; }
+.tx-outcome.is-choice.is-unset { --co: var(--quiet); --co-bg: var(--raised); }
+.tx-outcome.is-choice:disabled { opacity: .45; cursor: not-allowed; }
+.tx-outcome-hint { font-size: .72rem; color: var(--quiet); margin-inline-start: .2rem; }
+@media (forced-colors: active) {
+  .tx-outcome { border-color: CanvasText; }
+  .tx-outcome.is-choice[aria-checked="true"] { outline: 2px solid Highlight; }
+}

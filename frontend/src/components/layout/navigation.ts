@@ -1,15 +1,16 @@
 import {
-  Activity, BookOpenText, ChartNoAxesCombined, ChartPie,
+  Activity, BookOpenText, Radar, ChartNoAxesCombined, ChartPie,
   History, Layers3, ListOrdered, Settings2, SquarePen,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-export type PageID = 'statistics' | 'entry' | 'journal' | 'analytics' | 'history' |
+export type PageID = 'statistics' | 'agent' | 'entry' | 'journal' | 'analytics' | 'history' |
   'stocks-overview' | 'stocks-holdings' | 'stocks-performance' | 'stocks-activities' | 'settings';
 
 type NavigationItem = { id: PageID; label: string; icon: LucideIcon };
 export const intradayPages: readonly NavigationItem[] = [
   { id: 'statistics', label: '统计总览', icon: ChartNoAxesCombined },
+  { id: 'agent', label: '盘面 Agent', icon: Radar },
   { id: 'entry', label: '交易录入', icon: SquarePen },
   { id: 'journal', label: '复盘日志', icon: BookOpenText },
   { id: 'analytics', label: '深度分析', icon: Activity },

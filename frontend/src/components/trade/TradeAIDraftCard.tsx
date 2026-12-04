@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Loader2, Sparkles, X } from 'lucide-react';
 import type { TradeAIDraft, TradeReviewPatch } from '../../contracts/types';
 import { AINumberText } from './AINumberText';
 import { ADHERENCE_TEXT, GRADE_TEXT, entryOrderLabel, openTypeLabel, refAlignedLabel, signalLabel } from './labels';
+import { closeOutcomeText, isCloseOutcome } from './closeOutcome';
 import { buildDraftPatch, draftRows, reviewErrorText } from './review';
 import type { DraftAction, DraftRow, ReviewKey, ReviewSource } from './review';
 import './trade.css';
@@ -17,6 +18,7 @@ function scalarText(key: ReviewKey, value: string | number) {
     case 'entry_order_type': return entryOrderLabel(String(value));
     case 'open_type': return openTypeLabel(String(value));
     case 'ref_aligned': return refAlignedLabel(Number(value));
+    case 'close_outcome': return isCloseOutcome(value) ? closeOutcomeText(value) : String(value);
     default: return String(value) || '—';
   }
 }
