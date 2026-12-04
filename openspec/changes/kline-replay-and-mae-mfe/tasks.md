@@ -13,5 +13,5 @@
 - [x] 3.2 在复盘日志 `DayView`（支持多品种/多笔点击聚焦联动与回填后实时刷新指标）以及单笔详情 `TradeDrawer` / `TradeDetailPanel` 集成 K 线回放，构建更新内嵌前端产物
 
 ## 4. Full-Stack E2E, Independent HardReview & Live 8791 Rollout
-- [ ] 4.1 新增 `frontend/e2e/kline-replay-maemfe.spec.ts` 全栈 E2E（覆盖公开拉取、CSV 导入防覆盖、图表回放、`MAE/MFE` 自动回填、隐私脱敏与备份包不含 `klines.db`），跑通 `./scripts/verify.sh` 与 `./scripts/verify-e2e.sh`，完成 `HardReview · GPT-6 Astra` 独立审查并闭环全部 P0/P1
-- [ ] 4.2 核验 GitHub `v0.1.2` 签名产物发布成功，热更新 `127.0.0.1:8791` 服务（保留 191 笔交易与全部本地个人数据），实测拉取真实行情回放截图并同步代码至 GitHub `main`
+- [x] 4.1 新增 `frontend/e2e/kline-replay-maemfe.spec.ts` 全栈 E2E（覆盖公开拉取、CSV 导入防覆盖、图表回放、`MAE/MFE` 自动回填、隐私脱敏与备份包不含 `klines.db`），跑通 `./scripts/verify.sh` 与 `./scripts/verify-e2e.sh`，完成 `HardReview · GPT-6 Astra` 独立审查并闭环全部 P0/P1
+- [x] 4.2 核验 GitHub `v0.1.2` 签名产物发布成功，热更新 `127.0.0.1:8791` 服务（保留 191 笔交易与全部本地个人数据），实测拉取真实行情回放截图并同步代码至 GitHub `main`

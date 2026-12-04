@@ -173,30 +173,71 @@ func (p *yahoo) Fetch(ctx context.Context, symbol string, interval c.KlineInterv
 		return 0
 	})
 	if interval == "4h" {
-		bars = aggregate4h(bars)
+		bars = aggregate4h(bars, symbol)
 	}
 	return bars, nil
 }
 
-func aggregate4h(bars []c.KlineBar) []c.KlineBar {
-	out := []c.KlineBar{}
+func isClosedYahooHour(hourStart int64, providerSym string) bool {
+	up := strings.ToUpper(providerSym)
+	if strings.HasSuffix(up, "-USD") {
+		return false
+	}
+	futures := strings.HasSuffix(up, "=F")
+	// An hourly slot [hourStart, hourStart+3600) is closed only if every minute inside it is closed.
+	for m := int64(0); m < 3600; m += 900 {
+		if !isClosedMarketBucket(hourStart+m, futures) {
+			return false
+		}
+	}
+	return true
+}
+
+// aggregate4h emits a 4h bucket only when every active constituent 1h slot inside
+// [bucket, bucket+14400) is present, preventing partial hourly data from masquerading as complete 4h bars.
+func aggregate4h(bars []c.KlineBar, providerSym string) []c.KlineBar {
+	type group struct {
+		bucket int64
+		items  []c.KlineBar
+	}
+	groups := []group{}
 	for _, b := range bars {
-		bucket := b.OpenTime - b.OpenTime%14400
-		if len(out) == 0 || out[len(out)-1].OpenTime != bucket {
-			b.OpenTime = bucket
-			out = append(out, b)
+		bucket := floorBucket(b.OpenTime, 14400)
+		if len(groups) == 0 || groups[len(groups)-1].bucket != bucket {
+			groups = append(groups, group{bucket: bucket, items: []c.KlineBar{b}})
+		} else {
+			groups[len(groups)-1].items = append(groups[len(groups)-1].items, b)
+		}
+	}
+	out := make([]c.KlineBar, 0, len(groups))
+	for _, g := range groups {
+		present := make(map[int64]bool, len(g.items))
+		for _, item := range g.items {
+			present[floorBucket(item.OpenTime, 3600)] = true
+		}
+		complete := true
+		for h := g.bucket; h < g.bucket+14400; h += 3600 {
+			if !present[h] && !isClosedYahooHour(h, providerSym) {
+				complete = false
+				break
+			}
+		}
+		if !complete {
 			continue
 		}
-		previous := &out[len(out)-1]
-		previous.High = dec(decimal.Max(previous.High.Decimal, b.High.Decimal))
-		previous.Low = dec(decimal.Min(previous.Low.Decimal, b.Low.Decimal))
-		previous.Close = b.Close
-		// A missing component makes the aggregate volume unknown, not zero.
-		if previous.Volume != nil && b.Volume != nil {
-			previous.Volume = decPtr(previous.Volume.Add(b.Volume.Decimal))
-		} else {
-			previous.Volume = nil
+		agg := g.items[0]
+		agg.OpenTime = g.bucket
+		for _, b := range g.items[1:] {
+			agg.High = dec(decimal.Max(agg.High.Decimal, b.High.Decimal))
+			agg.Low = dec(decimal.Min(agg.Low.Decimal, b.Low.Decimal))
+			agg.Close = b.Close
+			if agg.Volume != nil && b.Volume != nil {
+				agg.Volume = decPtr(agg.Volume.Add(b.Volume.Decimal))
+			} else {
+				agg.Volume = nil
+			}
 		}
+		out = append(out, agg)
 	}
 	return out
 }

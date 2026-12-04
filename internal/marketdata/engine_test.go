@@ -398,6 +398,43 @@ func TestBackfillCoverageCompletenessAnd4hFallback(t *testing.T) {
 	if err != nil || fourhOut.Updated != 1 || *fourhOut.Items[0].IntervalUsed != "4h" || fourhOut.Items[0].MFEPrice.String() != "230" {
 		t.Fatalf("expected 4h backfill, got %+v %v", fourhOut, err)
 	}
+
+	// R2 P1-1: 12-minute hold missing a single active minute (14:06) must NOT pass 1m completeness or beat complete 5m!
+	if _, err := e.ledger.Exec(`INSERT INTO trades(id,workbook_id,symbol,trading_day,opened_at,closed_at,weekday,direction,total_qty,avg_entry_price,avg_exit_price,initial_stop_price,multiplier_snapshot,net_pnl) VALUES
+		('gap-12m','wb_default_live','GC','2026-06-01','2026-06-01T14:00:00Z','2026-06-01T14:12:00Z',1,'LONG','1','2000','2005','1995','100','500'),
+		('halfhour-eq','wb_default_live','AAPL','2026-06-01','2026-06-01T13:35:00Z','2026-06-01T14:00:00Z',1,'LONG','10','190','192','188','1','20')`); err != nil {
+		t.Fatal(err)
+	}
+	var gappy1m strings.Builder
+	gappy1m.WriteString("time,open,high,low,close\n")
+	for m := 0; m < 12; m++ {
+		if m == 6 {
+			continue // Missing active 14:06 minute!
+		}
+		fmt.Fprintf(&gappy1m, "2026-06-01T14:%02d:00Z,2000,2004,1998,2002\n", m)
+	}
+	mustImport(t, e, "GC", "1m", gappy1m.String())
+	gappySkip, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("gap-12m")})
+	if err != nil || gappySkip.Updated != 0 || !strings.Contains(gappySkip.Items[0].SkipReason, "覆盖不完整") {
+		t.Fatalf("expected 11/12 gappy 1m to skip, got %+v %v", gappySkip, err)
+	}
+	mustImport(t, e, "GC", "5m", "time,open,high,low,close\n2026-06-01T14:00:00Z,2000,2006,1997,2003\n2026-06-01T14:05:00Z,2003,2012,1994,2008\n2026-06-01T14:10:00Z,2008,2010,2001,2005\n")
+	gappyFallback, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("gap-12m")})
+	if err != nil || gappyFallback.Updated != 1 || *gappyFallback.Items[0].IntervalUsed != "5m" || gappyFallback.Items[0].MAEPrice.String() != "1994" || gappyFallback.Items[0].MFEPrice.String() != "2012" {
+		t.Fatalf("expected gappy 1m to fall back to complete 5m, got %+v %v", gappyFallback, err)
+	}
+
+	// R2 P1-2: aggregate4h must reject incomplete Yahoo hourly constituents (e.g. single 13:00 bar in 12:00..16:00 UTC).
+	if agg := aggregate4h([]c.KlineBar{bar(time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC).Unix(), "100", "110", "95", "105")}, "MES=F"); len(agg) != 0 {
+		t.Fatalf("expected incomplete 4h bucket to be dropped, got %+v", agg)
+	}
+
+	// R2 P2-3: non-UTC-aligned CSV 1h bar (13:30..14:30 UTC = 09:30..10:30 ET) validly covers 13:35..14:00 UTC trade.
+	mustImport(t, e, "AAPL", "1h", "time,open,high,low,close\n2026-06-01T13:30:00Z,190,196,187.5,193\n")
+	halfHourOut, err := e.Backfill(ctx, c.ExcursionBackfillRequest{TradeID: ptr("halfhour-eq")})
+	if err != nil || halfHourOut.Updated != 1 || *halfHourOut.Items[0].IntervalUsed != "1h" || halfHourOut.Items[0].MAEPrice.String() != "187.5" || halfHourOut.Items[0].MFEPrice.String() != "196" {
+		t.Fatalf("expected non-UTC-aligned 1h bar to cover trade, got %+v %v", halfHourOut, err)
+	}
 }
 
 func TestBackfillRollbackAndSelectionLimits(t *testing.T) {

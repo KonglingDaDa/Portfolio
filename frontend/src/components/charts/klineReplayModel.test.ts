@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KlineBar, TradeDetail, TradeExecution } from '../../contracts/types';
 import {
-  alignToBucket, backfillSummary, buildMarkers, buildPriceLines, candleData, changePct, chartPriceFormatter, csvProblem,
+  alignToBucket, backfillSummary, buildMarkers, buildPriceLines, candleData, changePct, chartPriceFormatter, createReadGuard, csvProblem,
   defaultInterval, emaData, focusRange, legendFor, MASK, priceText, replayQuery, rLabel, snapToBar, tradeSymbols, tradesForSymbol,
   volumeData,
 } from './klineReplayModel';
@@ -147,5 +147,22 @@ describe('backfill and CSV helpers', () => {
     expect(csvProblem('  ')).toMatch(/请粘贴/);
     expect(csvProblem('time,open,high,low,close')).toMatch(/至少/);
     expect(csvProblem('time,open,high,low,close\n2026-12-03 09:30,1,2,0.5,1.5')).toBeNull();
+  });
+
+  it('invalidates in-flight CSV file reads across close/reopen, Zen toggle, or newer picks', async () => {
+    const guard = createReadGuard();
+    let release!: (v: string) => void;
+    const delayed = new Promise<string>((r) => { release = r; });
+    const token = guard.next();
+    guard.invalidate();
+    expect(guard.isCurrent(token)).toBe(false);
+    let state = '';
+    void delayed.then((text) => { if (guard.isCurrent(token)) state = text; });
+    release('OLD_PRIVATE_CSV_5500.25');
+    await delayed;
+    expect(state).toBe('');
+
+    const freshToken = guard.next();
+    expect(guard.isCurrent(freshToken)).toBe(true);
   });
 });

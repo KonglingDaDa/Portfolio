@@ -128,7 +128,8 @@ export function snapToBar(unix: number, interval: KlineInterval, barTimes: reado
 export function buildMarkers(trades: readonly TradeDetail[], interval: KlineInterval, barTimes: readonly number[], focusId: string | null = null): ReplayMarker[] {
   const out: ReplayMarker[] = [];
   for (const trade of trades) {
-    const emphasis: MarkerEmphasis = focusId === null ? 'normal' : trade.id === focusId ? 'focus' : 'dim';
+    let emphasis: MarkerEmphasis = 'normal';
+    if (focusId !== null) emphasis = trade.id === focusId ? 'focus' : 'dim';
     for (const mark of rawMarks(trade)) {
       const time = snapToBar(mark.unix, interval, barTimes);
       if (time === null) continue;
@@ -151,7 +152,10 @@ export function rLabel(value: Decimal | null | undefined, negate = false): strin
   if (!d) return null;
   const v = negate ? { v: -abs(d).v, s: d.s } : d;
   const s = sign(round(v, 2));
-  return `${s < 0 ? MINUS : s > 0 ? '+' : ''}${toFixed(abs(v), 2)}R`;
+  let prefix = '';
+  if (s < 0) prefix = MINUS;
+  else if (s > 0) prefix = '+';
+  return `${prefix}${toFixed(abs(v), 2)}R`;
 }
 
 /** Decimal places to print for a series (from the bar strings), between 2 and 6. */
@@ -187,7 +191,10 @@ export function changePct(from: Decimal | null | undefined, to: Decimal | null |
   if (!ratio) return null;
   const pct = round({ v: ratio.v * 100n, s: ratio.s }, 2);
   const s = sign(pct);
-  return `${s < 0 ? MINUS : s > 0 ? '+' : ''}${toFixed(abs(pct), 2)}%`;
+  let prefix = '';
+  if (s < 0) prefix = MINUS;
+  else if (s > 0) prefix = '+';
+  return `${prefix}${toFixed(abs(pct), 2)}%`;
 }
 
 /** Volume with k / M suffixes (volume is not a price and stays visible). */
@@ -393,4 +400,14 @@ export function csvProblem(text: string): string | null {
   const lines = trimmed.split(/\r?\n/);
   if (lines.length < 2) return 'CSV 至少需要表头和一行数据。';
   return null;
+}
+
+/** Monotonic generation token cancelling in-flight file reads across close, Zen toggle, or manual edits. */
+export function createReadGuard() {
+  let gen = 0;
+  return {
+    next: () => ++gen,
+    invalidate: () => { gen += 1; },
+    isCurrent: (token: number) => token === gen,
+  };
 }

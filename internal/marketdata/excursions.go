@@ -138,44 +138,42 @@ func isClosedMarketBucket(ts int64, futures bool) bool {
 	return mins < 9*60+30 || mins >= 16*60
 }
 
-// coversHoldWindow ensures stray partial bars never masquerade as complete coverage
-// or preempt a complete coarser interval.
+// coversHoldWindow verifies exact span continuity over [from.Unix(), endCeil)
+// using actual bar intervals [OpenTime, OpenTime+step), without assuming UTC epoch
+// alignment and with zero tolerance for missing active-session bars.
 func coversHoldWindow(bars []c.KlineBar, interval c.KlineInterval, from, to time.Time, futures bool) bool {
 	if len(bars) == 0 || !to.After(from) {
 		return false
 	}
+	startSec := from.Unix()
 	endCeil := ceilUnix(to)
-	if interval == "1d" {
-		if bars[0].OpenTime > from.Unix() || bars[len(bars)-1].OpenTime+86400 < endCeil {
-			return false
-		}
-		for k := 0; k+1 < len(bars); k++ {
-			if bars[k+1].OpenTime-bars[k].OpenTime > 4*86400 {
-				return false
-			}
-		}
-		return true
-	}
 	step := intervals[interval]
-	firstBucket := floorBucket(from.Unix(), step)
-	lastBucket := floorBucket(endCeil-1, step)
-	if bars[0].OpenTime > firstBucket || bars[len(bars)-1].OpenTime < lastBucket {
+	if bars[0].OpenTime > startSec || bars[0].OpenTime+step <= startSec {
 		return false
 	}
-	missingActive := 0
+	last := bars[len(bars)-1]
+	if last.OpenTime >= endCeil || last.OpenTime+step < endCeil {
+		return false
+	}
 	for k := 0; k+1 < len(bars); k++ {
-		gap := bars[k+1].OpenTime - bars[k].OpenTime
-		if gap <= step {
+		prevEnd := bars[k].OpenTime + step
+		nextStart := bars[k+1].OpenTime
+		if nextStart <= prevEnd {
 			continue
 		}
-		consec := 0
-		for ts := bars[k].OpenTime + step; ts < bars[k+1].OpenTime; ts += step {
-			if isClosedMarketBucket(ts, futures) {
-				continue
+		if interval == "1d" {
+			// Check at 12:00 ET across uncovered calendar days; any uncovered weekday rejects daily coverage.
+			probe := time.Unix(prevEnd, 0).In(nySessionLoc)
+			dayCursor := time.Date(probe.Year(), probe.Month(), probe.Day(), 12, 0, 0, 0, nySessionLoc)
+			for ; dayCursor.Unix() < nextStart; dayCursor = dayCursor.AddDate(0, 0, 1) {
+				if dayCursor.Unix() >= prevEnd && dayCursor.Weekday() != time.Saturday && dayCursor.Weekday() != time.Sunday {
+					return false
+				}
 			}
-			missingActive++
-			consec++
-			if interval != "1m" || consec > 1 || missingActive*10 > len(bars) {
+			continue
+		}
+		for ts := prevEnd; ts < nextStart; ts += 60 {
+			if !isClosedMarketBucket(ts, futures) {
 				return false
 			}
 		}

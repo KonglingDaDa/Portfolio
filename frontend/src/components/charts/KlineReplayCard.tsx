@@ -7,7 +7,7 @@ import type { ExcursionBackfillRequest, ExcursionBackfillResult, KlineInterval, 
 import { errorText } from '../../features/statistics/shared/hooks';
 import { Modal } from '../../features/stocks/ui';
 import {
-  CSV_TIME_ZONES, KLINE_INTERVALS, backfillSummary, buildMarkers, buildPriceLines, candleData, csvProblem, defaultInterval, emaData,
+  CSV_TIME_ZONES, KLINE_INTERVALS, backfillSummary, buildMarkers, buildPriceLines, candleData, createReadGuard, csvProblem, defaultInterval, emaData,
   focusRange, legendFor, pricePrecision, replayQuery, replayWindow, tradeSymbols, tradesForSymbol, volumeData,
 } from './klineReplayModel';
 import type { OverlayLine, ReplayScope } from './klineReplayModel';
@@ -306,10 +306,12 @@ function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: C
   openRef.current = open;
   const zenRef = useRef(zen);
   zenRef.current = zen;
+  const readGuard = useRef(createReadGuard());
 
-  // Never retain unsent plaintext OHLC drafts across close or privacy-mode transitions.
+  // Never retain unsent plaintext OHLC drafts or allow stale file-read promises across close or Zen transitions.
   useEffect(() => {
     if (!open || zen) {
+      readGuard.current.invalidate();
       setCsv(''); setFilename(''); setError(null); setOver(false);
       return;
     }
@@ -317,14 +319,15 @@ function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: C
   }, [open, zen, symbol, interval]);
 
   async function readFile(picked: File | undefined) {
-    if (!picked || zenRef.current) return;
+    if (!picked || zenRef.current || !openRef.current) return;
+    const token = readGuard.current.next();
     setError(null);
     try {
       const text = await picked.text();
-      if (!openRef.current || zenRef.current) return;
+      if (!readGuard.current.isCurrent(token) || !openRef.current || zenRef.current) return;
       setCsv(text); setFilename(picked.name);
     } catch (e) {
-      if (openRef.current && !zenRef.current) setError(`读取文件失败：${errorText(e)}`);
+      if (readGuard.current.isCurrent(token) && openRef.current && !zenRef.current) setError(`读取文件失败：${errorText(e)}`);
     }
   }
   function onDrop(event: DragEvent<HTMLElement>) {
@@ -338,6 +341,7 @@ function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: C
     if (problem) { setError(problem); return; }
     setBusy(true); setError(null);
     try {
+      readGuard.current.invalidate();
       const result = await api.importKlinesCSV({
         symbol: target.trim(), interval: bucket, csv, date_time_zone: zone,
         overwrite_csv: overwrite,
@@ -375,7 +379,7 @@ function CsvImportDialog({ open, zen, symbol, interval, onClose, onImported }: C
           <FileUp size={18} aria-hidden="true" />{filename ? `已载入 ${filename}` : '拖入 CSV 文件，或点击选择；也可以直接粘贴到下方文本框'}
         </button>
         <input ref={file} type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
-        <textarea className="kr-csv" value={csv} onChange={(event) => { setCsv(event.target.value); setFilename(''); }} spellCheck={false}
+        <textarea className="kr-csv" value={csv} onChange={(event) => { readGuard.current.invalidate(); setCsv(event.target.value); setFilename(''); }} spellCheck={false}
           placeholder={'time,open,high,low,close,volume\n2026-12-03 09:30,6012.25,6014.00,6011.50,6013.75,1820'} aria-label="CSV 文本" data-testid="kline-csv-textarea" />
         <label className="kr-check"><input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />覆盖已导入的同时间戳 CSV K 线</label>
         {error && <div className="kr-notice is-error" role="alert"><span>{error}</span></div>}
