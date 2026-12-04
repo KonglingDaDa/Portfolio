@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { BookOpenText, BrainCircuit, FileUp, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BookOpenText, BrainCircuit, FileText, FileUp, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { InfoTip } from '../../components/ui/InfoTip';
 import { api } from '../../contracts/api';
 import type { MemoryEntry, MemoryEntryInput, MemoryKind, MemorySearchResponse, MemoryStatus } from '../../contracts/types';
 import { errorText } from '../stocks/lib/format';
 import { useLoader } from '../stocks/lib/hooks';
 import { Empty, Notice, Segmented, Skeleton } from '../stocks/ui';
+import { DOCX_MAX_BYTES, docxProblem, docxTitle } from './memoryImport';
 import '../stocks/ai/aiAudit.css';
 
 const kindLabel: Record<MemoryKind, string> = { BOOK_NOTE: '原书笔记', EPISODE: '情景复盘', HABIT_TREND: '习惯画像', MACRO_EVENT: '宏观事件' };
@@ -50,6 +51,7 @@ export function MemoryKnowledgePanel() {
   return <>
     <StatusCard revision={revision} />
     <SearchCard />
+    <DocxImportCard onImported={bump} />
     <ImportCard onImported={bump} />
     <EntriesCard revision={revision} onChanged={bump} />
   </>;
@@ -178,6 +180,63 @@ function EntryMeta({ entry }: { entry: MemoryEntry }) {
       {entry.tags.slice(0, 6).map((t) => <span key={t} className="pf-badge">{t}</span>)}
       {entry.embedding_model && <span title={`${entry.embedding_dims} 维`}>向量 · {entry.embedding_model}</span>}
     </div>
+  );
+}
+
+type ImportMessage = { tone: 'ok' | 'error' | 'warn'; text: string };
+
+/** Streaming text-only .docx import: embedded images are skipped, headings and tables become idempotent chunks. */
+function DocxImportCard({ onImported }: { onImported: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<ImportMessage | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState('');
+  const [tags, setTags] = useState('');
+
+  function pick(next: File | undefined) {
+    setMessage(null);
+    if (!next) return;
+    const problem = docxProblem(next);
+    if (problem) { setFile(null); setMessage({ tone: 'error', text: problem }); return; }
+    setFile(next);
+    setTitle(docxTitle(next.name));
+  }
+
+  async function importDocx(event: FormEvent) {
+    event.preventDefault();
+    if (!file) return;
+    setBusy(true); setMessage(null);
+    try {
+      const r = await api.importMemoryDocx(file, { title: title.trim(), tags: splitTags(tags) });
+      setMessage({ tone: r.imported > 0 ? 'ok' : 'warn', text: `《${title.trim() || docxTitle(file.name)}》已导入 ${r.imported} 个章节切片${r.skipped ? `，跳过 ${r.skipped} 个（重复或为空）` : ''}。` });
+      if (r.imported > 0) { setFile(null); setTitle(''); onImported(); }
+    } catch (e) {
+      setMessage({ tone: 'error', text: `导入失败：${errorText(e)}` });
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <article className="pf-card">
+      <div className="pf-card-head"><div><h2 className="st-heading"><FileText size={16} aria-hidden="true" />导入 .docx 文档 / 读书笔记</h2>
+        <p>自动跳过文档内插图，只提取章节标题、正文与表格切片入库，备份包不会变大。按内容去重，重复导入只会跳过。单个文件上限 {DOCX_MAX_BYTES / 1024 / 1024} MB。</p></div></div>
+      <form className="st-docx-form" onSubmit={importDocx}>
+        <label className="pf-field">选择文件
+          <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" data-testid="import-docx-input" disabled={busy}
+            onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+          {file && <small className="st-file-meta">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</small>}
+        </label>
+        <label className="pf-field">文档标题
+          <input value={title} maxLength={512} placeholder="选择文件后自动填入文件名" onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className="pf-field"><span>标签 <small>逗号分隔，可选</small></span>
+          <input value={tags} placeholder="读书笔记, 交易规则" onChange={(e) => setTags(e.target.value)} />
+        </label>
+        <button type="submit" className="pf-btn pf-btn--primary" data-testid="import-docx-submit" disabled={busy || !file || !title.trim()}>
+          {busy ? <Loader2 size={14} className="ai-spin" aria-hidden="true" /> : <FileUp size={14} aria-hidden="true" />}{busy ? '上传并切片中…' : '导入文档'}
+        </button>
+        {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      </form>
+    </article>
   );
 }
 

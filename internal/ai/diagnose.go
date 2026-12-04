@@ -51,6 +51,10 @@ var errEmptyDay = errors.New("No trades or saved review for this day")
 var errDayTooLarge = errors.New("This day exceeds the AI diagnosis size limit")
 
 func (s service) diagnosisInput(ctx context.Context, in c.DiagnoseDayRequest) ([]byte, map[string]bool, error) {
+	return s.diagnosisEvidence(ctx, in, false)
+}
+
+func (s service) diagnosisEvidence(ctx context.Context, in c.DiagnoseDayRequest, allowEmpty bool) ([]byte, map[string]bool, error) {
 	var exists bool
 	var count int
 	var trades, rules, review string
@@ -81,7 +85,7 @@ func (s service) diagnosisInput(ctx context.Context, in c.DiagnoseDayRequest) ([
 	if len(items) > 256 {
 		return nil, nil, errDayTooLarge
 	}
-	if len(items) == 0 && review == "null" {
+	if !allowEmpty && len(items) == 0 && review == "null" {
 		return nil, nil, errEmptyDay
 	}
 	var validated c.RedLines
@@ -302,6 +306,10 @@ func (s service) runDayDiagnosis(jobCtx context.Context, in c.DiagnoseDayRequest
 		if err != nil {
 			return out, err
 		}
+	}
+	prompt, err = s.playbookPrompt(jobCtx, prompt)
+	if err != nil {
+		return out, err
 	}
 	observeStream(jobCtx, c.AIStreamKindTool, fmt.Sprintf("连接 %s 流式推理中…\n", p.Model))
 	checked, zen, err := s.completeDayNarrative(jobCtx, p, prompt, input, zen, section)

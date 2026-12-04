@@ -15,6 +15,7 @@ import { AttachmentGalleryEditor, attachmentItems, draftsOf, inputsOf, mergeDraf
 import type { GalleryDraft, GalleryItem } from './JournalGallery';
 import { ADHERENCE_META, COMMON_MISTAKES, describeError, GRADES, isAbort, MARKET_CYCLES } from './labels';
 import { pastedImages } from './paste';
+import { mergeTagOptions, usePlaybookTags } from './playbookTags';
 import { ExecutionsTable, ScaleInWarning, TradeMetricsGrid } from './TradeMetrics';
 import { tradeToInput } from './tradeMath';
 import { CloseButton, DirectionPill, GradeSeal, Modal, Notice, StylePill } from './ui';
@@ -66,6 +67,7 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [customTag, setCustomTag] = useState('');
   const lifetime = useEditorLifetime();
+  const playbook = usePlaybookTags();
   // New review-time screenshots default to REVIEW; the very first image is usually the entry chart.
   const uploads = useGalleryUploads(
     (added) => setDraft((current) => current ? { ...current, attachments: mergeDrafts(current.attachments, added) } : current),
@@ -114,7 +116,11 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
     }
   }
 
-  const tags = draft ? Array.from(new Set([...COMMON_MISTAKES, ...draft.mistake_tags])) : [];
+  const tags = draft ? mergeTagOptions(COMMON_MISTAKES, playbook.mistakes, draft.mistake_tags) : [];
+  const setupList = draft ? draft.setup_text.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean) : [];
+  const toggleSetup = (tag: string) => patch({
+    setup_text: (setupList.includes(tag) ? setupList.filter((entry) => entry !== tag) : [...setupList, tag]).join(', '),
+  });
   const openShot = (index: number) => {
     if (!trade || !draft) return;
     onGallery(attachmentItems(draft.attachments, (i) => `${trade.symbol} · ${trade.trading_day} ${etClock(trade.opened_at)} · 第 ${i + 1} 张`), index);
@@ -173,6 +179,11 @@ export function TradeDrawer({ tradeId, zen, onClose, onSaved, onOpenDay, onZoom,
               <input value={draft.setup_text} onChange={(event) => patch({ setup_text: event.target.value })} placeholder="Second Entry, Wedge Bottom" />
             </label>
           </div>
+          {playbook.setups.length > 0 && <div className="jr-tag-grid" role="group" aria-label="我的交易系统 · 战法标签">
+            <span className="jr-field-label">我的战法</span>
+            {playbook.setups.map((tag) => <button key={tag} type="button" className={`jr-tag-check jr-tag-setup${setupList.includes(tag) ? ' is-on' : ''}`}
+              aria-pressed={setupList.includes(tag)} onClick={() => toggleSetup(tag)}>{tag}</button>)}
+          </div>}
           <ReviewMetaFields value={draft.meta} onChange={(meta) => patch({ meta })} />
           <fieldset className="jr-fieldset">
             <legend>错误标签</legend>

@@ -3,7 +3,9 @@ import type { ClipboardEvent, FormEvent } from 'react';
 import { InfoTip } from '../../components/ui/InfoTip';
 import { BookOpen, ImagePlus, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
-import type { PatternCard, PatternCardInput } from '../../contracts/types';
+import type { Attachment, PatternCard, PatternCardInput } from '../../contracts/types';
+import { useAppShell } from '../../components/layout/AppShellContext';
+import { IMAGE_ACCEPT, isAllowedImage, pastedImage } from '../journal/paste';
 import { errorText } from '../stocks/lib/format';
 import { useLoader } from '../stocks/lib/hooks';
 import { Empty, Modal, Notice, Skeleton } from '../stocks/ui';
@@ -29,7 +31,7 @@ export function PatternCardsPanel() {
       <div className="pf-card-head">
         <div><h2 className="st-heading">标准形态 / 原书战法卡片库<InfoTip content="复盘日志「复盘结论」引用这些卡片；区分原书明确观点与个人推论，附章节与双页码方便回查。" label="标准形态 / 原书战法卡片库说明" /></h2></div>
         <span className="pf-inline">
-          <button type="button" className="ai-trigger" onClick={() => setExtracting(true)}><Sparkles size={14} aria-hidden="true" />从读书笔记一键拆卡</button>
+          <button type="button" className="ai-trigger" title="支持读书笔记或图卡截图一键拆卡" onClick={() => setExtracting(true)}><Sparkles size={14} aria-hidden="true" />从读书笔记一键拆卡</button>
           <button type="button" className="pf-btn pf-btn--primary" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />新建卡片</button>
         </span>
       </div>
@@ -74,7 +76,7 @@ export function PatternCardsPanel() {
       <CardDialog key={editing === null ? 'closed' : editing === 'new' ? 'new' : editing.id} target={editing} categories={categories}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />
       <DeleteCard card={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); list.reload(); }} />
-      <ExtractDialog key={extracting ? 'open' : 'closed'} open={extracting} categories={categories} onClose={() => setExtracting(false)} onSaved={list.reload} />
+      <ExtractDialog key={extracting ? 'extract-open' : 'extract-closed'} open={extracting} categories={categories} onClose={() => setExtracting(false)} onSaved={list.reload} />
     </article>
   );
 }
@@ -94,17 +96,35 @@ function ExtractDialog({ open, categories, onClose, onSaved }: { open: boolean; 
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState<'extract' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [image, setImage] = useState<Attachment | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const zen = useAppShell().prefs.zen_mode;
+  const imageBlocked = zen && image !== null;
   const selected = drafts.filter((d) => d.selected && !d.saved);
+
+  async function attach(file: File | null | undefined) {
+    if (!file) return;
+    if (!isAllowedImage(file)) { setImageError('仅支持 PNG / JPEG / WebP 图片。'); return; }
+    setUploading(true); setImageError(null);
+    try { setImage(await api.uploadAttachment(file)); } catch (e) { setImageError(`图片上传失败：${errorText(e)}`); } finally { setUploading(false); }
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLFormElement>) {
+    const file = pastedImage(event);
+    if (file) { event.preventDefault(); void attach(file); }
+  }
   const savedCount = drafts.filter((d) => d.saved).length;
 
   async function extract(event: FormEvent) {
     event.preventDefault();
+    if (imageBlocked) return;
     setBusy('extract'); setError(null); setWarnings([]);
     try {
-      const r = await api.extractPatternCard({ text: text.trim(), ...(bookName.trim() ? { book_name: bookName.trim() } : {}), ...(chapterRef.trim() ? { chapter_ref: chapterRef.trim() } : {}) });
-      setDrafts(r.cards.map((card) => ({ card: { ...card, attachment_id: null, book_name: card.book_name || bookName.trim(), chapter_ref: card.chapter_ref || chapterRef.trim() }, selected: true, saved: false, error: null })));
+      const r = await api.extractPatternCard({ text: text.trim(), ...(image ? { attachment_id: image.id } : {}), ...(bookName.trim() ? { book_name: bookName.trim() } : {}), ...(chapterRef.trim() ? { chapter_ref: chapterRef.trim() } : {}) });
+      setDrafts(r.cards.map((card) => ({ card: { ...card, attachment_id: card.attachment_id ?? image?.id ?? null, book_name: card.book_name || bookName.trim(), chapter_ref: card.chapter_ref || chapterRef.trim() }, selected: true, saved: false, error: null })));
       setWarnings(r.warnings);
-      if (r.cards.length === 0) setError('模型没有从这段笔记中拆出可用的形态卡，试着补充上下文或按章节分段粘贴。');
+      if (r.cards.length === 0) setError(image ? '模型没有从这张图卡中拆出可用的形态卡，可补充几句文字批注后重试。' : '模型没有从这段笔记中拆出可用的形态卡，试着补充上下文或按章节分段粘贴。');
     } catch (e) {
       setError(errorText(e));
     } finally { setBusy(null); }
@@ -134,8 +154,8 @@ function ExtractDialog({ open, categories, onClose, onSaved }: { open: boolean; 
   const toggle = (i: number, value: boolean) => setDrafts((list) => list.map((d, j) => (j === i ? { ...d, selected: value } : d)));
 
   return (
-    <Modal open={open} size="lg" title="从读书笔记一键拆卡" subtitle="粘贴一段中英文价格行为学笔记，AI 拆成结构化卡片；逐张核对后再入库。" onClose={onClose}>
-      <form className="pf-form" onSubmit={extract}>
+    <Modal open={open} size="lg" title="从读书笔记 / 图卡截图一键拆卡" subtitle="粘贴一段价格行为学笔记，或 Ctrl/⌘ + V 粘贴一张 K 线批注图卡，AI 拆成结构化卡片；逐张核对后再入库。" onClose={onClose}>
+      <form className="pf-form" onSubmit={extract} onPaste={onPaste}>
         <div className="pf-form-grid">
           <label className="pf-field"><span>原书名 <small>可选，帮助准确引用</small></span>
             <input value={bookName} placeholder="Trading Price Action Reversals" onChange={(e) => setBookName(e.target.value)} />
@@ -143,14 +163,29 @@ function ExtractDialog({ open, categories, onClose, onSaved }: { open: boolean; 
           <label className="pf-field"><span>章节 <small>可选</small></span>
             <input value={chapterRef} placeholder="Chapter 5" onChange={(e) => setChapterRef(e.target.value)} />
           </label>
-          <label className="pf-field pf-field--wide">读书笔记
-            <textarea rows={7} required maxLength={20000} value={text} onChange={(e) => setText(e.target.value)}
+          <div className="st-image-drop st-vision pf-field--wide">
+            <span className="pf-section-title"><ImagePlus size={14} aria-hidden="true" />图卡截图 <small className="pf-muted">可选 · 拆出的卡片自动挂载这张原图</small></span>
+            {image && <div className="st-vision-preview"><img src={attachmentURL(image.id)} alt="待识图的图卡截图" /></div>}
+            <div className="pf-actions">
+              <label className="pf-btn pf-btn--sm">
+                {uploading ? '上传中…' : image ? '更换图片' : '选择图片'}
+                <input type="file" accept={IMAGE_ACCEPT} hidden disabled={uploading} data-testid="extract-card-image-input" onChange={(e) => { void attach(e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              {image && <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setImage(null)}><X size={13} aria-hidden="true" />移除图片</button>}
+              <span className="pf-muted">或在此对话框内直接粘贴截图（PNG / JPEG / WebP）</span>
+            </div>
+            {zen && <Notice tone="warn">当前处于隐私脱敏模式，识图拆卡需先在右上角关闭脱敏模式，或仅使用文字拆卡。</Notice>}
+            {imageError && <Notice tone="error">{imageError}</Notice>}
+          </div>
+          <label className="pf-field pf-field--wide"><span>读书笔记 {image && <small>已挂图时可留空，或写几句补充批注</small>}</span>
+            <textarea rows={7} required={!image} maxLength={20000} value={text} onChange={(e) => setText(e.target.value)}
               placeholder={'A wedge is a three-push pattern… 第三推动能衰竭，信号K收在低位…\n我的理解：开盘后的楔形更容易失败…'} />
             <small>{text.length.toLocaleString()} / 20,000 字符 · 原书观点与个人推论会被分别标注</small>
           </label>
         </div>
         <div className="pf-dialog-foot">
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy !== null || !text.trim()}>
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy !== null || uploading || imageBlocked || (!text.trim() && !image)}
+            title={imageBlocked ? '隐私脱敏模式下不会外发图片：关闭脱敏模式，或移除图片改用文字拆卡' : undefined}>
             {busy === 'extract' ? <Loader2 size={14} className="ai-spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}{busy === 'extract' ? '拆解中…' : drafts.length ? '重新拆解' : '开始拆卡'}
           </button>
         </div>
@@ -168,6 +203,7 @@ function ExtractDialog({ open, categories, onClose, onSaved }: { open: boolean; 
               <button type="button" className={`pf-badge${d.card.is_book_explicit ? '' : ' pf-badge--warn'}`} title="点击切换"
                 onClick={() => update(i, { is_book_explicit: !d.card.is_book_explicit })}>{d.card.is_book_explicit ? '原书明确观点' : '个人推论'}</button>
             </div>
+            {d.card.attachment_id && <img src={attachmentURL(d.card.attachment_id)} alt={`卡片 ${i + 1} 示例图`} loading="lazy" decoding="async" />}
             <div className="pf-form pf-form-grid">
               <label className="pf-field pf-field--wide">标题
                 <input required maxLength={512} value={d.card.title} onChange={(e) => update(i, { title: e.target.value })} />

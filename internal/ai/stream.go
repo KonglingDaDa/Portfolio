@@ -120,7 +120,7 @@ func readStreamCompletion(ctx context.Context, body io.Reader) (string, error) {
 	if !terminal && finish == "" {
 		return "", upstream("AI stream ended before completion")
 	}
-	return completionContent(content.String(), reasoning.String(), refusal.String(), finish)
+	return completionContent(ctx, content.String(), reasoning.String(), refusal.String(), finish)
 }
 
 func observeServerTools(ctx context.Context, server, search json.RawMessage, frameType string) {

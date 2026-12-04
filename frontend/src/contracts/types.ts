@@ -372,6 +372,36 @@ export interface DailyScratchpad {
   markdown: string;
 }
 
+export interface DayChatQuery {
+  workbook_id: string;
+  trading_day: string;
+}
+
+export interface DayChatRequest {
+  workbook_id: string;
+  trading_day: string;
+  message: string;
+  use_external_search?: boolean;
+}
+
+export interface DayChatThread {
+  workbook_id: string;
+  trading_day: string;
+  zen_mode: boolean;
+  turns: List<DayChatTurn>;
+}
+
+export interface DayChatTurn {
+  id: string;
+  question: string;
+  answer_md: string;
+  reasoning_summary?: string;
+  cited_titles: List<string>;
+  zen_redacted: boolean;
+  model: string;
+  created_at: Timestamp;
+}
+
 export interface DayDiagnosisJob {
   job_id: string;
   workbook_id: string;
@@ -536,6 +566,7 @@ export interface ExternalContextItem {
 
 export interface ExtractPatternCardRequest {
   text: string;
+  attachment_id?: string;
   book_name?: string;
   chapter_ref?: string;
 }
@@ -1480,6 +1511,17 @@ export interface TradeSaveResult {
 }
 
 export type TradeStyle = "SWING" | "SCALP";
+
+export interface TradingPlaybook {
+  enabled: boolean;
+  name: string;
+  chart_platform: string;
+  primary_symbols: List<string>;
+  core_logic: string;
+  review_focus: string;
+  custom_setup_tags: List<string>;
+  custom_mistake_tags: List<string>;
+}
 
 export interface TranslateRequest {
   english_text: string;

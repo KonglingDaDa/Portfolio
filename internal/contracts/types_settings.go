@@ -303,3 +303,14 @@ type UpdateApplyResult struct {
 	OldInstanceID string `json:"old_instance_id"`
 	PreBackupPath string `json:"pre_backup_path"`
 }
+
+type TradingPlaybook struct {
+	Enabled           bool         `json:"enabled"`
+	Name              string       `json:"name"`
+	ChartPlatform     string       `json:"chart_platform"`
+	PrimarySymbols    List[string] `json:"primary_symbols"`
+	CoreLogic         string       `json:"core_logic"`
+	ReviewFocus       string       `json:"review_focus"`
+	CustomSetupTags   List[string] `json:"custom_setup_tags"`
+	CustomMistakeTags List[string] `json:"custom_mistake_tags"`
+}

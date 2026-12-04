@@ -866,7 +866,7 @@ def seed_intraday(cli: Client) -> None:
             "total_qty": "3", "avg_entry_price": "20840.00", "avg_exit_price": "20839.50", "initial_stop_price": "20865.00", "target_price": "20790.00",
             "mae_price": "20851.00", "mfe_price": "20822.00", "market_cycle": "Trading Range", "always_in": "Neutral",
             "setup_tags": ["Second Entry (H2/L2)"], "mistake_tags": [], "plan_adherence": "ON_PLAN", "grade": "B",
-            "notes_md": "整数位附近空头动能减弱出现三推楔形底迹象，主动推保本平仓出局（基本平保）。",
+            "notes_md": "整数位附近空头动能减弱出现三推楔形底迹象，主动平保平仓出局（基本平保）。",
         },
         {
             "mode": "EXECUTIONS", "workbook_id": wb_main, "symbol": "NQZ6", "trade_style": "SWING",

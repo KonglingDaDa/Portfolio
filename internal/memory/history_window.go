@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	c "portfolio/internal/contracts"
@@ -241,6 +242,14 @@ func (e *Engine) buildDayHistoryContext(ctx context.Context, ledgerDB *sql.DB, w
 		return out, err
 	}
 	query := strings.TrimSpace(queryHint + " " + strings.Join(symbols, " "))
+	// Generated hints may include many notes and symbols; keep the highest
+	// priority symptoms at the front and respect Search's byte limit.
+	if len(query) > 4096 {
+		query = query[:4096]
+		for !utf8.ValidString(query) {
+			query = query[:len(query)-1]
+		}
+	}
 	if query == "" {
 		return out, nil
 	}

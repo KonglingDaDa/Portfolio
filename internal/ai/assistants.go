@@ -109,7 +109,11 @@ func (s service) makeDrafts(ctx context.Context, ids []string, external *bool) (
 	} else {
 		state["local_rule"] = "只有明确记录的计划偏离可认定为偏离；缺失盘面、止损、行为说明时标注证据不足"
 	}
-	p, raw, zen, err := s.generate(ctx, draftPrompt, state, &out)
+	prompt, err := s.playbookPrompt(ctx, draftPrompt)
+	if err != nil {
+		return out, err
+	}
+	p, raw, zen, err := s.generate(ctx, prompt, state, &out)
 	if err != nil {
 		return out, err
 	}
@@ -248,12 +252,23 @@ func (s service) suggestCSVMapping(w http.ResponseWriter, r *http.Request) {
 }
 func (s service) extractPatternCard(w http.ResponseWriter, r *http.Request) {
 	var in c.ExtractPatternCardRequest
-	if c.DecodeJSON(w, r, &in, 128<<10) != nil || strings.TrimSpace(in.Text) == "" || len(in.Text) > 64<<10 {
+	if c.DecodeJSON(w, r, &in, 128<<10) != nil || (strings.TrimSpace(in.Text) == "" && (in.AttachmentID == nil || strings.TrimSpace(*in.AttachmentID) == "")) || len(in.Text) > 64<<10 {
 		badRequest(w, "请提供最多 64 KiB 读书原文")
 		return
 	}
 	var out c.ExtractPatternCardResponse
-	_, _, zen, err := s.generate(r.Context(), `将原文拆成结构化读书卡片，仅总结文本，不推导交易建议。返回 {"cards":[{"title":"","category":"","summary":"","book_name":"","chapter_ref":"","print_page":"","pdf_page":"","is_book_explicit":false,"attachment_id":null}],"warnings":[]}。缺失来源、页码、作者明确性必须留空或 false，不能编造。最多 20 张卡片。`, in, &out)
+	const prompt = `将原文或图中信息拆成结构化读书卡片，仅总结提供的材料，不推导交易建议。返回 {"cards":[{"title":"","category":"","summary":"","book_name":"","chapter_ref":"","print_page":"","pdf_page":"","is_book_explicit":false,"attachment_id":null}],"warnings":[]}。缺失来源、页码、作者明确性必须留空或 false，不能编造。最多 20 张卡片。`
+	var zen bool
+	var err error
+	attID := ""
+	if in.AttachmentID != nil {
+		attID = strings.TrimSpace(*in.AttachmentID)
+	}
+	if attID != "" {
+		zen, err = s.generateImage(r.Context(), prompt, in, attID, &out)
+	} else {
+		_, _, zen, err = s.generate(r.Context(), prompt, in, &out)
+	}
 	if err != nil {
 		aiError(w, r, err)
 		return
@@ -269,6 +284,9 @@ func (s service) extractPatternCard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		card.AttachmentID = nil
+		if attID != "" {
+			card.AttachmentID = &attID
+		}
 		if in.BookName != nil {
 			card.BookName = *in.BookName
 		} else {

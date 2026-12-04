@@ -8,6 +8,7 @@ import { PriceRuler, priceRulerIssues } from '../../components/ui/PriceRuler';
 import { api } from '../../contracts/api';
 import type { Direction, Grade, Instrument, PlanAdherence, RedLines, TradeDetail, TradeInput, TradeSaveResult, TradeStyle, Workbook } from '../../contracts/types';
 import { Markdown } from '../journal/Markdown';
+import { mergeTagOptions, usePlaybookTags } from '../journal/playbookTags';
 import { cmp, parseDec, sub, toPlain } from '../statistics/shared/decimal';
 import { PrivacyEditNotice } from '../statistics/shared/PrivacyEditNotice';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
@@ -120,6 +121,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
   const fallbackBook = defaultWorkbookId ?? openBooks.find((w) => w.kind === 'LIVE')?.id ?? openBooks[0]?.id ?? '';
   const [draft, setDraft] = useState<Draft>(() => initialDraft(editing, seed, fallbackBook, openBooks, Boolean(defaultWorkbookId)));
   const [customSetup, setCustomSetup] = useState('');
+  const playbookTags = usePlaybookTags();
   const [notesView, setNotesView] = useState<'write' | 'preview'>('write');
   const [lessonOpen, setLessonOpen] = useState(() => Boolean(draft.lesson || draft.signalBar || draft.entryOrder || draft.openType));
   const [saving, setSaving] = useState(false);
@@ -408,7 +410,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
               onToggle={(v) => set('marketCycle', draft.marketCycle === v ? '' : v)} />
             <ChipGroup label="Always-In 方向" options={alwaysInOptions} selected={draft.alwaysIn ? [draft.alwaysIn] : []}
               onToggle={(v) => set('alwaysIn', draft.alwaysIn === v ? '' : v)} />
-            <ChipGroup label="Setup（可多选）" options={[...new Set([...commonSetups, ...draft.setups])]} selected={draft.setups} onToggle={(v) => toggle('setups', v)}>
+            <ChipGroup label="Setup（可多选）" options={mergeTagOptions(commonSetups, playbookTags.setups, draft.setups)} selected={draft.setups} onToggle={(v) => toggle('setups', v)}>
               <div className="ix-inline-add">
                 <input className="ix-input" placeholder="自定义 Setup，回车添加" value={customSetup} onChange={(e) => setCustomSetup(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const v = customSetup.trim(); if (v && !draft.setups.includes(v)) toggle('setups', v); setCustomSetup(''); } }} />
@@ -416,7 +418,7 @@ export function ManualEntry({ instruments, workbooks, defaultWorkbookId, zen, re
                   onClick={() => { const v = customSetup.trim(); if (v && !draft.setups.includes(v)) toggle('setups', v); setCustomSetup(''); }}><Plus size={14} aria-hidden="true" /></button>
               </div>
             </ChipGroup>
-            <ChipGroup label="常见错误标签" options={[...new Set([...commonMistakes, ...draft.mistakes])]} selected={draft.mistakes} onToggle={(v) => toggle('mistakes', v)} danger
+            <ChipGroup label="常见错误标签" options={mergeTagOptions(commonMistakes, playbookTags.mistakes, draft.mistakes)} selected={draft.mistakes} onToggle={(v) => toggle('mistakes', v)} danger
               render={(v) => <>{v}{mistakeHint[v] && <small>{mistakeHint[v]}</small>}</>} />
             <div className="ix-field"><span>计划遵守度</span>
               <Segmented<PlanAdherence> label="计划遵守度" size="sm" value={draft.adherence} onChange={(v) => set('adherence', v)} options={[

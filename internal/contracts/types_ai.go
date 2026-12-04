@@ -149,9 +149,10 @@ type CSVMappingSuggestResponse struct {
 }
 
 type ExtractPatternCardRequest struct {
-	Text       string  `json:"text"`
-	BookName   *string `json:"book_name,omitempty"`
-	ChapterRef *string `json:"chapter_ref,omitempty"`
+	Text         string  `json:"text"`
+	AttachmentID *string `json:"attachment_id,omitempty"`
+	BookName     *string `json:"book_name,omitempty"`
+	ChapterRef   *string `json:"chapter_ref,omitempty"`
 }
 
 type ExtractPatternCardResponse struct {
@@ -289,4 +290,34 @@ type MemoryStatus struct {
 	EmbeddingModel string         `json:"embedding_model"`
 	RetrievalMode  string         `json:"retrieval_mode"`
 	IndexReady     bool           `json:"index_ready"`
+}
+
+type DayChatQuery struct {
+	WorkbookID string `json:"workbook_id"`
+	TradingDay string `json:"trading_day"`
+}
+
+type DayChatRequest struct {
+	WorkbookID        string `json:"workbook_id"`
+	TradingDay        string `json:"trading_day"`
+	Message           string `json:"message"`
+	UseExternalSearch *bool  `json:"use_external_search,omitempty"`
+}
+
+type DayChatTurn struct {
+	ID               string       `json:"id"`
+	Question         string       `json:"question"`
+	AnswerMD         string       `json:"answer_md"`
+	ReasoningSummary string       `json:"reasoning_summary,omitempty"`
+	CitedTitles      List[string] `json:"cited_titles"`
+	ZenRedacted      bool         `json:"zen_redacted"`
+	Model            string       `json:"model"`
+	CreatedAt        Timestamp    `json:"created_at"`
+}
+
+type DayChatThread struct {
+	WorkbookID string            `json:"workbook_id"`
+	TradingDay string            `json:"trading_day"`
+	ZenMode    bool              `json:"zen_mode"`
+	Turns      List[DayChatTurn] `json:"turns"`
 }

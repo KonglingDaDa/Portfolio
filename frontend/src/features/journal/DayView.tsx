@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCheck, CornerUpLeft, Loader2, PenLine, Save, Sparkles, Trophy, Undo2, X } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCheck, CornerUpLeft, Loader2, MessageCircleQuestion, PenLine, Save, Sparkles, Trophy, Undo2, X } from 'lucide-react';
 import { api, attachmentURL } from '../../contracts/api';
 import { draftRows, isConflict, patchReview } from '../../components/trade/review';
 import { useEditorLifetime } from '../statistics/shared/useEditorLifetime';
@@ -9,6 +9,7 @@ import type {
 import { AIField, ReadEditText } from './aiDraft';
 import type { AIBinding } from './aiDraft';
 import { AILiveStreamWindow } from './AILiveStreamWindow';
+import { DAY_CHAT_ANCHOR, DayFreeChatCard } from './DayFreeChatCard';
 import {
   acceptAll, acceptKey, applySuggestion, canFill, deriveSuggestions, discardKey, draftState, mergeAI, pendingKeys, pruneProvenance,
   sectionOfKey,
@@ -338,6 +339,12 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
     openTradeInTimeline(tradeId);
   }, [openTradeInTimeline]);
 
+  function jumpToChat() {
+    const target = document.getElementById(DAY_CHAT_ANCHOR);
+    target?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    target?.focus({ preventScroll: true });
+  }
+
   function returnToReview() {
     const anchor = returnTo ? document.getElementById(returnTo) : null;
     const target = anchor ?? document.getElementById('jr-sec-review');
@@ -425,8 +432,13 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
         onGrade={(daily_grade) => patch('overview', { ...draft.overview, daily_grade })}
         onComment={(grade_comment) => patch('overview', { ...draft.overview, grade_comment })}
         onSave={() => void save()} onFocusTrade={openTradeInTimeline}
-        aiControls={<AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
-          onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />}
+        aiControls={<>
+          <AIControls run={aiRun} elapsed={elapsed} useSearch={useSearch} onUseSearch={setUseSearch} disabled={review.trades.length === 0}
+            onDiagnose={requestDiagnose} onCancel={() => cancelDiagnosis(workbook.id, date)} />
+          <button type="button" className="jr-btn jr-btn-ghost" data-testid="day-chat-jump" onClick={jumpToChat} title="跳到本页「AI 教练 · 自由追问」卡片">
+            <MessageCircleQuestion size={15} aria-hidden="true" />追问教练
+          </button>
+        </>}
         liveStream={aiRun ? <AILiveStreamWindow key={key} streamKey={key} zen={zen} /> : null} />
       <AIStatusBar run={aiRun} pending={pending.length} suggestions={suggestions.size} tradeDrafts={tradeDrafts.size} latest={latestRun} fillable={fillable}
         onAcceptAll={() => updateDraft(acceptAll)}
@@ -440,7 +452,7 @@ export function DayView({ workbook, date, onPickDate, zen, unit, onZoom, onGalle
           {' '}<button type="button" className="jr-link" onClick={() => void resolveStale('keep')}>保留我的修改（保存时覆盖新版本）</button>
         </>}
       </Notice>}
-      <Chapters>
+      <Chapters after={{ review: <DayFreeChatCard key={`${workbook.id}:${date}:${zen ? 'zen' : 'raw'}`} workbook={workbook} date={date} zen={zen} hasTrades={review.trades.length > 0} /> }}>
         {(id) => {
           switch (id) {
             case 'overview': return <OverviewSection overview={draft.overview} onChange={(value) => patch('overview', value)} review={review} zen={zen} ai={ai} />;
@@ -626,7 +638,7 @@ function DayHeader({ workbook, date, review, draft, zen, dirty, saving, ai, aiCo
 }
 
 /** Sticky chapter pills with scroll sync that subtracts the sticky bar height (fixes ref. 21/22 misalignment). */
-function Chapters({ children }: { children: (id: SectionID) => React.ReactNode }) {
+function Chapters({ children, after }: { children: (id: SectionID) => React.ReactNode; after?: Partial<Record<SectionID, React.ReactNode>> }) {
   const navRef = useRef<HTMLElement>(null);
   const [active, setActive] = useState<SectionID>('overview');
   const lockUntil = useRef(0);
@@ -705,12 +717,15 @@ function Chapters({ children }: { children: (id: SectionID) => React.ReactNode }
         </button>
       </li>)}</ul>
     </nav>
-    {SECTIONS.map((section) => <section key={section.id} id={`jr-sec-${section.id}`} tabIndex={-1} className="jr-chapter" aria-labelledby={`jr-sec-${section.id}-title`}>
-      <header className="jr-chapter-head">
-        <span className="jr-chap-big">{section.no}</span>
-        <h2 id={`jr-sec-${section.id}-title`}><span className="jr-chap-en">{section.en}</span>{section.cn}</h2>
-      </header>
-      {children(section.id)}
-    </section>)}
+    {SECTIONS.map((section) => <Fragment key={section.id}>
+      <section id={`jr-sec-${section.id}`} tabIndex={-1} className="jr-chapter" aria-labelledby={`jr-sec-${section.id}-title`}>
+        <header className="jr-chapter-head">
+          <span className="jr-chap-big">{section.no}</span>
+          <h2 id={`jr-sec-${section.id}-title`}><span className="jr-chap-en">{section.en}</span>{section.cn}</h2>
+        </header>
+        {children(section.id)}
+      </section>
+      {after?.[section.id]}
+    </Fragment>)}
   </div>;
 }

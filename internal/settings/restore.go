@@ -309,6 +309,9 @@ func validateSnapshot(ctx context.Context, database *sql.DB, ledger string, info
 	if _, err := updater.ReadConfig(ctx, src); err != nil {
 		return nil, badSnapshot("invalid update configuration")
 	}
+	if _, err := ReadTradingPlaybook(ctx, src); err != nil {
+		return nil, badSnapshot("invalid trading playbook")
+	}
 	var prefs c.AppPrefs
 	if readSettings(ctx, src, &prefs, prefKeys...) != nil || (prefs.Unit != c.UnitR && prefs.Unit != c.UnitUSD) || (prefs.Theme != c.ThemeDark && prefs.Theme != c.ThemeLight) {
 		return nil, badSnapshot("invalid application preferences")

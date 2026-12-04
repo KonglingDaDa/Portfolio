@@ -84,9 +84,22 @@ func decodeStrict(body []byte, out any) error {
 }
 
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	ImageURL string `json:"-"`
 }
+
+func (m chatMessage) MarshalJSON() ([]byte, error) {
+	var content any = m.Content
+	if m.ImageURL != "" {
+		content = []any{map[string]any{"type": "text", "text": m.Content}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": m.ImageURL}}}
+	}
+	return json.Marshal(struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}{m.Role, content})
+}
+
 type chatRequest struct {
 	Stream              bool              `json:"stream,omitempty"`
 	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
@@ -108,8 +121,14 @@ func (s service) resolve(ctx context.Context) (provider, error) {
 	return p, nil
 }
 
-func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (result string, resultErr error) {
-	ctx = withTaskPrivacy(ctx)
+func (s service) complete(ctx context.Context, p provider, system, input string, structured bool, defaultMaxTokens int) (string, error) {
+	return s.completeMessages(ctx, p, []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: input}}, structured, defaultMaxTokens)
+}
+
+type freeTextCompletionKey struct{}
+
+func (s service) completeMessages(ctx context.Context, p provider, messages []chatMessage, structured bool, defaultMaxTokens int) (result string, resultErr error) {
+	ctx = context.WithValue(withTaskPrivacy(ctx), freeTextCompletionKey{}, !structured)
 	started := time.Now()
 	defer func() {
 		if resultErr != nil {
@@ -133,14 +152,6 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 	case <-ctx.Done():
 		return "", gatewayTransportError(ctx.Err())
 	}
-	input, _, err = s.privateInput(ctx, input)
-	if err != nil {
-		return "", err
-	}
-	system, _, err = s.privateInput(ctx, system)
-	if err != nil {
-		return "", err
-	}
 	maxTokens := p.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = 8192
@@ -151,7 +162,7 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 	if defaultMaxTokens == 512 {
 		maxTokens = 512
 	}
-	body := chatRequest{Stream: true, Model: p.Model, Messages: []chatMessage{{"system", system}, {"user", input}}, MaxTokens: maxTokens}
+	body := chatRequest{Stream: true, Model: p.Model, Messages: append([]chatMessage(nil), messages...), MaxTokens: maxTokens}
 	model := strings.ToLower(p.Model)
 	effort := p.ReasoningEffort
 	if effort == "" {
@@ -174,11 +185,49 @@ func (s service) complete(ctx context.Context, p provider, system, input string,
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		for i := range body.Messages {
-			safe, _, privacyErr := s.privateInput(ctx, body.Messages[i].Content)
+			m := &body.Messages[i]
+			var safe string
+			var privacyErr error
+			if m.Role == "system" {
+				safe, privacyErr = s.privateSystemPrompt(ctx, m.Content)
+			} else {
+				safe, _, privacyErr = s.privateInput(ctx, m.Content)
+			}
 			if privacyErr != nil {
 				return "", privacyErr
 			}
-			body.Messages[i].Content = safe
+			m.Content = safe
+			if m.ImageURL != "" {
+				zen, err := s.zenMode(ctx)
+				if err != nil {
+					return "", err
+				}
+				if zen {
+					return "", &configInputError{visionPrivacyMessage}
+				}
+			}
+		}
+		// A later message may observe a privacy upgrade after earlier messages
+		// were prepared. Apply that latched snapshot to the entire request.
+		zen, err := s.zenMode(ctx)
+		if err != nil {
+			return "", err
+		}
+		if zen {
+			for i := range body.Messages {
+				m := &body.Messages[i]
+				if m.ImageURL != "" {
+					return "", &configInputError{visionPrivacyMessage}
+				}
+				if m.Role == "system" {
+					m.Content = redactSystemPromptZen(m.Content)
+				} else {
+					m.Content, _, err = s.privateInput(ctx, m.Content)
+					if err != nil {
+						return "", err
+					}
+				}
+			}
 		}
 		encoded, err := json.Marshal(body)
 		if err != nil {
@@ -302,10 +351,10 @@ func readCompletion(ctx context.Context, body io.Reader) (string, error) {
 	choice := envelope.Choices[0]
 	observeStream(ctx, c.AIStreamKindThinking, choice.Message.ReasoningContent)
 	observeStream(ctx, c.AIStreamKindContent, choice.Message.Content)
-	return completionContent(choice.Message.Content, choice.Message.ReasoningContent, choice.Message.Refusal, choice.FinishReason)
+	return completionContent(ctx, choice.Message.Content, choice.Message.ReasoningContent, choice.Message.Refusal, choice.FinishReason)
 }
 
-func completionContent(content, reasoning, refusal, finish string) (string, error) {
+func completionContent(ctx context.Context, content, reasoning, refusal, finish string) (string, error) {
 	if finish == "length" {
 		if reasoning != "" {
 			return "", upstream("模型思考链耗尽输出配额，请在设置中调大最大输出 Token")
@@ -322,7 +371,8 @@ func completionContent(content, reasoning, refusal, finish string) (string, erro
 	if content == "" {
 		return "", upstream("模型未返回正文；思考内容不会作为诊断结果")
 	}
-	if strings.HasPrefix(content, "```") {
+	freeText, _ := ctx.Value(freeTextCompletionKey{}).(bool)
+	if !freeText && strings.HasPrefix(content, "```") {
 		first := strings.IndexByte(content, '\n')
 		if first < 0 || !strings.HasSuffix(content, "```") {
 			return "", upstream("模型返回了未闭合代码围栏")

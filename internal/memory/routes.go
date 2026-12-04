@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	c "portfolio/internal/contracts"
@@ -97,6 +99,43 @@ func RegisterRoutes(mux *http.ServeMux, ledgerDB *sql.DB, stateDir string, opts 
 		}
 		c.WriteJSON(w, 200, v)
 		return nil
+	})
+	handle("POST", "/import-docx", func(w http.ResponseWriter, r *http.Request) error {
+		file, in, err := receiveDOCX(w, r, stateDir)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		md, err := docxMarkdown(r.Context(), file)
+		if err != nil {
+			return err
+		}
+		chunks, err := chunkMarkdown(r.Context(), in.Title, md)
+		if err != nil {
+			return err
+		}
+		inputs := make([]c.MemoryEntryInput, 0, len(chunks))
+		source := "DOCX_IMPORT"
+		totalBytes := 0
+		for _, ch := range chunks {
+			if err := r.Context().Err(); err != nil {
+				return err
+			}
+			chapter := strings.TrimPrefix(ch.title, in.Title+" / ")
+			body := "> 出处：《" + in.Title + "》 · " + chapter + "\n\n" + ch.body
+			totalBytes += len(ch.title) + len(body)
+			if totalBytes > maxChunkedOutputBytes {
+				return invalid("document exceeds 8 MiB chunked output limit")
+			}
+			inputs = append(inputs, c.MemoryEntryInput{Kind: c.MemoryKindBookNote, WorkbookID: in.WorkbookID, Title: ch.title, ContentMD: body, Tags: in.Tags, SourceType: &source})
+		}
+		// Persist only the extracted user-authored chunks, with content-based deduplication.
+		v, err := e.importBooks(r.Context(), ledgerDB, inputs)
+		if err == nil {
+			c.WriteJSON(w, 200, v)
+		}
+		return err
 	})
 	handle("DELETE", "/entries/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		result, err := ledgerDB.ExecContext(r.Context(), `DELETE FROM memory_entries WHERE id=?`, r.PathValue("id"))

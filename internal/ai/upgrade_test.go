@@ -306,14 +306,24 @@ func TestEmbeddingValidation(t *testing.T) {
 func TestAllBusinessRoutesAndChapterMerge(t *testing.T) {
 	s := isolatedAI(t)
 	addEvidenceTrade(t, s)
+	saveTestPlaybook(t, s, c.TradingPlaybook{Enabled: true, CoreLogic: "顺势回踩入场，破结构止损", ReviewFocus: "区分计划内正常止损与冲动开仓"})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req chatRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		prompt := req.Messages[0].Content
+		intradayScope := strings.HasPrefix(prompt, diagnosisPrompt) || strings.HasPrefix(prompt, dayChatPrompt) || strings.HasPrefix(prompt, draftPrompt) || strings.Contains(prompt, "五个复盘维度")
+		if intradayScope && (!strings.Contains(prompt, playbookOpenTag) || !strings.Contains(prompt, "顺势回踩入场，破结构止损")) {
+			t.Error("intraday prompt missing playbook")
+		}
+		if !intradayScope && strings.Contains(prompt, playbookOpenTag) {
+			t.Error("playbook crossed its intraday scope")
+		}
 		switch {
 		case prompt == translatePrompt:
 			completion(w, `{"chinese_translation":"原文翻译"}`)
-		case prompt == diagnosisPrompt:
+		case strings.HasPrefix(prompt, dayChatPrompt):
+			completion(w, "请核对记录中的执行依据。")
+		case strings.HasPrefix(prompt, diagnosisPrompt):
 			var ev struct {
 				Section *c.DiagnoseSection `json:"section"`
 			}
@@ -327,7 +337,7 @@ func TestAllBusinessRoutesAndChapterMerge(t *testing.T) {
 				return
 			}
 			completion(w, `{"grade_comment":"依据行为评级","executive_summary":"总结","edge_note":"优势","danger_note":"风险","market_phases":[{"title":"伪造阶段","first_bar":42,"narrative":"应被抑制"}],"execution_notes":[],"worked_items":[],"didnt_items":[],"lessons":[],"suggested_pattern_ids":[],"reflection_prompts":[],"trade_drafts":[]}`)
-		case prompt == draftPrompt:
+		case strings.HasPrefix(prompt, draftPrompt):
 			completion(w, `{"trade_drafts":[{"trade_id":"trade-1","evidence":"实际记录","notes_md":"核验记录","lesson_summary_md":"补充依据","grade":"NONE","plan_adherence":"UNRATED"}]}`)
 		case strings.Contains(prompt, "CSV"):
 			completion(w, `{"column_mapping":{"symbol":"Symbol"},"warnings":["无法推断时区"]}`)
@@ -371,6 +381,7 @@ func TestAllBusinessRoutesAndChapterMerge(t *testing.T) {
 	exchange(t, mux, "POST", prefix+"extract-pattern-card", `{"text":"Source note"}`, 200)
 	exchange(t, mux, "POST", prefix+"audit-analytics", `{"workbook_id":"wb_default_live"}`, 200)
 	exchange(t, mux, "POST", prefix+"audit-stocks", `{}`, 200)
+	exchange(t, mux, "POST", prefix+"day-chat", `{"workbook_id":"wb_default_live","trading_day":"2026-06-01","message":"请区分计划内正常止损与冲动开仓"}`, 200)
 	exchange(t, mux, "POST", prefix+"fetch-reference", `{"url":"https://127.0.0.1/private","trading_day":"2026-06-01"}`, 400)
 	var stored string
 	if err := s.database.QueryRow("SELECT output_json FROM ai_runs WHERE id=?", day.RunID).Scan(&stored); err != nil {

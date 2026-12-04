@@ -12,7 +12,8 @@ export { tinyPNG } from './png';
 export { expect };
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
-export async function startPortfolio(binary = join(root, 'bin', process.platform === 'win32' ? 'portfolio.exe' : 'portfolio')) {
+/** PORTFOLIO_E2E_BINARY lets a run target a scratch build instead of the live bin/portfolio. */
+export async function startPortfolio(binary = process.env.PORTFOLIO_E2E_BINARY || join(root, 'bin', process.platform === 'win32' ? 'portfolio.exe' : 'portfolio')) {
   const state = await mkdtemp(join(tmpdir(), 'portfolio-e2e-'));
   const child = spawn(binary, ['--addr', '127.0.0.1:0', '--state-dir', state], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
   const lines = createInterface({ input: child.stderr });

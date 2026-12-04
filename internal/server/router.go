@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -146,6 +147,12 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 		journal.WithOnReviewSaved(onReviewSaved),
 	)
 	aiOptions = append(aiOptions,
+		ai.WithBookSearch(func(ctx context.Context, q c.MemorySearchQuery) (c.MemorySearchResponse, error) {
+			if memEngine == nil {
+				return c.MemorySearchResponse{}, errors.New("memory engine unavailable")
+			}
+			return memEngine.Search(ctx, database, q)
+		}),
 		ai.WithDayEvidenceHasher(func(ctx context.Context, db *sql.DB, wb, day string) (string, error) {
 			trades, err := journal.ReadTrades(ctx, db, wb, day, nil, true)
 			if err != nil {
@@ -193,36 +200,14 @@ func newBaseRouterWithMux(api *http.ServeMux, database *sql.DB, stateDir string,
 }
 
 func buildAIHistoryBundle(ctx context.Context, database *sql.DB, memEngine *memory.Engine, req c.DiagnoseDayRequest) (ai.HistoryBundle, error) {
-	rows, err := database.QueryContext(ctx, "SELECT DISTINCT symbol, setup_tags_json, mistake_tags_json FROM trades WHERE workbook_id=? AND trading_day=? LIMIT 64", req.WorkbookID, req.TradingDay)
-	if err != nil {
-		return ai.HistoryBundle{}, err
-	}
-	var symbols, hints []string
-	seenSym := map[string]bool{}
-	for rows.Next() {
-		var sym, setups, mistakes string
-		if err := rows.Scan(&sym, &setups, &mistakes); err != nil {
-			rows.Close()
-			return ai.HistoryBundle{}, err
-		}
-		if sym != "" && !seenSym[sym] {
-			seenSym[sym] = true
-			symbols = append(symbols, sym)
-			hints = append(hints, sym)
-		}
-		hints = append(hints, setups, mistakes)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return ai.HistoryBundle{}, err
-	}
-	if err := rows.Close(); err != nil {
-		return ai.HistoryBundle{}, err
-	}
 	if memEngine == nil {
 		return ai.HistoryBundle{}, errors.New("memory engine unavailable")
 	}
-	hist, mode, jevUsed, jevDegraded, err := memEngine.BuildDayHistoryContextWithMeta(ctx, database, req.WorkbookID, req.TradingDay, symbols, strings.Join(hints, " "))
+	symbols, queryHint, err := dayHistoryQuery(ctx, database, req)
+	if err != nil {
+		return ai.HistoryBundle{}, err
+	}
+	hist, mode, jevUsed, jevDegraded, err := memEngine.BuildDayHistoryContextWithMeta(ctx, database, req.WorkbookID, req.TradingDay, symbols, queryHint)
 	if err != nil {
 		return ai.HistoryBundle{}, err
 	}
@@ -239,6 +224,64 @@ func buildAIHistoryBundle(ctx context.Context, database *sql.DB, memEngine *memo
 		JevUsed:           jevUsed,
 		JevDegradedReason: jevDegraded,
 	}, nil
+}
+
+// dayHistoryQuery uses only the selected day's user-authored evidence as search
+// terms. It never assigns a strategy or promotes retrieved material to policy.
+func dayHistoryQuery(ctx context.Context, database *sql.DB, req c.DiagnoseDayRequest) ([]string, string, error) {
+	tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT symbol,setup_tags_json,mistake_tags_json,notes_md FROM trades WHERE workbook_id=? AND trading_day=? ORDER BY opened_at,id`, req.WorkbookID, req.TradingDay)
+	if err != nil {
+		return nil, "", err
+	}
+	var symbols, terms []string
+	seenSymbols, seenTerms := map[string]bool{}, map[string]bool{}
+	addTerm := func(value string) {
+		if value = strings.TrimSpace(value); value != "" && !seenTerms[value] {
+			seenTerms[value] = true
+			terms = append(terms, value)
+		}
+	}
+	for rows.Next() {
+		var symbol, setups, mistakes, notes string
+		if err = rows.Scan(&symbol, &setups, &mistakes, &notes); err != nil {
+			rows.Close()
+			return nil, "", err
+		}
+		if !seenSymbols[symbol] {
+			seenSymbols[symbol] = true
+			symbols = append(symbols, symbol)
+		}
+		addTerm(symbol)
+		for _, raw := range []string{setups, mistakes} {
+			var tags []string
+			if err = json.Unmarshal([]byte(raw), &tags); err != nil {
+				rows.Close()
+				return nil, "", fmt.Errorf("invalid stored trade tags: %w", err)
+			}
+			for _, tag := range tags {
+				addTerm(tag)
+			}
+		}
+		addTerm(notes)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, "", err
+	}
+	var scratchpad string
+	err = tx.QueryRowContext(ctx, `SELECT scratchpad_md FROM daily_reviews WHERE workbook_id=? AND trading_day=?`, req.WorkbookID, req.TradingDay).Scan(&scratchpad)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, "", err
+	}
+	addTerm(scratchpad)
+	if err = tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return symbols, strings.Join(terms, " "), nil
 }
 
 func rerankWithJev(ctx context.Context, database *sql.DB, stateDir, query string, hits []c.MemorySearchHit) ([]c.MemorySearchHit, string, error) {

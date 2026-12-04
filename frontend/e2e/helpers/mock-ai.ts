@@ -3,12 +3,18 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import type { TradeDetail } from '../../src/contracts/types';
 
+type MessagePart = { type: string; text?: string; image_url?: { url: string } };
+interface WireBody {
+  model: string; max_tokens: number; query: string; need_content: boolean;
+  messages?: { role: string; content: string | MessagePart[] }[];
+  questions: Record<string, { type: string; criteria: Record<string, string> }>;
+}
 interface UpstreamBody {
   model: string; max_tokens: number; query: string; need_content: boolean;
   messages: { role: string; content: string }[];
   questions: Record<string, { type: string; criteria: Record<string, string> }>;
 }
-interface CapturedRequest { path: string | undefined; raw: string; body: UpstreamBody; auth: string; section: string | undefined }
+interface CapturedRequest { path: string | undefined; raw: string; body: UpstreamBody; auth: string; section: string | undefined; hasVisionImage?: boolean }
 export interface DayGate { markStarted(section: string): void; waitRelease(): Promise<void>; release(): void }
 interface Evidence { trades: TradeDetail[]; trading_day?: string }
 
@@ -23,8 +29,18 @@ const mockAI = createServer(async (request, response) => {
   try {
     let raw = '';
     for await (const chunk of request) raw += chunk;
-    const body = JSON.parse(raw) as UpstreamBody;
-    const record: CapturedRequest = { path: request.url, raw, body, auth: request.headers.authorization ?? '', section: undefined };
+    const wire = JSON.parse(raw) as WireBody;
+    let hasVisionImage = false;
+    const normalizedMessages = (wire.messages ?? []).map((m) => {
+      if (typeof m.content === 'string') return { role: m.role, content: m.content };
+      const textPart = m.content.find((p) => p.type === 'text');
+      const imgPart = m.content.find((p) => p.type === 'image_url');
+      assert.ok(textPart?.text !== undefined && imgPart?.image_url?.url.startsWith('data:image/'), 'vision call requires text + data:image/*');
+      hasVisionImage = true;
+      return { role: m.role, content: textPart.text };
+    });
+    const body: UpstreamBody = { ...wire, messages: normalizedMessages };
+    const record: CapturedRequest = { path: request.url, raw, body, auth: request.headers.authorization ?? '', section: undefined, hasVisionImage };
     upstreamRequests.push(record);
     let result;
     if (request.url === '/v1/tools/search') {
@@ -55,6 +71,19 @@ const mockAI = createServer(async (request, response) => {
       const userMessage = body.messages.find((m) => m.role === 'user');
       assert.ok(systemMessage && userMessage, 'chat requires system and user messages');
       const system = systemMessage.content;
+      const isDayChat = system.includes('你是复盘教练，只讨论已发生的交易');
+      if (isDayChat) {
+        const lastMsg = body.messages[body.messages.length - 1];
+        assert.ok(lastMsg, 'day chat requires trailing user JSON');
+        const ask = JSON.parse(lastMsg.content) as { question: string; book_notes?: { title: string }[] };
+        const firstBookTitle = ask.book_notes?.[0]?.title;
+        const citeNote = firstBookTitle ? '（已参考《' + firstBookTitle + '》）' : '';
+        const md = '**教练复盘解答**：针对「' + ask.question + '」' + citeNote + '，已对照你的个人交易系统完成复核，建议下一交易日按系统规则执行 **1:2** 门槛与连亏停手。';
+        result = { model: body.model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', reasoning_content: 'DAY_CHAT_REASONING_SENTINEL: 核对当日成交序列与知识库切片。', content: md } }] };
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(result));
+        return;
+      }
       const user = userMessage.content;
       const connection = system.includes('connection test');
       const evidence: Evidence = connection ? { trades: [] } : JSON.parse(user) as Evidence;
@@ -83,7 +112,7 @@ const mockAI = createServer(async (request, response) => {
         if (chapterGate) await chapterGate(section);
       } else if (system.includes('交易记录审阅助手')) output = { trade_drafts: evidence.trades.map(draftOf) };
       else if (system.includes('CSV 映射')) output = { column_mapping: { symbol: 'Symbol', executed_at: 'Time', action: 'Side', qty: 'Qty', price: 'Price', account: 'Account' }, date_time_zone: 'America/New_York', warnings: [] };
-      else if (system.includes('结构化读书卡片')) output = { cards: [{ title: '止损后反手复盘', category: '执行复盘', summary: '止损后秒反手与逆价亏损加仓需分别记录证据。', book_name: '', chapter_ref: '', print_page: '', pdf_page: '', is_book_explicit: false, attachment_id: null }], warnings: [] };
+      else if (system.includes('结构化读书卡片')) output = { cards: [{ title: hasVisionImage ? '图卡识图：区间假突破' : '止损后反手复盘', category: hasVisionImage ? '形态图卡' : '执行复盘', summary: hasVisionImage ? '看图要点：区间边缘突破后未能站稳，常演变为假突破。' : '止损后秒反手与逆价亏损加仓需分别记录证据。', book_name: '', chapter_ref: '', print_page: '', pdf_page: '', is_book_explicit: hasVisionImage, attachment_id: null }], warnings: [] };
       else if (system.includes('五个复盘维度')) output = { summary: '五维体检：已核对当前筛选范围。', findings: [{ title: '记录完整度', detail: '继续补录缺失的复盘标签。' }], lessons: [{ title: '补全标签', action: '逐笔核对未填写项。' }], insufficient_evidence: false };
       else if (system.includes('当前组合记录')) output = { summary: '组合体检：已核对当前账户。', findings: [{ title: '计划完整度', detail: '核对未填写的计划字段。' }], insufficient_evidence: false };
       else throw new Error(`Unexpected AI prompt: ${system.slice(0, 180)}`);

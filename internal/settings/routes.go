@@ -19,6 +19,7 @@ func RegisterRoutes(mux *http.ServeMux, database *sql.DB, stateDir string) {
 	for route, handler := range map[string]func(http.ResponseWriter, *http.Request, *sql.DB){
 		"GET /instruments": listInstruments, "POST /instruments": createInstrument,
 		"PUT /instruments/{symbol}": updateInstrument, "DELETE /instruments/{symbol}": deleteInstrument,
+		"GET /trading-playbook": getTradingPlaybook, "PUT /trading-playbook": putTradingPlaybook,
 		"GET /red-lines": getRedLines, "PUT /red-lines": putRedLines,
 		"GET /app-prefs": getPrefs, "PATCH /app-prefs": patchPrefs,
 		"GET /stock-prefs": getStockPrefs, "PUT /stock-prefs": putStockPrefs,

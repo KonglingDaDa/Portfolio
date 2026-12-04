@@ -51,6 +51,7 @@ type service struct {
 	macro       MacroEventsFunc
 	prompt      PromptFunc
 	dayHasher   DayEvidenceHasher
+	bookSearch  BookSearchFunc
 	jobs        *jobRegistry
 }
 
@@ -64,6 +65,16 @@ func RegisterRoutesWithOptions(mux *http.ServeMux, database *sql.DB, stateDir st
 	a := newService(database, stateDir)
 	for _, opt := range opts {
 		opt(&a)
+	}
+	for method, handler := range map[string]http.HandlerFunc{"GET": a.getDayChat, "POST": a.postDayChat, "DELETE": a.deleteDayChat} {
+		mux.HandleFunc(method+" "+c.APIPrefix+"/ai/day-chat", func(w http.ResponseWriter, r *http.Request) {
+			ctx := withTaskPrivacy(r.Context())
+			if _, err := a.zenMode(ctx); err != nil {
+				aiError(w, r, err)
+				return
+			}
+			handler(w, r.WithContext(ctx))
+		})
 	}
 	mux.HandleFunc("GET "+c.APIPrefix+"/ai/diagnose-day/stream", a.streamDiagnosisDay)
 	mux.HandleFunc("GET "+c.APIPrefix+"/ai/diagnose-day/jobs", a.listDiagnosisJobs)

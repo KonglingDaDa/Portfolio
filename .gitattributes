@@ -8,3 +8,5 @@
 *.gif binary
 *.ico binary
 *.exe binary
+*.gz binary
+*.docx binary

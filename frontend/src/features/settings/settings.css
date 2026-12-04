@@ -359,3 +359,40 @@ input[type="checkbox"].st-switch:disabled { opacity: .5; }
   .st-up-outcome { grid-template-columns: auto minmax(0, 1fr); }
   .st-up-outcome > .pf-btn, .st-up-outcome-actions { grid-column: 2; justify-self: start; justify-content: flex-start; }
 }
+
+/* Settings → 我的交易系统 */
+.st-playbook-fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; display: contents; }
+.st-playbook { display: grid; gap: 1rem; min-inline-size: 0; }
+.st-playbook .pf-notice { margin-block: .6rem 0; }
+.st-playbook-state { font-size: .8rem; color: var(--muted); }
+.st-playbook-state.is-active { color: var(--positive); }
+.st-playbook-state.is-empty { color: var(--warning); }
+.st-playbook-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .9rem 1rem; margin-block-start: .8rem; }
+.st-playbook-meta .pf-field input { min-block-size: 2.2rem; padding: .3rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .84rem; }
+.st-playbook-meta .pf-field input[aria-invalid="true"] { border-color: var(--negative); }
+.st-playbook-meta .is-over { color: var(--negative); }
+.st-playbook-body { display: grid; gap: 1.1rem; }
+.st-dirty { align-self: center; margin-inline-end: auto; font-size: .75rem; color: var(--warning); background: var(--warning-bg); border-radius: 999px; padding: .12rem .55rem; white-space: nowrap; }
+.st-slot textarea { inline-size: 100%; min-block-size: 5.5rem; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .84rem; line-height: 1.7; resize: vertical; field-sizing: content; max-block-size: 40rem; tab-size: 2; }
+.st-slot textarea::placeholder { color: var(--quiet); }
+.st-slot textarea:focus-visible { border-color: var(--accent-line); outline: none; }
+.st-slot textarea[aria-invalid="true"] { border-color: var(--negative); }
+.st-slot-head { display: inline-flex; align-items: baseline; gap: .5rem; font-size: .86rem; font-weight: 650; color: var(--text); }
+.st-slot-sub { font-size: .76rem; line-height: 1.55; color: var(--muted); }
+.st-slot-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem .8rem; }
+.st-slot-foot > span:last-child { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-slot-foot .is-over { color: var(--negative); }
+.st-tags--danger .st-domain { color: var(--negative); background: var(--negative-bg); }
+
+/* Knowledge base → .docx 文档导入 */
+.st-docx-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .8rem 1rem; align-items: end; }
+.st-docx-form .pf-field input:not([type="file"]) { min-block-size: 2.1rem; padding: .3rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .84rem; }
+.st-docx-form > .pf-btn { justify-self: start; }
+.st-docx-form > .pf-notice { grid-column: 1 / -1; }
+.st-file-meta { font-family: var(--font-mono); font-size: .74rem; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Pattern cards → 图卡截图识图拆卡 */
+.st-vision { display: grid; gap: .55rem; }
+.st-vision-preview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .7rem; }
+.st-vision-preview img { max-block-size: 10rem; max-inline-size: min(100%, 22rem); border-radius: .4rem; background: var(--raised); object-fit: contain; }
+.st-extract-card > img { max-block-size: 8rem; max-inline-size: min(100%, 16rem); border-radius: .4rem; object-fit: contain; background: var(--raised); }

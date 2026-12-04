@@ -25,7 +25,7 @@ function isErrorResponse(value: unknown): value is DTO.ErrorResponse {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Mode = 'json' | 'blob' | 'void';
 
-type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery;
+type Query = DTO.HistoryFilter | DTO.AnalyticsFilter | DTO.LastRFilter | DTO.CalendarFilter | DTO.CrossMatrixFilter | DTO.BreakdownFilter | DTO.StockActivityFilter | DTO.HoldingFilter | DTO.StockFilter | DTO.StockQuoteFilter | DTO.MemorySearchQuery | DTO.DayChatQuery;
 
 function withQuery(path: string, filter: Query) {
   const query = new URLSearchParams();
@@ -88,6 +88,8 @@ export const api = {
   deleteInstrument: (symbol: string, signal?: AbortSignal) => request<void>('DELETE', `/settings/instruments/${segment(symbol)}`, undefined, signal, 'void'),
   getRedLines: (signal?: AbortSignal) => request<DTO.RedLines>('GET', '/settings/red-lines', undefined, signal),
   updateRedLines: (input: DTO.RedLines, signal?: AbortSignal) => request<DTO.RedLines>('PUT', '/settings/red-lines', input, signal),
+  getTradingPlaybook: (signal?: AbortSignal) => request<DTO.TradingPlaybook>('GET', '/settings/trading-playbook', undefined, signal),
+  updateTradingPlaybook: (input: DTO.TradingPlaybook, signal?: AbortSignal) => request<DTO.TradingPlaybook>('PUT', '/settings/trading-playbook', input, signal),
   getAppPrefs: (signal?: AbortSignal) => request<DTO.AppPrefs>('GET', '/settings/app-prefs', undefined, signal),
   updateAppPrefs: (input: DTO.AppPrefsPatch, signal?: AbortSignal) => request<DTO.AppPrefs>('PATCH', '/settings/app-prefs', input, signal),
   getStockPrefs: (signal?: AbortSignal) => request<DTO.StockPrefs>('GET', '/settings/stock-prefs', undefined, signal),
@@ -123,12 +125,22 @@ export const api = {
   auditAnalytics: (input: DTO.AnalyticsAuditRequest, signal?: AbortSignal) => request<DTO.AnalyticsAuditResponse>('POST', '/ai/audit-analytics', input, signal),
   auditStocks: (input: DTO.StockAuditRequest, signal?: AbortSignal) => request<DTO.StockAuditResponse>('POST', '/ai/audit-stocks', input, signal),
   fetchExternalReference: (input: DTO.FetchReferenceRequest, signal?: AbortSignal) => request<DTO.FetchReferenceResponse>('POST', '/ai/fetch-reference', input, signal),
+  getDayChat: (query: DTO.DayChatQuery, signal?: AbortSignal) => request<DTO.DayChatThread>('GET', withQuery('/ai/day-chat', query), undefined, signal),
+  sendDayChat: (input: DTO.DayChatRequest, signal?: AbortSignal) => request<DTO.DayChatTurn>('POST', '/ai/day-chat', input, signal),
+  clearDayChat: (query: DTO.DayChatQuery, signal?: AbortSignal) => request<void>('DELETE', withQuery('/ai/day-chat', query), undefined, signal, 'void'),
   // memory
   getMemoryStatus: (signal?: AbortSignal) => request<DTO.MemoryStatus>('GET', '/memory/status', undefined, signal),
   listMemoryEntries: (filter: DTO.MemorySearchQuery = {}, signal?: AbortSignal) => request<DTO.MemoryEntry[]>('GET', withQuery('/memory/entries', filter), undefined, signal),
   searchMemory: (filter: DTO.MemorySearchQuery, signal?: AbortSignal) => request<DTO.MemorySearchResponse>('GET', withQuery('/memory/search', filter), undefined, signal),
   createMemoryEntry: (input: DTO.MemoryEntryInput, signal?: AbortSignal) => request<DTO.MemoryEntry>('POST', '/memory/entries', input, signal),
   importMemoryMarkdown: (input: DTO.MemoryImportMarkdownRequest, signal?: AbortSignal) => request<DTO.MemoryImportMarkdownResult>('POST', '/memory/import-markdown', input, signal),
+  importMemoryDocx: (file: File, options: { title?: string; tags?: string[]; workbook_id?: string } = {}, signal?: AbortSignal) => {
+    const data = multipart(file);
+    if (options.title) data.set('title', options.title);
+    if (options.tags && options.tags.length > 0) data.set('tags', options.tags.join(','));
+    if (options.workbook_id) data.set('workbook_id', options.workbook_id);
+    return request<DTO.MemoryImportMarkdownResult>('POST', '/memory/import-docx', data, signal);
+  },
   deleteMemoryEntry: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/memory/entries/${segment(id)}`, undefined, signal, 'void'),
   rebuildMemoryIndex: (signal?: AbortSignal) => request<DTO.MemoryStatus>('POST', '/memory/rebuild-index', undefined, signal),
   // intraday

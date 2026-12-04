@@ -112,7 +112,12 @@ func (s service) auditAnalytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out c.AnalyticsAuditResponse
-	p, raw, zen, err := s.generate(r.Context(), `只用数据库统计检查五个复盘维度：形态、纪律执行、交易时段、持仓时长、方向。不得推断因果；样本稀少、R 缺失须明说。比较聚合比率而非金额，不给买卖建议。返回 {"summary":"","findings":[{"title":"","detail":""}],"lessons":[{"title":"","action":"可核验的记录或复盘动作"}],"insufficient_evidence":false}。没有逐笔 ID 时不得输出 trade_id。`, state, &out)
+	prompt, err := s.playbookPrompt(r.Context(), `只用数据库统计检查五个复盘维度：形态、纪律执行、交易时段、持仓时长、方向。不得推断因果；样本稀少、R 缺失须明说。比较聚合比率而非金额，不给买卖建议。返回 {"summary":"","findings":[{"title":"","detail":""}],"lessons":[{"title":"","action":"可核验的记录或复盘动作"}],"insufficient_evidence":false}。没有逐笔 ID 时不得输出 trade_id。`)
+	if err != nil {
+		aiError(w, r, err)
+		return
+	}
+	p, raw, zen, err := s.generate(r.Context(), prompt, state, &out)
 	if err != nil {
 		aiError(w, r, err)
 		return

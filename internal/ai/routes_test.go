@@ -50,7 +50,7 @@ func TestAISettingsAndGateway(t *testing.T) {
 				t.Errorf("translation token budget: got %d, want 8192", req.MaxTokens)
 			}
 			content = `{"chinese_translation":"保持 Always In 并观察 Wedge"}`
-		case system == diagnosisPrompt:
+		case strings.HasPrefix(system, diagnosisPrompt):
 			if req.MaxTokens != 8192 {
 				t.Errorf("diagnosis token budget: got %d, want 8192", req.MaxTokens)
 			}

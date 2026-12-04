@@ -859,3 +859,34 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
   .jr-seg button[aria-pressed="true"], .jr-chapter-nav button[aria-current="true"], .jr-sheet-tab[aria-selected="true"] { outline: 2px solid Highlight; }
   .jr-gauge-fill, .jr-seq-bar, .jr-stack-seg { forced-color-adjust: none; }
 }
+
+/* Playbook setup tags in the trade drawer */
+.jr-tag-setup.is-on { border-color: transparent; color: var(--accent); background: var(--accent-bg); }
+
+/* Inline AI coach follow-up chat (between 05 REVIEW and 06 SCRATCHPAD; never a side drawer) */
+.jr-chat { display: grid; gap: .8rem; scroll-margin-block-start: var(--jr-sticky, 4rem); }
+.jr-chat:focus { outline: none; }
+.jr-chat:focus-visible { outline: 2px solid var(--focus); }
+.jr-chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; border-block-end: 1px solid var(--border); padding-block-end: .65rem; }
+.jr-chat-head h2 { display: inline-flex; align-items: center; gap: .45rem; font-size: 1.02rem; font-weight: 650; }
+.jr-chat-head h2 svg { color: var(--violet); }
+.jr-chat-head > .jr-muted { font-size: .76rem; }
+.jr-chat-clear.is-armed { color: var(--negative); background: var(--jr-neg-bg); border-color: transparent; }
+.jr-chat-log { display: grid; gap: 1rem; max-block-size: min(70vh, 48rem); overflow-y: auto; overscroll-behavior: contain; padding-inline-end: .2rem; scrollbar-width: thin; }
+.jr-chat-turn { display: grid; gap: .5rem; }
+.jr-chat-q { justify-self: end; max-inline-size: min(42rem, 88%); padding: .55rem .85rem; border-radius: var(--radius-sm) var(--radius-sm) .25rem var(--radius-sm); background: var(--ink); color: var(--on-ink); font-size: .86rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jr-chat-a { display: grid; gap: .55rem; justify-self: start; inline-size: min(100%, 52rem); padding: .8rem 1rem; border-radius: .25rem var(--radius-sm) var(--radius-sm) var(--radius-sm); background: var(--sunken); }
+.jr-chat-a.is-pending { display: inline-flex; align-items: center; gap: .45rem; inline-size: auto; color: var(--violet); background: var(--violet-bg); font-size: .82rem; }
+.jr-chat-cites { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .4rem; }
+.jr-chat-cites > .jr-muted { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; }
+.jr-chat-cite { padding: .08rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--violet); background: var(--violet-bg); overflow-wrap: anywhere; }
+.jr-chat-reason > summary { cursor: pointer; font-size: .76rem; color: var(--quiet); inline-size: fit-content; }
+.jr-chat-reason > summary:hover { color: var(--text); }
+.jr-chat-reason p { margin-block-start: .35rem; padding: .5rem .7rem; border-radius: var(--radius-sm); background: var(--raised); font-size: .78rem; line-height: 1.6; color: var(--muted); white-space: pre-wrap; }
+.jr-chat-meta { font-size: .7rem; color: var(--quiet); font-family: var(--font-mono); }
+.jr-chat-quick { display: flex; flex-wrap: wrap; gap: .4rem; }
+.jr-chat-quick .jr-chip-btn { white-space: normal; text-align: start; }
+.jr-chat-form { display: flex; align-items: flex-end; gap: .5rem; }
+.jr-chat-form textarea { flex: 1; min-inline-size: 0; min-block-size: 2.8rem; max-block-size: 14rem; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .86rem; line-height: 1.55; resize: vertical; field-sizing: content; }
+.jr-chat-form textarea:focus-visible { border-color: var(--violet); outline: none; }
+@media (max-width: 40rem) { .jr-chat-form { flex-direction: column; align-items: stretch; } .jr-chat-q { max-inline-size: 100%; } }
