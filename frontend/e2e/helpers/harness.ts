@@ -13,9 +13,16 @@ export { expect };
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 /** PORTFOLIO_E2E_BINARY lets a run target a scratch build instead of the live bin/portfolio. */
-export async function startPortfolio(binary = process.env.PORTFOLIO_E2E_BINARY || join(root, 'bin', process.platform === 'win32' ? 'portfolio.exe' : 'portfolio')) {
+export async function startPortfolio(
+  binary = process.env.PORTFOLIO_E2E_BINARY || join(root, 'bin', process.platform === 'win32' ? 'portfolio.exe' : 'portfolio'),
+  extraEnv?: NodeJS.ProcessEnv,
+) {
   const state = await mkdtemp(join(tmpdir(), 'portfolio-e2e-'));
-  const child = spawn(binary, ['--addr', '127.0.0.1:0', '--state-dir', state], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(binary, ['--addr', '127.0.0.1:0', '--state-dir', state], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+  });
   const lines = createInterface({ input: child.stderr });
   let log = '';
   child.stderr.on('data', (data) => { log += data.toString(); });

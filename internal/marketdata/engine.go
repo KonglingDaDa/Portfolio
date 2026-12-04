@@ -229,7 +229,7 @@ func (e *Engine) store(ctx context.Context, symbol string, interval c.KlineInter
 			out.keptCSV++
 			continue
 		}
-		if exists && source == c.KlineSourceCSV && !overwrite {
+		if exists && source == c.KlineSourceCSV && previous == string(c.KlineSourceCSV) && !overwrite {
 			out.skipped++
 			continue
 		}

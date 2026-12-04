@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
-import { ArrowLeftRight, ArrowUpRight, Check, ClipboardPaste, Copy, Images, Layers, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, CandlestickChart, Check, ClipboardPaste, Copy, Images, Layers, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { AttachmentLightbox } from '../../components/attachments/AttachmentLightbox';
 import { ACCEPT_ATTR, imagesFromClipboard, partitionImages, rejectedMessage } from '../../components/attachments/gallery';
 import { entryOrderLabel, openTypeLabel, signalLabel } from '../../components/trade/labels';
@@ -53,6 +53,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
   const [noteImage, setNoteImage] = useState<{ src: string; alt: string } | null>(null);
   const [uploading, setUploading] = useState(0);
   const [aiDraft, setAiDraft] = useState<TradeAIDraft | null>(null);
+  const [showKline, setShowKline] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const lifetime = useEditorLifetime();
@@ -210,6 +211,7 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
             {uploading > 0 ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <ClipboardPaste size={13} aria-hidden="true" />}粘贴/上传截图</button>}
           {!bare && <button type="button" className="ix-btn ix-btn-sm dz-ai-btn" disabled={drafting} onClick={() => void draftWithAI()}>
             {drafting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}AI 起草</button>}
+          <button type="button" className="ix-btn ix-btn-sm" data-testid="history-kline-toggle" aria-expanded={showKline} onClick={() => setShowKline((v) => !v)}><CandlestickChart size={13} aria-hidden="true" />{showKline ? '收起 K 线' : 'K 线回放'}</button>
           <button type="button" className="ix-btn ix-btn-sm" onClick={() => onOpenDay(t)}><ArrowUpRight size={13} aria-hidden="true" />打开 {t.trading_day.slice(5)} 复盘</button>
           <button type="button" className={`ix-btn ix-btn-sm ix-btn-danger${armed ? ' is-armed' : ''}`} disabled={deleting} onClick={() => void remove()} onBlur={() => setArmed(false)}>
             {deleting ? <Loader2 size={13} className="ix-spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}{armed ? '再次点击确认删除' : '删除'}</button>
@@ -312,8 +314,8 @@ export function TradeDetailPanel({ id, zen, workbooks, onEdit, onDeleted, onOpen
 
         {aiDraft && <TradeAIDraftCard draft={aiDraft} trade={t} zen={zen} onAdopt={adoptDraft} onDismiss={() => setAiDraft(null)} />}
 
-        <KlineReplayCard key={t.id} data-testid="history-kline-replay" className="dz-kline" compact trades={replayTrades} tradeId={t.id} zen={zen}
-          onExcursionsUpdated={(result) => void refreshAfterBackfill(result.updated)} />
+        {showKline && <KlineReplayCard key={t.id} data-testid="history-kline-replay" className="dz-kline" compact trades={replayTrades} tradeId={t.id} zen={zen}
+          onExcursionsUpdated={(result) => void refreshAfterBackfill(result.updated)} />}
 
         {bare ? <div className="dz-todo" role="group" aria-label="待补全复盘">
           <span className="dz-todo-text"><b>待补全复盘</b>{missing.join(' · ')}</span>

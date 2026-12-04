@@ -325,7 +325,8 @@ function CsvImportDialog({ open, symbol, interval, onClose, onImported }: CsvDia
     try {
       const result = await api.importKlinesCSV({
         symbol: target.trim(), interval: bucket, csv, date_time_zone: zone,
-        ...(filename ? { filename } : {}), ...(overwrite ? { overwrite_csv: true } : {}),
+        overwrite_csv: overwrite,
+        ...(filename ? { filename } : {}),
       });
       setCsv(''); setFilename('');
       onImported(`已导入 ${result.symbol} ${result.interval} K 线 ${result.parsed} 行（新增 ${result.inserted}，更新 ${result.updated}，跳过 ${result.skipped}）。`, result.symbol, result.interval);
