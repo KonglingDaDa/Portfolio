@@ -26,3 +26,4 @@ __pycache__/
 .codegraph/
 *.db
 *.sqlite*
+/test-results/

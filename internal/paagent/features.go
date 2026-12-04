@@ -68,7 +68,7 @@ func (e *Engine) snapshot(ctx context.Context, r c.AgentCreateRunRequest, refres
 	now := time.Now().UTC()
 	if refresh && r.DataSource == c.AgentDataSourcePublic {
 		// Allow non-trading periods in the public fetch window; the cache read remains count-bounded.
-		from := now.Add(-time.Duration(intervalSeconds[r.Interval]*int64((r.BarCount+51)*4)) * time.Second)
+		from := now.Add(-max(5*24*time.Hour, time.Duration(intervalSeconds[r.Interval]*int64((r.BarCount+51)*4))*time.Second))
 		result, err := e.market.Fetch(ctx, c.KlineFetchRequest{Symbol: r.Symbol, Interval: r.Interval, FromTime: &from, ToTime: &now})
 		if err != nil {
 			d.FetchNotice = "公开行情更新失败，使用本地已缓存数据：" + err.Error()

@@ -84,6 +84,108 @@ const mockAI = createServer(async (request, response) => {
         response.end(JSON.stringify(result));
         return;
       }
+      const sendAgentStream = (reasoning: string, content: string) => {
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
+        const chunk = (delta: { reasoning_content?: string; content?: string }, finish = '') =>
+          `data: ${JSON.stringify({ model: body.model, choices: [{ delta, finish_reason: finish }] })}\n\n`;
+        response.write(chunk({ reasoning_content: reasoning }));
+        const mid = Math.max(1, Math.floor(content.length / 2));
+        response.write(chunk({ content: content.slice(0, mid) }));
+        response.write(chunk({ content: content.slice(mid) }, 'stop'));
+        response.end('data: [DONE]\n\n');
+      };
+      if (system.includes('阶段一：前置环境闸门')) {
+        const win = JSON.parse(userMessage.content) as { stance: string; bars: { close: string }[]; local_playbook?: string };
+        const k1Close = Number(win.bars.at(-1)?.close ?? 5520);
+        const waitMode = win.stance === 'CONSERVATIVE';
+        const isInc = body.messages.length > 2;
+        const s1 = {
+          market_state: waitMode ? 'tight_congestion' : 'tight_channel',
+          direction: waitMode ? 'neutral' : 'bullish',
+          market_phase: waitMode ? 'transitioning' : 'stable',
+          gate_result: waitMode ? 'wait' : 'proceed',
+          diagnosis_confidence: waitMode ? 64 : 84,
+          support_levels: [(k1Close - 6).toFixed(2)],
+          resistance_levels: [(k1Close + 12).toFixed(2)],
+          risk_warning: waitMode ? '窄幅收缩末端方向未明，保守倾向优先观望。' : '注意上方前高附近的短线获利回吐。',
+          bar_by_bar_summary: [{ bar_from: 1, bar_to: 3, summary: 'K1 至 K3 在均线上方保持多头结构。' }],
+          gate_trace: [
+            { node_id: 'G1', phase: 'GATE', title: '波动率与流动性核验', question: '当前波幅是否适合执行计划？', answer: '是', passed: true, reason: 'K1-K5 波幅处于正常 ATR 区间。', bar_range: 'K1-K5', alt_label: '波幅异常观望' },
+            { node_id: 'G2', phase: 'GATE', title: '趋势结构清晰度', question: '是否存在清晰顺势结构？', answer: waitMode ? '等待' : '是', passed: !waitMode, reason: waitMode ? '保守倾向要求等待突破确认。' : '多头通道回踩均线受撑。', bar_range: 'K1-K8', alt_label: waitMode ? '激进试单' : '结构混乱等待' },
+          ],
+          incremental_delta: isInc ? { new_bars_count: 2, summary: '新增 2 根收盘棒延续收敛，关键支撑未破。', changed_fields: ['gate_result'] } : null,
+        };
+        sendAgentStream('阶段一推演：核对 K1 几何特征、EMA20 距离与波段高低点…', JSON.stringify(s1));
+        return;
+      }
+      if (system.includes('阶段二：执行与风控节点')) {
+        const payload = JSON.parse(userMessage.content) as { bars: { close: string }[]; mounted_context?: { playbook_active?: boolean } };
+        const k1Close = Number(payload.bars.at(-1)?.close ?? 5520);
+        const entry = (k1Close - 2).toFixed(2);
+        const stop = (k1Close - 7).toFixed(2);
+        const tp1 = (k1Close + 8).toFixed(2);
+        const tp2 = (k1Close + 13).toFixed(2);
+        const s2 = {
+          decision: {
+            order_type: 'LIMIT',
+            order_direction: 'LONG',
+            entry_price: entry,
+            stop_loss_price: stop,
+            take_profit_price: tp1,
+            take_profit_price_2: tp2,
+            risk_reward_ratio: '2',
+            planned_rr_2: '3',
+            diagnosis_confidence: 84,
+            trade_confidence: 78,
+            estimated_win_rate: 60,
+            entry_rule: '等待价格回踩 K1 下沿与均线共振位挂限价多单',
+            entry_basis_bar: 'K1',
+            reasoning: payload.mounted_context?.playbook_active ? '结合本地启用交易系统与客观结构，顺势回踩盈亏比达标。' : '按通用中性结构规则，窄通道回踩具备正期望盈亏比。',
+            invalidation_condition: '收盘实体有效跌破止损位则撤销挂单',
+            risk_assessment: '止损距离 5 点，RR1=2.0，风险边界明确',
+            key_factors: ['EMA20 动态支撑有效', '上方前高空间满足 2R 以上'],
+            watch_points: ['留意回踩过程中是否出现放量大阴线'],
+            overlay_carried: false,
+          },
+          decision_trace: [
+            { node_id: 'S1', phase: 'STRATEGY', title: '回踩挂单盈亏比核验', question: '止损到第一目标是否达到 1:2？', answer: '是', passed: true, reason: '入场距止损 5 点，第一目标 10 点，满足 2R。', bar_range: 'K1-K3', alt_label: '盈亏比不足放弃' },
+          ],
+          terminal: { node_id: 'T_LONG_LIMIT', outcome: 'trade', label: '回踩均线限价做多' },
+          next_bar_forecast: {
+            direction: 'bullish',
+            top_state: 'tight_channel',
+            unpredictable: false,
+            reasoning: '多头买盘在均线附近承接良好。',
+            probabilities: [
+              { key: 'bull_close', label: '收阳延续', pct: 60 },
+              { key: 'pullback_doji', label: '十字星整固', pct: 25 },
+              { key: 'bear_pullback', label: '阴线深踩', pct: 15 },
+            ],
+          },
+          next_state_forecast: {
+            direction: 'bullish',
+            top_state: 'normal_channel',
+            unpredictable: false,
+            reasoning: '窄通道推进后大概率延续或转入常规多头通道。',
+            probabilities: [
+              { key: 'channel_cont', label: '通道延续', pct: 65 },
+              { key: 'trading_range', label: '转入震荡区间', pct: 35 },
+            ],
+          },
+          gate_short_circuited: false,
+        };
+        sendAgentStream('阶段二推演：测算止损距离、目标盈亏比与本地历史同周期案例…', JSON.stringify(s2));
+        return;
+      }
+      if (system.includes('你是通用盘面复盘助手')) {
+        const lastMsg = body.messages[body.messages.length - 1];
+        assert.ok(lastMsg, 'agent chat requires user question');
+        sendAgentStream(
+          '复核原始 K1 锚点与阶段二挂单价位…',
+          `**盘面追问答复**：针对「${lastMsg.content}」，原始锚点 **K1** 仍位于均线上方；若后续收盘有效跌破止损位，应立即取消原限价多单并等待重新筑底。`,
+        );
+        return;
+      }
       const user = userMessage.content;
       const connection = system.includes('connection test');
       const evidence: Evidence = connection ? { trades: [] } : JSON.parse(user) as Evidence;

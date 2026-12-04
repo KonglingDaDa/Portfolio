@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { test as baseTest, expect } from '@playwright/test';
+import { startPortfolio } from './helpers/harness';
+import { browserHelpers } from './helpers/browser';
+import { createMockAI } from './helpers/mock-ai';
+import { readZip } from './helpers/zip';
+
+async function startSteppableYahoo() {
+  let barCount = 35;
+  const requests: string[] = [];
+  // Anchor 6 hours before now on a 5m boundary so all 35..37 bars sit inside the latest window and are already closed
+  const baseUnix = Math.floor((Date.now() - 6 * 3600_000) / 300_000) * 300;
+  const server = createServer((req, res) => {
+    requests.push(req.url ?? '');
+    if (!req.url?.startsWith('/v8/finance/chart/')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const timestamps: number[] = [];
+    const open: number[] = [], high: number[] = [], low: number[] = [], close: number[] = [], volume: number[] = [];
+    for (let i = 0; i < barCount; i++) {
+      timestamps.push(baseUnix + i * 300);
+      const o = 5500 + i * 0.5;
+      open.push(o);
+      high.push(o + 2.5);
+      low.push(o - 1.5);
+      close.push(o + 1.0);
+      volume.push(1000 + i * 20);
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      chart: {
+        error: null,
+        result: [{ timestamp: timestamps, indicators: { quote: [{ open, high, low, close, volume }] } }],
+      },
+    }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    requests,
+    advance(delta: number) { barCount += delta; },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', async ({ page }) => {
+  const yahoo = await startSteppableYahoo();
+  const ai = await createMockAI();
+  const app = await startPortfolio(undefined, { PORTFOLIO_YAHOO_CHART_URL: yahoo.url });
+  const ui = browserHelpers(page, app.base);
+
+  try {
+    const book = 'wb_default_live';
+    const day = '2026-07-21';
+
+    await app.api('PUT', '/settings/ai', {
+      base_url: ai.mockURL,
+      api_key: 'sk-test-agent-e2e',
+      model: 'deepseek-v4-pro',
+      max_tokens: 8192,
+      reasoning_effort: 'low',
+    });
+
+    await baseTest.step('M1: Five-option CloseOutcome UI, open-trade guard, and canonical win-rate across pages', async () => {
+      // 1) Create Trade 1 (-$100 STOP_LOSS) directly via #entry UI selecting 止损 capsule
+      await ui.open('entry', `?wb=${book}`);
+      const outcomeSelect = page.getByTestId('entry-close-outcome');
+      await expect(outcomeSelect).toBeVisible();
+      const stopRadio = outcomeSelect.locator('[data-outcome="STOP_LOSS"]');
+      await stopRadio.click();
+      await expect(stopRadio).toHaveAttribute('aria-checked', 'true');
+
+      // Switch to EXECUTIONS with 1 open leg -> CloseOutcomeSelect disables with 平仓后可选
+      await page.getByRole('button', { name: '分批成交 EXECUTIONS', exact: true }).click();
+      await page.getByRole('button', { name: '删除第 2 腿', exact: true }).click();
+      await page.getByLabel('第 1 腿价格').fill('5500');
+      await expect(outcomeSelect).toHaveAttribute('aria-disabled', 'true');
+      await expect(outcomeSelect).toContainText('平仓后可选');
+
+      // Seed exact canonical trio (-$100 STOP_LOSS, -$3.40 fee-negative BREAKEVEN, +$200 TRAIL_PROFIT) + 1 OPEN trade
+      await app.api('POST', '/intraday/trades', {
+        mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', trading_day: day,
+        opened_at: `${day}T13:35:00Z`, closed_at: `${day}T13:42:00Z`,
+        total_qty: '2', avg_entry_price: '5510.00', avg_exit_price: '5500.00', initial_stop_price: '5500.00',
+        net_pnl: '-100.00', close_outcome: 'STOP_LOSS',
+      });
+      await app.api('POST', '/intraday/trades', {
+        mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', trading_day: day,
+        opened_at: `${day}T14:00:00Z`, closed_at: `${day}T14:08:00Z`,
+        total_qty: '2', avg_entry_price: '5512.00', avg_exit_price: '5512.00', initial_stop_price: '5507.00',
+        total_fees: '3.40', net_pnl: '-3.40', close_outcome: 'BREAKEVEN',
+      });
+      await app.api('POST', '/intraday/trades', {
+        mode: 'QUICK', workbook_id: book, symbol: 'MES', direction: 'LONG', trading_day: day,
+        opened_at: `${day}T14:30:00Z`, closed_at: `${day}T14:50:00Z`,
+        total_qty: '2', avg_entry_price: '5515.00', avg_exit_price: '5535.00', initial_stop_price: '5510.00',
+        net_pnl: '200.00', close_outcome: 'TRAIL_PROFIT',
+      });
+      const openRes = await app.api('POST', '/intraday/trades', {
+        mode: 'EXECUTIONS', workbook_id: book, symbol: 'MES',
+        execution_legs: [{ executed_at: `${day}T15:10:00Z`, action: 'BUY', qty: '1', price: '5520.00' }],
+      });
+      const openTrade = openRes.trades[0];
+      assert.equal(openTrade.closed_at, null);
+
+      // Verify API rejects non-empty close_outcome on OPEN trade with 400
+      const badPatch = await fetch(`${app.base}/api/v1/intraday/trades/${openTrade.id}/review`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ close_outcome: 'BREAKEVEN' }),
+      });
+      assert.equal(badPatch.status, 400);
+
+      // Verify canonical overview math via API & UI: 1 win + 1 loss + 1 breakeven => 50% win rate, +$96.60 net, max consecutive loss = 1
+      const overview = await app.api('GET', `/analytics/overview?workbook_id=${book}`);
+      assert.equal(overview.kp_is.wins, 1);
+      assert.equal(overview.kp_is.losses, 1);
+      assert.equal(overview.kp_is.break_even, 1);
+      assert.equal(Number(overview.kp_is.win_rate), 50);
+      assert.equal(Number(overview.kp_is.net_pnl), 96.6);
+      const breakdown = await app.api('GET', `/analytics/breakdown?workbook_id=${book}&dimension=CLOSE_OUTCOME`);
+      assert.equal(breakdown.streaks.max_loss_streak, 1);
+
+      // Verify #statistics QuantPulse (1W 1L on 3 R trades), LastRCard tally (1胜/1负/1平) & AttributionPanel CLOSE_OUTCOME dimension
+      await ui.open('statistics', `?wb=${book}`);
+      await expect(page.getByRole('region', { name: '盘面脉搏' })).toContainText('1W 1L');
+      await page.getByRole('group', { name: '统计区间' }).getByRole('button', { name: '全部', exact: true }).click();
+      await expect(page.locator('.ix-rstats')).toContainText('1胜/1负/1平');
+      await page.locator('#ix-lastr-tab-attr').click();
+      await page.getByRole('group', { name: '归因维度' }).getByRole('button', { name: '平仓结果', exact: true }).click();
+      await expect(page.getByRole('button', { name: /平仓结果 推盈：1 笔/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /平仓结果 推保：1 笔/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /平仓结果 止损：1 笔/ })).toBeVisible();
+
+      // Verify #analytics DimensionLeaderboardCard CLOSE_OUTCOME pill
+      await ui.open('analytics', `?wb=${book}`);
+      await page.getByRole('group', { name: '排行维度' }).getByRole('button', { name: '平仓结果', exact: true }).click();
+      const board = page.locator('.an-board');
+      await expect(board).toContainText('推盈');
+      await expect(board).toContainText('推保');
+      await expect(board).toContainText('止损');
+
+      // Verify #journal SheetView capsules & DayView win-rate 50%
+      await ui.open('journal', `?wb=${book}`);
+      await expect(page.locator('.tx-outcome[data-outcome="TRAIL_PROFIT"]').first()).toContainText('推盈');
+      await expect(page.locator('.tx-outcome[data-outcome="BREAKEVEN"]').first()).toContainText('推保');
+      await expect(page.locator('.tx-outcome[data-outcome="STOP_LOSS"]').first()).toContainText('止损');
+
+      // Verify #history outcome filter: BREAKEVEN -> 1 row; __UNSET__ -> 0 rows (excludes OPEN trade!)
+      await ui.open('history', `?wb=${book}`);
+      const filterSelect = page.getByTestId('history-filter-outcome');
+      await filterSelect.selectOption('BREAKEVEN');
+      await expect(page.locator('.ix-history-summary')).toContainText('1');
+      await filterSelect.selectOption('__UNSET__');
+      await expect(page.getByText('没有符合筛选的交易')).toBeVisible();
+    });
+
+    await baseTest.step('M2: Standalone #agent workbench, local Playbook mounting, two-stage SSE, tree/flow viz, and follow-up chat', async () => {
+      // Enable generic local TradingPlaybook + 1 memory entry to verify dynamic mounting
+      await app.api('PUT', '/settings/trading-playbook', {
+        enabled: true,
+        name: '多周期顺势系统',
+        primary_symbols: ['MES'],
+        core_logic: '顺通道方向等待均线回踩挂限价单，最小盈亏比 1:2。',
+        review_focus: '核对是否等待回踩确认，禁止追高市价入场。',
+        custom_setup_tags: ['均线回踩'],
+        custom_mistake_tags: ['追单入场'],
+      });
+      await app.api('POST', '/memory/entries', {
+        kind: 'BOOK_NOTE',
+        symbol: 'MES',
+        title: '窄通道回踩纪律',
+        content_md: '窄通道首次回踩均线优先限价顺势接多，止损放在信号棒外侧。',
+        tags: ['MES', '回踩'],
+      });
+
+      // Navigate via sidebar link to #agent
+      await ui.open('statistics', `?wb=${book}`);
+      await page.getByRole('link', { name: '盘面 Agent' }).click();
+      await expect(page.locator('#page-title')).toHaveText('盘面 Agent');
+      await expect(page.locator('.ag-head-meta')).toContainText('我的交易系统：多周期顺势系统');
+      await expect(page.locator('.ag-head-meta')).toContainText('本地知识库 1');
+      await expect(page.locator('.ag-head-meta')).toContainText('同周期案例 3');
+
+      // Refresh market data from mockYahoo (35 closed 5m bars)
+      await ui.submit(page.getByTestId('agent-refresh-btn'), '/marketdata/fetch', 'POST');
+      await expect(page.locator('.ag-head-meta')).toContainText('35 根已收盘');
+
+      // Launch full two-stage SSE run (BALANCED -> proceed -> LIMIT LONG)
+      await page.getByTestId('agent-submit-btn').click();
+      await expect(page.locator('.ag-stream-state')).toContainText('已完成', { timeout: 12_000 });
+      await expect(page.locator('.ag-stream')).toContainText('阶段一 · 思考');
+      await expect(page.locator('.ag-stream')).toContainText('阶段二 · 思考');
+
+      // Verify DecisionTab
+      await page.getByTestId('agent-tab-decision').click();
+      await expect(page.locator('.ag-decision')).toContainText('RR1');
+      await expect(page.locator('.ag-decision')).toContainText('回踩 K1 下沿与均线共振位挂限价多单');
+      await expect(page.locator('.ag-decision')).toContainText('结合本地启用交易系统与客观结构');
+
+      // Verify TreeTab & interactive row focus
+      await page.getByTestId('agent-tab-tree').click();
+      await expect(page.getByTestId('agent-terminal')).toContainText('回踩均线限价做多');
+      await page.getByRole('button', { name: '定位第 1 步节点' }).click();
+      await expect(page.locator('#ag-node-GATE-0-G1')).toHaveAttribute('open', '');
+
+      // Verify DecisionFlowCanvas SVG & node inspection
+      await page.getByTestId('agent-tab-viz').click();
+      const flow = page.getByTestId('agent-flow-canvas');
+      await expect(flow.locator('svg.ag-flow-svg')).toBeVisible();
+      await flow.getByRole('button', { name: /波动率与流动性核验/ }).click();
+      await expect(page.getByTestId('agent-flow-detail')).toContainText('K1-K5');
+
+      // Multi-turn follow-up chat in StreamTab
+      await page.getByTestId('agent-tab-stream').click();
+      await page.getByTestId('agent-chat-input').fill('如果下一根棒跌破均线但未破止损怎么处理？');
+      await page.getByTestId('agent-chat-send').click();
+      await expect(page.locator('.ag-turn-q')).toContainText('追问 1');
+      await expect(page.locator('.ag-turn-a')).toContainText('原始锚点 **K1**');
+    });
+
+    await baseTest.step('M3: Incremental +2 bars detection, Stage-1 wait short-circuit with overlay carry, demo replay, #entry prefill, zen_mode, and backup isolation', async () => {
+      // Advance Yahoo by +2 closed bars & refresh
+      yahoo.advance(2);
+      await ui.submit(page.getByTestId('agent-refresh-btn'), '/marketdata/fetch', 'POST');
+      await expect(page.locator('.ag-head-meta')).toContainText('37 根已收盘');
+      await expect(page.getByTestId('agent-submit-btn')).toContainText('增量');
+      await expect(page.getByTestId('agent-full-btn')).toBeVisible();
+
+      // Switch stance to CONSERVATIVE -> mock Stage 1 returns gate_result='wait' -> Stage 2 locally short-circuits!
+      const llmCountBefore = ai.upstreamRequests.length;
+      await page.getByTestId('agent-stance-select').selectOption('CONSERVATIVE');
+      await page.getByTestId('agent-submit-btn').click();
+      await expect(page.locator('.ag-stream-state')).toContainText('已完成', { timeout: 12_000 });
+      await expect(page.locator('.ag-stream-state')).toContainText('增量 +2 根');
+      await expect(page.locator('.ag-stream-state')).toContainText('阶段二已本地短路');
+      assert.equal(ai.upstreamRequests.length - llmCountBefore, 1, 'Stage-1 wait must short-circuit without calling Stage-2 LLM');
+
+      // Switch to HistoryTab, run frame-by-frame Demo Replay on first trade-plan run, then load it & prefill #entry
+      await page.getByTestId('agent-tab-history').click();
+      await expect(page.locator('.ag-runs li')).toHaveCount(2);
+      await page.getByTestId('agent-demo-replay-btn').last().click();
+      await expect(page.getByText(/正在逐帧回放/)).toBeVisible();
+      await expect(page.getByTestId('agent-chat-input')).toBeDisabled();
+      await page.getByRole('button', { name: '退出演示' }).click();
+
+      await page.getByTestId('agent-tab-history').click();
+      await page.getByRole('button', { name: '载入查看' }).last().click();
+      await expect(page.getByTestId('agent-prefill-entry')).toBeVisible();
+
+      // Test Zen Mode masks prices ('••••') and strips price numbers from #entry prefill handoff
+      await ui.setZen(true);
+      await expect(page.locator('.ag-prices')).toContainText('••••');
+      await page.getByTestId('agent-prefill-entry').click();
+      await expect(page.locator('#page-title')).toHaveText('交易录入');
+      await expect(page.getByLabel('入场均价')).toHaveValue('');
+
+      // Return to #agent, disable Zen Mode, and verify full price prefill into #entry
+      await page.getByRole('link', { name: '盘面 Agent' }).click();
+      await ui.setZen(false);
+      await page.getByTestId('agent-tab-history').click();
+      await page.getByRole('button', { name: '载入查看' }).last().click();
+      await page.getByTestId('agent-prefill-entry').click();
+      await expect(page.locator('#page-title')).toHaveText('交易录入');
+      await expect(page.getByLabel('入场均价')).not.toHaveValue('');
+      await expect(page.getByLabel(/初始止损价/)).not.toHaveValue('');
+      await expect(page.getByLabel(/目标价/)).not.toHaveValue('');
+
+      // Verify Backup .zip excludes derived pa_agent.db while preserving ledger.db
+      const zipRes = await fetch(`${app.base}/api/v1/settings/backup`);
+      assert.equal(zipRes.status, 200);
+      const entries = readZip(Buffer.from(await zipRes.arrayBuffer()));
+      const names = [...entries.keys()];
+      assert.ok(names.some((n) => n.endsWith('ledger.db')), `Expected ledger.db in backup zip, got: ${names.join(', ')}`);
+      assert.ok(!names.some((n) => n.includes('pa_agent')), `pa_agent.db must not be included in backup zip: ${names.join(', ')}`);
+    });
+  } finally {
+    await ui.setZen(false).catch(() => {});
+    await app.close();
+    await ai.close();
+    await yahoo.close();
+    expect(ui.errors).toEqual([]);
+    expect(ai.upstreamErrors).toEqual([]);
+  }
+});

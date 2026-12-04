@@ -71,7 +71,7 @@ func (e *Engine) window(ctx context.Context, in c.KlineQuery) (queryWindow, erro
 		default:
 			w.latest = true
 			w.to = time.Now().UTC()
-			w.from = w.to.Add(-300 * step)
+			w.from = w.to.Add(-max(5*24*time.Hour, 300*step))
 		}
 	}
 	if !w.to.After(w.from) || w.from.Unix() < 0 || w.to.Year() > 9999 {

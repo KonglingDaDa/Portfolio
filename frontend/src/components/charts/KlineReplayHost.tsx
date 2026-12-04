@@ -95,6 +95,8 @@ interface Built {
   markers: ISeriesMarkersPluginApi<Time>;
   lines: IPriceLine[];
   tokens: Tokens;
+  zen: boolean;
+  disposed: boolean;
 }
 
 export default function KlineReplayHost(props: KlineReplayHostProps) {
@@ -167,11 +169,17 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
     chart.subscribeCrosshairMove(onMove);
     chart.subscribeClick(onClick);
     chart.subscribeDblClick(onDouble);
-    setBuilt({ chart, candles: candleSeries, volume: volumeSeries, ema: emaSeries, markers: markerApi, lines: [], tokens });
+    const instance: Built = {
+      chart, candles: candleSeries, volume: volumeSeries, ema: emaSeries, markers: markerApi,
+      lines: [], tokens, zen, disposed: false,
+    };
+    setBuilt(instance);
     return () => {
+      instance.disposed = true;
       chart.unsubscribeCrosshairMove(onMove);
       chart.unsubscribeClick(onClick);
       chart.unsubscribeDblClick(onDouble);
+      markerApi.detach();
       chart.remove();
       setBuilt(null);
       callbacks.current.onHover(null);
@@ -180,7 +188,7 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
 
   // Series data. A new data set (or a rebuilt chart) fits the content unless a focus range takes over.
   useEffect(() => {
-    if (!built) return;
+    if (!built || built.disposed) return;
     const t = (time: number) => time as UTCTimestamp; // SAFETY: bars are UTC unix seconds from the backend.
     built.candles.setData(candles.map((c) => ({ ...c, time: t(c.time) })));
     built.volume.setData(volume.map((v) => ({
@@ -193,7 +201,7 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
   }, [built, candles, volume, ema]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!built) return;
+    if (!built || built.disposed) return;
     const { positive, negative } = built.tokens;
     markerTrades.current = new Map(markers.filter((m) => m.tradeId).map((m) => [m.id, m.tradeId]));
     const list: SeriesMarker<Time>[] = markers.map((m) => {
@@ -211,19 +219,19 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
   }, [built, markers]);
 
   useEffect(() => {
-    if (!built) return;
+    if (!built || built.disposed) return;
     for (const line of built.lines) built.candles.removePriceLine(line);
     built.lines = lines.map((line) => built.candles.createPriceLine({
       price: line.price, color: toneColor(line.tone, built.tokens), lineWidth: 1,
       lineStyle: line.dashed ? LineStyle.Dashed : LineStyle.Solid,
       // Titles never carry a price; the axis label does, so it is hidden in zen mode.
-      axisLabelVisible: !zen, title: line.title,
+      axisLabelVisible: !built.zen, title: line.title,
     }));
-  }, [built, lines, zen]);
+  }, [built, lines]);
 
   // Focus: smoothly zoom to the focused trade once per focus key (and again after a rebuild or new data).
   useEffect(() => {
-    if (!built || candles.length === 0) return;
+    if (!built || built.disposed || candles.length === 0) return;
     if (!focus) {
       if (fitted.current !== null) { built.chart.timeScale().fitContent(); fitted.current = null; }
       return;
@@ -244,6 +252,7 @@ export default function KlineReplayHost(props: KlineReplayHostProps) {
     let frame = 0;
     const began = performance.now();
     const step = (now: number) => {
+      if (built.disposed) return;
       const k = Math.min(1, (now - began) / 260);
       const e = 1 - (1 - k) ** 3;
       scale.setVisibleLogicalRange({ from: start.from + (end.from - start.from) * e, to: start.to + (end.to - start.to) * e });

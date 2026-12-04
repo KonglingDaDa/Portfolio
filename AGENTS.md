@@ -33,12 +33,12 @@ go generate ./internal/contracts
 - **技术栈**：`Go 1.24+`（`CGO_ENABLED=0`、`net/http`、`go:embed` 单文件内嵌前端）+ 纯 Go `modernc.org/sqlite`（WAL + `STRICT` 表 + 外键）+ `shopspring/decimal` 定点数核算 + `React 19 / TypeScript / Vite 7 / Tailwind CSS 4`（`lightweight-charts 5` + `ECharts 6` + `TanStack Table 8`）。
 - **界面品牌与三级导航**：
   - 顶部主标题为 **`Portfolio`**，副标题为 **`Investment & Trading`**。保留原版 `#e6e3f1`（亮色）与 `#090c11`（深色）双主题及 `.hero-scope` 黑曜石图表卡，禁止采用右侧抽拉展开页。
-  1. **日内交易板块（置顶核心）**：包含 `统计总览`、`交易录入`、`复盘日志`、`深度分析`、`交易历史` 5 页。`统计总览` 提供双线净值对比、`F` 犯规日联动、季度对账条、近 100 单盈亏比与区间归因双切卡。`交易录入` 采用左右平分绿多红空切换与入场纪律自检。`复盘日志` 支持多工作表 Sheets、贴图笔记、6 章节按日复盘、卡片内嵌 AI 窄观察窗、跨页并行诊断与导出。
+  1. **日内交易板块（置顶核心）**：包含 `统计总览`、`盘面 Agent`、`交易录入`、`复盘日志`、`深度分析`、`交易历史` 6 页。`统计总览` 提供双线净值对比、`F` 犯规日联动、季度对账条、近 100 单盈亏比与区间归因双切卡。`盘面 Agent` 提供两阶段流式分析、挂单画线、决策树推演与连续追问。派生库 `state/pa_agent.db` 不入备份包。`交易录入` 采用左右平分绿多红空切换、五档平仓结果与入场纪律自检。`复盘日志` 支持多工作表 Sheets、贴图笔记与 6 章节按日复盘，并支持内嵌 AI 观察窗、并行诊断与导出。
   2. **股票投资板块（可在设置显隐）**：包含 `股票总览`、`持仓明细`、`收益分析`、`交易数据` 4 页。
   3. **底部固定入口**：`设置与数据中心` 含 `品种规格`、`股票组合`、`纪律红线`、`形态卡片库`、`知识库与长期记忆`、`AI 与界面偏好`、`备份与迁移`、`软件更新` 8 个标签页，侧边栏附更新状态徽章。
 - **金融核算与时间戳单真源**：
   - `GC/MGC`、`NQ/MNQ`、`ES/MES` 及自定义期货/美股品种的乘数、Tick Size 与双边费率统一由 SQLite `instruments` 表驱动。交易入库快照保存 `multiplier_snapshot`，严禁前端硬编码乘数或用浮点数算钱。
-  - 分批加减仓（`EXECUTIONS`）的初始 `1R` 分母锁定在 Flat-to-Flat 首笔开仓腿（`firstEntryPrice × firstOpenQty × multiplier`），后续加减仓不放大 `1R`。`QUICK` 模式显式传 `net_pnl` 时优先于价格推导。
+  - 分批加减仓（`EXECUTIONS`）的初始 `1R` 分母锁定在 Flat-to-Flat 首笔开仓腿（`firstEntryPrice × firstOpenQty × multiplier`），后续加减仓不放大 `1R`。`QUICK` 模式显式传 `net_pnl` 时优先于价格推导。已平仓单支持五档 `close_outcome`：止盈/推盈计胜，止损/推损计负，推保不计胜率分母且不断连胜连亏。
   - 编辑历史记录未触碰时间控件时，原样回传原始 `RFC3339` 时间戳与 `trading_day`。这能防止截断亚秒或跨夏令时折叠改变 FIFO 批次顺序。
 - **AI 异步诊断、长期记忆与隐私保护**：
   - `internal/ai` 按不可变任务代数（`*diagnosisJob` generation）隔离并发重跑与 SSE 订阅。后端支持 DeepSeek 与白名单联网搜索，并硬性校验模型引用的账本金额与 R 倍数。
@@ -46,8 +46,8 @@ go generate ./internal/contracts
   - `internal/memory` 维护混合检索知识库，确认按日复盘后经 Jev 门禁沉淀长期记忆。
 - **Ed25519 签名自更新与防变砖交接（`internal/updater`、`cmd/portfolio-release`）**：
   - 默认连接公开仓 `https://github.com/KonglingDaDa/Portfolio` 静态下载通道，免 Token 且零 API 限额。私有调试 Token 独立存 `state/.update-token`（权限 `0600`），绝不写入 `ledger.db` 或备份包。导入备份时强制重置 `auto_apply_idle=false`。
-  - 更新前置阶段先通过 Ed25519 验签再解析 `latest.json`，流式校验 SHA-256 并防御 Zip-Slip/Bomb。随后候选程序执行 `--self-check` 离线自检，拦截活跃 AI 任务与在途写请求（返 `409`），并用 `VACUUM INTO` 生成近 5 份账本微备份。
-  - 进程交接阶段固定复制当前健康运行的 `TargetExec` 作为独立 `--update-worker` 看门狗，8 秒内轮询 `/health` 校验目标版本与新 `instance_id`。若启动失败，看门狗无条件以 `mode=ro` 校验恢复更新前账本快照、隔离脏 `-wal/-shm`，先写入 `ROLLED_BACK` 再最多 5 次退避拉起 `.prev` 旧版。
+  - 更新前置阶段先通过 Ed25519 验签再解析 `latest.json`，流式校验 SHA-256 并防御 Zip-Slip/Bomb。随后候选程序跑 `--self-check` 自检，拦截活跃 AI 与写请求（返 `409`），并用 `VACUUM INTO` 存近 5 份微备份。
+  - 进程交接阶段复制当前健康的 `TargetExec` 作独立 `--update-worker` 看门狗，8 秒内轮询 `/health` 校验新版本与 `instance_id`。若启动失败，看门狗以 `mode=ro` 恢复账本快照并隔离脏 `-wal/-shm`。它先写 `ROLLED_BACK`，再最多 5 次退避拉起 `.prev` 旧版。
 
 ## 协作分工与红线
 
