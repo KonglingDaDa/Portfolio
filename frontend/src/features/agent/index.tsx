@@ -224,14 +224,19 @@ export function AgentPage() {
   const supports = s1?.support_levels?.length ? s1.support_levels : shown?.window_features.supports ?? [];
   const resistances = s1?.resistance_levels?.length ? s1.resistance_levels : shown?.window_features.resistances ?? [];
   const nextState = shown?.stage2?.next_state_forecast;
+  let nextValue = '—';
+  if (nextState?.unpredictable) nextValue = '不可预测';
+  else if (nextState?.top_state) nextValue = MARKET_STATE_LABEL[nextState.top_state];
   const summary = [
     { key: 'dir', label: '当前方向', value: s1 ? DIRECTION_LABEL[s1.direction] : '—', tone: s1?.direction ?? 'none' },
     { key: 'state', label: '盘面状态', value: s1 ? MARKET_STATE_LABEL[s1.market_state] : '—', tone: 'none' },
-    { key: 'next', label: '下一状态预期', value: nextState?.unpredictable ? '不可预测' : nextState?.top_state ? MARKET_STATE_LABEL[nextState.top_state] : '—', tone: 'none' },
+    { key: 'next', label: '下一状态预期', value: nextValue, tone: 'none' },
     { key: 'sup', label: '最近支撑', value: agentPrice(nearestLevel(supports, reference, 'support'), zen), tone: 'support' },
     { key: 'res', label: '最近阻力', value: agentPrice(nearestLevel(resistances, reference, 'resistance'), zen), tone: 'resistance' },
   ];
-  const caption = demo ? `逐帧回放 ${Math.round(Math.min(1, (demoNow - demo.started) / DEMO_MS) * 100)}%` : shown ? `快照 · ${shown.bars.length} 根已收盘` : '实时缓存';
+  let caption = '实时缓存';
+  if (demo) caption = `逐帧回放 ${Math.round(Math.min(1, (demoNow - demo.started) / DEMO_MS) * 100)}%`;
+  else if (shown) caption = `快照 · ${shown.bars.length} 根已收盘`;
 
   // Tabs: selection follows focus; arrows / Home / End move between tabs.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -252,7 +257,7 @@ export function AgentPage() {
         <h1 id="page-title">盘面 Agent</h1>
         {preview && <p className="ag-head-meta">
           {preview.closed_bar_count} 根已收盘{preview.forming_bar_open_time ? ' · 有实时未收盘棒' : ''}
-          {preview.playbook_active ? ` · 我的交易系统：${preview.playbook_name || '已启用'}` : ' · 中性结构规则'}
+          {preview.playbook_active ? ` · 我的交易系统：${maskPrices(preview.playbook_name || '已启用', zen)}` : ' · 中性结构规则'}
           {` · 本地知识库 ${preview.memory_entry_count} · 同品种案例 ${preview.matching_case_count}`}
         </p>}
       </header>
@@ -290,7 +295,7 @@ export function AgentPage() {
             {tab === 'tree' && <TreeTab gates={trace.gates} strategy={trace.strategy} terminal={trace.terminal} shortCircuited={trace.short} zen={zen} />}
             {tab === 'viz' && <DecisionFlowCanvas gates={trace.gates} strategy={trace.strategy} terminal={trace.terminal} shortCircuited={trace.short} zen={zen}
               externalProgress={frame ? frame.treeSteps : null} />}
-            {tab === 'history' && <HistoryTab currentId={shown?.id ?? null} reload={historyRev} defaultSymbol={tb.symbol}
+            {tab === 'history' && <HistoryTab currentId={shown?.id ?? null} reload={historyRev} defaultSymbol={tb.symbol} zen={zen}
               onLoad={(id) => void load(id)} onDemo={(id) => void startDemo(id)} onDeleted={(id) => { if (demo?.detail.id === id) setDemo(null); forgetRun(id); }} />}
             {tab === 'debug' && <DebugTab detail={shown} zen={zen} />}
           </div>

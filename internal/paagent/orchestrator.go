@@ -106,6 +106,7 @@ func (e *Engine) fail(j *runJob, err error) {
 	j.detail.UpdatedAt = time.Now().UTC()
 	emitLocked(j, "", c.AgentStreamEventError, j.detail.ErrorMessage)
 	if saveErr := e.saveLocked(j); saveErr != nil {
+		j.persistErr = saveErr
 		slog.Error("persist chart agent terminal state", "run_id", j.detail.ID, "error", saveErr)
 	}
 }

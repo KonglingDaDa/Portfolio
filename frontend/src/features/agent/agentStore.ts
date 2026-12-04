@@ -31,6 +31,7 @@ interface Conn { controller: AbortController; lastSeq: number; live: LiveText; f
 const EMPTY_LIVE: LiveText = { stage1Thinking: '', stage1Content: '', stage2Thinking: '', stage2Content: '' };
 const entries = new Map<string, AgentRunEntry>();
 const conns = new Map<string, Conn>();
+const refreshSeq = new Map<string, number>();
 const listeners = new Set<() => void>();
 let snapshotVersion = 0;
 let frame = 0;
@@ -93,6 +94,12 @@ export function applyDelta(live: LiveText, event: AgentStreamEvent): LiveText {
  * - Active runs use the deduplicated event stream (`conn.live`) once any SSE frame has arrived, falling back to
  *   the GET snapshot only before the SSE stream delivers its first replayed frame.
  */
+/** Never allow a delayed running snapshot to overwrite an already-terminal run state (DONE / ERROR / CANCELLED). */
+export function shouldAcceptSnapshot(currentState: AgentRunState | null, incomingState: AgentRunState): boolean {
+  if (currentState !== null && !isRunning(currentState) && isRunning(incomingState)) return false;
+  return true;
+}
+
 export function reconcileLive(detail: AgentRunDetail, streamLive: LiveText | null, hasStreamEvents: boolean): LiveText {
   const authoritative: LiveText = {
     stage1Thinking: detail.stage1_thinking,
@@ -106,8 +113,13 @@ export function reconcileLive(detail: AgentRunDetail, streamLive: LiveText | nul
 }
 
 async function refresh(id: string) {
+  const seq = (refreshSeq.get(id) ?? 0) + 1;
+  refreshSeq.set(id, seq);
   try {
     const detail = await api.getAgentRun(id);
+    if ((refreshSeq.get(id) ?? 0) !== seq) return;
+    const current = entries.get(id)?.state ?? null;
+    if (!shouldAcceptSnapshot(current, detail.state)) return;
     const conn = conns.get(id);
     const live = reconcileLive(detail, conn?.live ?? null, Boolean(conn && conn.lastSeq >= 0));
     put(id, {
@@ -116,6 +128,7 @@ async function refresh(id: string) {
     });
     if (!isRunning(detail.state)) closeStream(id);
   } catch (error) {
+    if ((refreshSeq.get(id) ?? 0) !== seq) return;
     put(id, { error: `读取运行记录失败：${errorText(error)}` });
   }
 }
@@ -300,10 +313,7 @@ export async function sendFollowup(id: string, message: string): Promise<AgentFo
       }
     }
     if (!finalTurn) {
-      await refresh(id);
-      const latest = entries.get(id)?.detail?.followups.at(-1);
-      if (!latest) throw new Error('追问未返回持久化记录');
-      finalTurn = latest;
+      throw new Error('追问连接中断，未收到持久化回答，请重试');
     }
     const entry = entries.get(id);
     if (entry?.detail) put(id, { chatLive: null, detail: { ...entry.detail, followups: [...entry.detail.followups.filter((t) => t.id !== finalTurn.id), finalTurn] } });
@@ -317,6 +327,7 @@ export async function sendFollowup(id: string, message: string): Promise<AgentFo
 
 export function forgetRun(id: string) {
   closeStream(id);
+  refreshSeq.delete(id);
   entries.delete(id);
   if (pageRunId === id) pageRunId = null;
   notify();

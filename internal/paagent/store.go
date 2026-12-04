@@ -43,6 +43,7 @@ type runJob struct {
 	chatting   bool
 	chatCancel context.CancelFunc
 	chatDone   chan struct{}
+	persistErr error
 	deleting   bool
 	deleted    bool
 }
@@ -357,6 +358,12 @@ func (e *Engine) Cancel(ctx context.Context, id string) (c.AgentCancelResponse, 
 		case <-runDone:
 		case <-ctx.Done():
 			return out, ctx.Err()
+		}
+		j.mu.Lock()
+		persistErr := j.persistErr
+		j.mu.Unlock()
+		if persistErr != nil {
+			return out, persistErr
 		}
 	}
 	return out, nil

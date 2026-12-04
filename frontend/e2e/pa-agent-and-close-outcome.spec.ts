@@ -175,7 +175,7 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await app.api('POST', '/memory/entries', {
         kind: 'BOOK_NOTE',
         symbol: 'MES',
-        title: '窄通道回踩纪律',
+        title: '窄通道回踩纪律 95',
         content_md: '窄通道首次回踩均线优先限价顺势接多，止损放在信号棒外侧。',
         tags: ['MES', '回踩'],
       });
@@ -266,6 +266,8 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.getByTestId('agent-chat-input')).toHaveCount(0);
       await expect(page.getByTestId('agent-chat-zen-lock')).toBeVisible();
       await ui.noAmountsInDOM(['999123.45']);
+      await page.getByTestId('agent-tab-debug').click();
+      await expect(page.getByTestId('agent-mounted-context')).not.toContainText('95');
       await page.getByTestId('agent-tab-decision').click();
       await expect(page.locator('.ag-prices')).toContainText('••••');
       await page.getByTestId('agent-prefill-entry').click();

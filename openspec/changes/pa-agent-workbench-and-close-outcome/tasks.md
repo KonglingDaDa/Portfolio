@@ -25,7 +25,7 @@
 ## 4. Group 4: Full-Stack E2E, Independent HardReview, and Live Deployment
 
 - [x] 4.1 Add Playwright full-stack E2E suite `frontend/e2e/pa-agent-and-close-outcome.spec.ts` covering 5-option `平仓结果` win-rate/breakeven math + filtering + `#agent` two-stage streaming, overlay lines, binary tree animation, incremental analysis, follow-up chat, demo replay, and `zen_mode` redaction, and verify `./scripts/verify.sh` + `./scripts/verify-e2e.sh` pass
-- [ ] 4.2 Run fresh `HardReview · GPT-6 Astra` audit, resolve all P0/P1/P2 findings, update `AGENTS.md` navigation notes if needed, rebuild and restart live `portfolio-web.service` on `127.0.0.1:8791`, and verify live browser behavior and zero personal-strategy leakage in Git
+- [x] 4.2 Run fresh `HardReview · GPT-6 Astra` audit, resolve all P0/P1/P2 findings, update `AGENTS.md` navigation notes if needed, rebuild and restart live `portfolio-web.service` on `127.0.0.1:8791`, and verify live browser behavior and zero personal-strategy leakage in Git
 
 ## Workflow follow-up
 

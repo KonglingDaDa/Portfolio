@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentContextPreview, AgentTraceNode } from '../../contracts/types';
 import { answerSide, asPercent } from './agentLabels';
 import { cacheSeries, entryDraftFrom, planDirection, planLevels, submitModel } from './agentModel';
-import { applyDelta, parseAgentEvent, reconcileLive } from './agentStore';
+import { applyDelta, parseAgentEvent, reconcileLive, shouldAcceptSnapshot } from './agentStore';
 import { clockSkewMs, countdownAnchor, formatCountdown, newBarClosed, secondsUntilBarCloses } from './barCloseWait';
 import { DX, ROW, layoutDecisionFlow } from './decisionFlowLayout';
 import { maskPrices, redactDeep } from './privacy';
@@ -147,6 +147,10 @@ describe('agent model', () => {
     // Once terminal DONE lands, persisted authoritative text replaces live unconditionally:
     const doneDetail = { ...runningDetail, state: 'DONE', stage1_thinking: 'AB', stage1_content: 'XY' } as unknown as Parameters<typeof reconcileLive>[0];
     expect(reconcileLive(doneDetail, { ...replayed, stage1Thinking: 'AAB_CORRUPT' }, true).stage1Thinking).toBe('AB');
+    expect(shouldAcceptSnapshot('DONE', 'ROUTING')).toBe(false);
+    expect(shouldAcceptSnapshot('CANCELLED', 'STAGE2_RUNNING')).toBe(false);
+    expect(shouldAcceptSnapshot('STAGE1_RUNNING', 'DONE')).toBe(true);
+    expect(shouldAcceptSnapshot(null, 'STAGE1_RUNNING')).toBe(true);
   });
 });
 
