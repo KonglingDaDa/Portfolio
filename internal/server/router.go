@@ -29,6 +29,7 @@ import (
 	"portfolio/internal/macrocal"
 	"portfolio/internal/marketdata"
 	"portfolio/internal/memory"
+	"portfolio/internal/paagent"
 	"portfolio/internal/settings"
 	"portfolio/internal/stocks"
 	"portfolio/internal/updater"
@@ -78,18 +79,28 @@ func newRouterWithMarketdata(database *sql.DB, stateDir string, options updater.
 		return nil, nil, errors.Join(err, memEngine.Close())
 	}
 	marketEngine.RegisterRoutes(api)
+	agentEngine, err := paagent.New(database, stateDir, marketEngine, memEngine)
+	if err != nil {
+		return nil, nil, errors.Join(err, marketEngine.Close(), memEngine.Close())
+	}
+	agentEngine.RegisterRoutes(api)
 	var activeJobs func() bool
 	base := newBaseRouterWithMux(api, database, stateDir, memEngine,
 		ai.WithMarketSummary(marketEngine.MarketSummary),
 		ai.WithJobActivity(func(fn func() bool) { activeJobs = fn }))
-	options.HasActiveJobs = activeJobs
+	callerActiveJobs := options.HasActiveJobs
+	options.HasActiveJobs = func() bool {
+		return (callerActiveJobs != nil && callerActiveJobs()) || (activeJobs != nil && activeJobs()) || agentEngine.HasActiveJobs()
+	}
 	updates, err := updater.New(database, stateDir, options, extra...)
 	if err != nil {
-		return nil, nil, errors.Join(err, marketEngine.Close(), memEngine.Close())
+		return nil, nil, errors.Join(err, agentEngine.Close(), marketEngine.Close(), memEngine.Close())
 	}
 	updates.RegisterRoutes(api)
 	updates.Start()
-	return updates.Middleware(base), func() error { return errors.Join(updates.Close(), marketEngine.Close(), memEngine.Close()) }, nil
+	return updates.Middleware(base), func() error {
+		return errors.Join(updates.Close(), agentEngine.Close(), marketEngine.Close(), memEngine.Close())
+	}, nil
 }
 
 func newBaseRouter(database *sql.DB, stateDir string, memEngine *memory.Engine) http.Handler {
