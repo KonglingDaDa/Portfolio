@@ -118,15 +118,16 @@
 .tx-gallery-cap { position: absolute; inset-inline: 0; inset-block-end: 0; padding: .9rem .45rem .25rem; font-size: .7rem; color: #fff; text-align: start; background: linear-gradient(transparent, rgb(12 16 22 / .78)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /*
- * Close outcome capsules (schema v4). Five fixed hues, each a text / fill pair tuned to ≥ 4.5:1 in both themes
- * and inside the obsidian hero scope: 止盈 blue · 推盈 mint · 推损 peach · 止损 amber · 推保 orchid.
+ * Close outcome chips (schema v4): soft rounded rectangles, one fixed hue each — 止盈 sky · 推盈 mint · 推损 peach ·
+ * 止损 butter · 推保 lilac. Every text / fill pair is ≥ 6:1 in light, ≥ 7:1 in dark and inside the obsidian hero scope.
  */
 :root {
-  --co-tp: #1d5fc4; --co-tp-bg: #e1ecfd;
-  --co-trp: #0b6b4d; --co-trp-bg: #d9f3e8;
-  --co-trl: #a5450f; --co-trl-bg: #fde6d8;
-  --co-sl: #7a5300; --co-sl-bg: #fbefc9;
-  --co-be: #8a2f87; --co-be-bg: #f6e2f4;
+  --co-tp: #174fa8; --co-tp-bg: #d8e6ff;
+  --co-trp: #0a5f44; --co-trp-bg: #d2f3df;
+  --co-trl: #8f3b0c; --co-trl-bg: #fde8d3;
+  --co-sl: #6b4900; --co-sl-bg: #fdf2c5;
+  --co-be: #7a2877; --co-be-bg: #f9defa;
+  --co-check: #1f6fe5;
 }
 :root[data-theme="dark"], .hero-scope {
   --co-tp: #7fb2ff; --co-tp-bg: #142644;
@@ -134,13 +135,14 @@
   --co-trl: #ffab7a; --co-trl-bg: #3a2216;
   --co-sl: #f2c662; --co-sl-bg: #33290f;
   --co-be: #ee9be6; --co-be-bg: #36193a;
+  --co-check: #7fb2ff;
 }
 .tx-outcome {
-  --co: var(--quiet); --co-bg: var(--sunken);
-  display: inline-flex; align-items: center; justify-content: center; gap: .25rem; padding: .1rem .55rem; border-radius: 999px;
-  border: 1px solid transparent; font-size: .72rem; font-weight: 650; line-height: 1.4; white-space: nowrap; color: var(--co); background: var(--co-bg);
+  --co: var(--muted); --co-bg: var(--sunken);
+  display: inline-flex; align-items: center; justify-content: center; gap: .25rem; padding: .16rem .6rem; border-radius: 6px;
+  border: 1px solid transparent; font-size: .76rem; font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--co); background: var(--co-bg);
 }
-.tx-outcome.is-sm { padding: .02rem .42rem; font-size: .68rem; }
+.tx-outcome.is-sm { padding: .08rem .5rem; font-size: .72rem; }
 .tx-outcome.is-take-profit { --co: var(--co-tp); --co-bg: var(--co-tp-bg); }
 .tx-outcome.is-trail-profit { --co: var(--co-trp); --co-bg: var(--co-trp-bg); }
 .tx-outcome.is-trail-loss { --co: var(--co-trl); --co-bg: var(--co-trl-bg); }
@@ -148,17 +150,56 @@
 .tx-outcome.is-breakeven { --co: var(--co-be); --co-bg: var(--co-be-bg); }
 .tx-outcome.is-unset { font-weight: 550; }
 
-.tx-outcome-select { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
-.tx-outcome.is-choice { padding: .26rem .8rem; font-size: .8rem; background: transparent; border-color: color-mix(in oklab, var(--co) 38%, transparent); transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
+/* Inline radiogroup (#entry, QuickEdit, TradeDrawer): every option shows its own colour; checked adds a blue ✓ + ring. */
+.tx-outcome-select { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.tx-outcome.is-choice {
+  padding: .26rem .75rem; font-size: .8rem; cursor: pointer; opacity: .82;
+  transition: box-shadow 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
 .tx-outcome-select.is-sm .tx-outcome.is-choice { padding: .16rem .6rem; font-size: .74rem; }
-.tx-outcome.is-choice:hover:not(:disabled) { background: color-mix(in oklab, var(--co-bg) 60%, transparent); }
-/* Checked: solid tinted fill + a check glyph, so the state never relies on color alone. */
-.tx-outcome.is-choice[aria-checked="true"] { background: var(--co-bg); border-color: var(--co); }
-.tx-outcome.is-choice[aria-checked="true"]::before { content: "✓"; font-size: .9em; }
-.tx-outcome.is-choice.is-unset { --co: var(--quiet); --co-bg: var(--raised); }
-.tx-outcome.is-choice:disabled { opacity: .45; cursor: not-allowed; }
+.tx-outcome.is-choice:hover:not(:disabled) { opacity: 1; border-color: color-mix(in oklab, var(--co) 35%, transparent); }
+.tx-outcome.is-choice[aria-checked="true"] { opacity: 1; border-color: var(--co-check); box-shadow: 0 0 0 1px var(--co-check); font-weight: 700; }
+.tx-outcome.is-choice[aria-checked="true"]::before { content: "✓"; color: var(--co-check); font-weight: 800; font-size: .95em; }
+.tx-outcome.is-choice.is-unset { --co: var(--muted); --co-bg: var(--raised); }
+.tx-outcome.is-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tx-outcome.is-choice:disabled { opacity: .4; cursor: not-allowed; }
 .tx-outcome-hint { font-size: .72rem; color: var(--quiet); margin-inline-start: .2rem; }
+/* 「单选」 popover: trigger + body-portal menu (grey title, fixed ✓ gutter, one coloured chip per row). */
+.tx-om-trigger {
+  display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto; white-space: nowrap; color: var(--muted);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tx-om-trigger.is-filter {
+  block-size: 2.25rem; padding-inline: .7rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); font-size: .85rem; color: var(--text);
+}
+.tx-om-trigger.is-filter:hover:not(:disabled), .tx-om-trigger.is-filter[aria-expanded="true"] { border-color: var(--border-strong); }
+.tx-om-trigger.is-cell { padding: .1rem .2rem .1rem .1rem; border-radius: 7px; border: 1px solid transparent; }
+.tx-om-trigger.is-cell:hover:not(:disabled), .tx-om-trigger.is-cell[aria-expanded="true"] { border-color: var(--border-strong); background: var(--surface); }
+.tx-om-trigger.is-cell > svg { opacity: .45; }
+.tx-om-trigger.is-cell:hover > svg, .tx-om-trigger.is-cell[aria-expanded="true"] > svg { opacity: 1; }
+.tx-om-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tx-om-trigger:disabled { opacity: .5; cursor: not-allowed; }
+.tx-om-trigger > svg { flex: none; color: var(--quiet); }
+.tx-om-placeholder { color: var(--text); }
+
+.tx-om-menu {
+  position: fixed; z-index: 90; min-inline-size: 8.5rem; padding: .45rem .35rem .4rem; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop);
+}
+.tx-om-title { padding: .1rem .55rem .35rem; font-size: .74rem; font-weight: 550; color: var(--quiet); }
+.tx-om-item {
+  display: flex; align-items: center; gap: .3rem; inline-size: 100%; min-block-size: 2rem; padding: .2rem .6rem .2rem .3rem;
+  border-radius: 6px; text-align: start; cursor: pointer;
+}
+.tx-om-item:hover, .tx-om-item:focus-visible { background: var(--sunken); }
+.tx-om-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.tx-om-check { display: inline-grid; place-items: center; inline-size: 1.2rem; flex: none; color: var(--co-check); }
+.tx-om-item .tx-outcome { padding: .14rem .62rem; font-size: .8rem; }
+.tx-om-sep { block-size: 1px; margin: .3rem .4rem; background: var(--border); }
+.tx-om-clear { font-size: .78rem; color: var(--muted); }
 @media (forced-colors: active) {
   .tx-outcome { border-color: CanvasText; }
   .tx-outcome.is-choice[aria-checked="true"] { outline: 2px solid Highlight; }
+  .tx-om-menu { border-color: CanvasText; }
 }

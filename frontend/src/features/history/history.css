@@ -1,11 +1,13 @@
-/* History page */
-.ix-history-filters { gap: .5rem; }
-.ix-search { position: relative; flex: 1 1 16rem; display: flex; align-items: center; }
+/* History page. Its filter set is longer than the #statistics bar, so it wraps at every width (overrides the
+   85rem nowrap in intraday.css); only an opened 「更多维度」 takes a full row for its grid. */
+.ix-filterbar.ix-history-filters { flex-wrap: wrap; gap: .5rem; }
+.ix-search { position: relative; flex: 1 1 16rem; min-inline-size: 14rem; display: flex; align-items: center; }
 .ix-search svg { position: absolute; inset-inline-start: .6rem; color: var(--quiet); pointer-events: none; }
 .ix-search .ix-input { padding-inline-start: 2rem; }
 .ix-daterange { display: inline-flex; align-items: center; gap: .3rem; color: var(--quiet); }
 .ix-daterange .ix-input { inline-size: 9.6rem; }
-.ix-more-filters { flex-basis: 100%; }
+.ix-more-filters { flex: 0 0 auto; }
+.ix-more-filters[open] { flex-basis: 100%; }
 .ix-more-filters summary {
   display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; font-size: .78rem; font-weight: 600; color: var(--muted);
   padding: .2rem .55rem; border-radius: 999px; list-style: none;

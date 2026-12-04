@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ImageIcon, Loader2, NotebookPen, Plus, Search } from 'lucide-react';
 import { api } from '../../contracts/api';
 import { useStickyTableFit } from '../../components/ui/stickyTable';
-import type { HistoryResult, Trade, TradeDetail, Workbook } from '../../contracts/types';
+import type { CloseOutcome, HistoryResult, Trade, TradeDetail, Workbook } from '../../contracts/types';
 import { etClock, money, pctText, qtyText, rText, toneClass, WEEKDAY_CN } from './format';
 import type { GalleryItem } from './JournalGallery';
 import { describeError, isAbort } from './labels';
@@ -10,7 +10,9 @@ import { firstLine, hasImage } from './Markdown';
 import { QuickTradeDialog } from './QuickTradeDialog';
 import { TradeDrawer } from './TradeDrawer';
 import { DirectionPill, GradeSeal, Notice, StylePill } from './ui';
-import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
+import { CloseOutcomePopover } from '../../components/trade/CloseOutcomePill';
+import { isCloseOutcome } from '../../components/trade/closeOutcome';
+import { patchReview } from '../../components/trade/review';
 
 type Sort = 'OPENED_DESC' | 'OPENED_ASC' | 'NET_PNL_DESC' | 'NET_PNL_ASC';
 const PAGE = 200;
@@ -90,7 +92,22 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
 
   const allChecked = rows.length > 0 && rows.every((row) => selected.has(row.id));
   const summary = result?.summary;
-  const replaceRow = (trade: TradeDetail) => setRows((current) => current.map((row) => row.id === trade.id ? trade : row));
+  const replaceRow = (trade: TradeDetail) => {
+    setRows((current) => current.map((row) => (row.id === trade.id ? trade : row)));
+    void api.getWorkbookTrades(workbook.id, { sort, limit: 1, offset: 0, ...(search ? { q: search } : {}) })
+      .then((data) => setResult((prev) => (prev
+        ? { ...prev, total: data.total, ...(data.summary ? { summary: data.summary } : {}) }
+        : data)), () => {});
+  };
+  /** Inline 平仓结果 pick on a closed row: revision-guarded review PATCH; failures surface in the sheet notice. */
+  const saveOutcome = async (trade: Trade, next: string) => {
+    if (!isCloseOutcome(next)) { setError(`无效的平仓结果：${next}`); return; }
+    try {
+      replaceRow(await patchReview(trade, { close_outcome: next as CloseOutcome }));
+    } catch (reason) {
+      setError(describeError(reason, '保存平仓结果'));
+    }
+  };
 
   const header = useMemo(() => <tr>
     <th scope="col" className="jr-col-check">
@@ -167,7 +184,10 @@ export function SheetView({ workbook, zen, defaultDay, selected, onSelectedChang
               <td className="jr-col-setup">{row.setup_tags.length ? row.setup_tags.join(' · ') : <span className="jr-muted">未填</span>}</td>
               <td className={`num jr-strong ${toneClass(row.net_pnl)}`}>{money(row.net_pnl, zen, true)}</td>
               <td className={`num ${toneClass(row.realized_r)}`}>{rText(row.realized_r)}</td>
-              <td data-testid="sheet-close-outcome"><CloseOutcomePill value={row.close_outcome} size="sm" /></td>
+              <td data-testid="sheet-close-outcome">{row.closed_at
+                ? <CloseOutcomePopover value={row.close_outcome} variant="cell" label={`${row.trading_day} ${row.symbol} 平仓结果`}
+                  onChange={(next) => void saveOutcome(row, next)} />
+                : <span className="jr-muted">—</span>}</td>
               <td><GradeSeal grade={row.grade} /></td>
               <td><PicCell count={row.attachment_count} inline={inline} /></td>
               <td className="jr-col-note">{note ? <span className="jr-col-note-text" title={note}>{note}</span> : <span className="jr-muted">—</span>}</td>

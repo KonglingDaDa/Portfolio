@@ -4,10 +4,11 @@ import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, use
 import type { SortingFn, SortingState } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight, Crosshair, Images, Layers, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { missingReviewParts } from '../../components/trade/review';
-import { CloseOutcomePill } from '../../components/trade/CloseOutcomePill';
-import { CLOSE_OUTCOMES, CLOSE_OUTCOME_LABEL, decimalTextSign, tallyCloseOutcomes } from '../../components/trade/closeOutcome';
+import { CloseOutcomePopover } from '../../components/trade/CloseOutcomePill';
+import { decimalTextSign, isCloseOutcome, tallyCloseOutcomes } from '../../components/trade/closeOutcome';
+import { patchReview } from '../../components/trade/review';
 import { api } from '../../contracts/api';
-import type { HistorySummary, PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
+import type { CloseOutcome, HistorySummary, PlanAdherence, Trade, TradeDetail } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { useStickyTableFit } from '../../components/ui/stickyTable';
 import { DateRangePopover } from '../../components/ui/DatePopover';
@@ -214,6 +215,17 @@ export function HistoryPage() {
   }), []);
   const allSelected = rows.length > 0 && rows.every((t) => selected.has(t.id));
 
+  /** Inline 平仓结果 pick on a closed row: revision-guarded PATCH, then the row and the server summary refresh. */
+  const saveOutcome = useCallback(async (t: Trade, next: string) => {
+    if (!isCloseOutcome(next)) { setError(`无效的平仓结果：${next}`); return; }
+    try {
+      const saved = await patchReview(t, { close_outcome: next as CloseOutcome });
+      setRows((list) => list.map((r) => (r.id === saved.id ? saved : r)));
+      setPinned((p) => (p?.id === saved.id ? saved : p));
+      setRevision((v) => v + 1);
+    } catch (e) { setError(errorText(e)); }
+  }, []);
+
   const columns = useMemo(() => [
     col.display({ id: 'select', header: () => <input type="checkbox" className="ix-row-check" aria-label="勾选已加载的全部交易" checked={allSelected}
       onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((t) => t.id)))} />,
@@ -241,7 +253,9 @@ export function HistoryPage() {
       cell: ({ row: { original: t } }) => t.realized_r === null ? <span className="ix-tag ix-tag-warn">缺 R</span>
         : <b className={toneClass(t.realized_r)}>{fmtR(t.realized_r)}{t.is_manual_r && <sup title="手填 R">*</sup>}</b> }),
     col.accessor('close_outcome', { header: '平仓结果', enableSorting: false, cell: ({ row: { original: t } }) => t.closed_at
-      ? <CloseOutcomePill value={t.close_outcome} size="sm" /> : <span className="ix-quiet">—</span> }),
+      ? <span className="ix-cell-outcome" data-testid="history-row-outcome"><CloseOutcomePopover value={t.close_outcome} variant="cell"
+          label={`${t.symbol} ${t.trading_day} 平仓结果`} onChange={(next) => void saveOutcome(t, next)} /></span>
+      : <span className="ix-quiet">—</span> }),
     col.accessor('grade', { header: '评级', enableSorting: false, cell: ({ getValue }) => <GradeBadge grade={getValue()} size="sm" /> }),
     col.accessor('plan_adherence', { header: '执行度', enableSorting: false, cell: ({ getValue }) => <AdherenceBadge value={getValue()} /> }),
     col.display({ id: 'tags', header: 'Setup / 错误', cell: ({ row: { original: t } }) => <span className="ix-cell-tags">
@@ -251,7 +265,7 @@ export function HistoryPage() {
     col.display({ id: 'source', header: '来源', cell: ({ row: { original: t } }) => t.import_batch_id
       ? <button type="button" className="ix-tag ix-tag-btn" title="只看此批次" onClick={(e) => { e.stopPropagation(); setParams({ batch: t.import_batch_id }); }}>CSV</button>
       : <span className="ix-quiet">手工</span> }),
-  ], [expanded, zen, pinned, rows, toggleRow, setParams, selected, allSelected, toggleSelect]);
+  ], [expanded, zen, pinned, rows, toggleRow, setParams, selected, allSelected, toggleSelect, saveOutcome]);
 
   const table = useReactTable({
     data, columns, state: { sorting }, onSortingChange: setSorting, getRowId: (t) => t.id,
@@ -300,8 +314,8 @@ export function HistoryPage() {
         {select('style', '风格', plainOptions(['SWING', 'SCALP']))}
         {select('grade', '评级', (['A', 'B', 'C', 'F', 'NONE'] as const).map((g) => ({ value: g, label: g === 'NONE' ? '未评级' : `${g} 级` })))}
         {select('adh', '执行度', (Object.keys(adherenceLabel) as PlanAdherence[]).map((a) => ({ value: a, label: adherenceLabel[a] })))}
-        {select('outcome', '平仓结果', [...CLOSE_OUTCOMES.map((o) => ({ value: o, label: CLOSE_OUTCOME_LABEL[o] })), { value: UNSET_FILTER, label: '未标记' }],
-          'history-filter-outcome')}
+        <CloseOutcomePopover mode="filter" value={state.outcome} onChange={(next) => setParams({ outcome: next || null })}
+          label="平仓结果筛选" placeholder="平仓结果" data-testid="history-filter-outcome" />
         <DateRangePopover from={state.from} to={state.to} onChange={({ from, to }) => setParams({ from: from || null, to: to || null })} label="交易日期区间" placeholder="起止日期" />
         <select className="ix-select ix-select-compact" aria-label="排序方式" value={activePreset} onChange={(e) => setSorting(sortPresets.find((p) => p.value === e.target.value)?.sorting ?? [])}>
           {!activePreset && <option value="">自定义排序</option>}

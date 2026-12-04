@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CloseOutcome, TradeAIDraft } from '../../contracts/types';
 import { CLOSE_OUTCOMES, CLOSE_OUTCOME_LABEL, classifyCloseOutcome, decimalTextSign, isCloseOutcome, tallyCloseOutcomes } from './closeOutcome';
+import { UNSET_OUTCOME, closeOutcomeMenuItems, placeMenu, stepMenuIndex } from './CloseOutcomePill';
 import { REVIEW_KEY_LABEL, REVIEW_KEYS, buildDraftPatch, draftRows } from './review';
 import type { ReviewSource } from './review';
 
@@ -74,5 +75,41 @@ describe('vocabulary and review wiring', () => {
     expect(draftRows(draft({ close_outcome: 'WIN' as CloseOutcome }), source())).toEqual([]);
     // An existing hand-picked outcome is never overwritten by default.
     expect(draftRows(draft({ close_outcome: 'TAKE_PROFIT' }), source({ close_outcome: 'STOP_LOSS' }))[0]?.defaultAction).toBe('skip');
+  });
+});
+
+describe('「单选」outcome menu model', () => {
+  it('edit mode lists the five outcomes in fixed order; re-picking the checked one clears to ""', () => {
+    const items = closeOutcomeMenuItems('edit', 'TRAIL_PROFIT');
+    expect(items.map((i) => i.label)).toEqual(['止盈', '推盈', '推损', '止损', '推保']);
+    expect(items.filter((i) => i.checked).map((i) => i.value)).toEqual(['TRAIL_PROFIT']);
+    expect(items.find((i) => i.value === 'TRAIL_PROFIT')?.next).toBe('');
+    expect(items.find((i) => i.value === 'STOP_LOSS')?.next).toBe('STOP_LOSS');
+  });
+
+  it('filter mode adds 未标记 (__UNSET__) under a divider, and a clear row only while filtered', () => {
+    const idle = closeOutcomeMenuItems('filter', '');
+    expect(idle.map((i) => i.value)).toEqual([...CLOSE_OUTCOMES, UNSET_OUTCOME]);
+    expect(idle.at(-1)).toMatchObject({ label: '未标记', divider: true, checked: false });
+    const filtered = closeOutcomeMenuItems('filter', UNSET_OUTCOME);
+    expect(filtered.find((i) => i.value === UNSET_OUTCOME)?.checked).toBe(true);
+    expect(filtered.at(-1)).toMatchObject({ kind: 'clear', next: '' });
+  });
+
+  it('roving focus wraps with arrows, jumps with Home / End and ignores other keys', () => {
+    expect(stepMenuIndex('ArrowDown', 4, 5)).toBe(0);
+    expect(stepMenuIndex('ArrowUp', 0, 5)).toBe(4);
+    expect(stepMenuIndex('ArrowDown', -1, 5)).toBe(0);
+    expect(stepMenuIndex('End', 1, 5)).toBe(4);
+    expect(stepMenuIndex('Home', 3, 5)).toBe(0);
+    expect(stepMenuIndex('a', 1, 5)).toBeNull();
+    expect(stepMenuIndex('ArrowDown', 0, 0)).toBeNull();
+  });
+
+  it('places the menu below the trigger, flips above near the bottom edge and clamps to the viewport', () => {
+    const vp = { width: 1000, height: 800 }, menu = { width: 150, height: 240 };
+    expect(placeMenu({ left: 100, top: 100, bottom: 136 }, menu, vp)).toEqual({ left: 100, top: 142 });
+    expect(placeMenu({ left: 100, top: 700, bottom: 736 }, menu, vp)).toEqual({ left: 100, top: 454 });
+    expect(placeMenu({ left: 960, top: 100, bottom: 136 }, menu, vp).left).toBe(842);
   });
 });

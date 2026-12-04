@@ -152,13 +152,77 @@ baseTest('five-option-close-outcome-canonical-winrate-and-pa-agent-workbench', a
       await expect(page.locator('.tx-outcome[data-outcome="BREAKEVEN"]').first()).toContainText('推保');
       await expect(page.locator('.tx-outcome[data-outcome="STOP_LOSS"]').first()).toContainText('止损');
 
-      // Verify #history outcome filter: BREAKEVEN -> 1 row; __UNSET__ -> 0 rows (excludes OPEN trade!)
+      // Verify #history 「单选」outcome filter popover: title + five coloured chips + 未标记; BREAKEVEN -> 1 row; __UNSET__ -> 0 rows (excludes OPEN trade!)
       await ui.open('history', `?wb=${book}`);
-      const filterSelect = page.getByTestId('history-filter-outcome');
-      await filterSelect.selectOption('BREAKEVEN');
-      await expect(page.locator('.ix-history-summary')).toContainText('1');
-      await filterSelect.selectOption('__UNSET__');
+      const filterTrigger = page.getByTestId('history-filter-outcome');
+      await expect(filterTrigger).toContainText('平仓结果');
+      await filterTrigger.click();
+      const filterMenu = page.getByRole('menu', { name: '平仓结果筛选' });
+      await expect(filterMenu.locator('.tx-om-title')).toHaveText('单选');
+      const filterChips = filterMenu.locator('.tx-om-item[data-outcome] .tx-outcome');
+      await expect(filterChips).toHaveText(['止盈', '推盈', '推损', '止损', '推保', '未标记']);
+      const chipFills = await filterChips.evaluateAll((els) => els.slice(0, 5).map((el) => getComputedStyle(el).backgroundColor));
+      assert.equal(new Set(chipFills).size, 5, `five outcomes need five distinct fills: ${chipFills.join(' | ')}`);
+      await filterMenu.locator('[data-outcome="BREAKEVEN"]').click();
+      await expect(filterMenu).toHaveCount(0);
+      await expect(filterTrigger).toHaveAttribute('data-value', 'BREAKEVEN');
+      await expect(filterTrigger.locator('.tx-outcome')).toHaveText('推保');
+      await expect(page.locator('tr.ix-row')).toHaveCount(1);
+      await expect(page.locator('.ix-history-summary dd').first()).toHaveText('1');
+      await filterTrigger.click();
+      await expect(filterMenu.locator('[data-outcome="BREAKEVEN"]')).toHaveAttribute('aria-checked', 'true');
+      await filterMenu.locator('[data-outcome="__UNSET__"]').click();
+      await expect(filterTrigger).toContainText('未标记');
       await expect(page.getByText('没有符合筛选的交易')).toBeVisible();
+      // Clear row brings every trade back (3 closed + 1 open).
+      await filterTrigger.click();
+      await filterMenu.getByRole('menuitem', { name: /全部/ }).click();
+      await expect(filterTrigger).toHaveAttribute('data-value', '');
+      await expect(page.locator('tr.ix-row')).toHaveCount(4);
+
+      // Filter bar stays a tidy wrap of single-line controls: 「仅缺 R 单」 never stacks into a glyph column.
+      const missingChip = page.getByRole('button', { name: '仅缺 R 单', exact: true });
+      const chipBox = await missingChip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { w: r.width, h: r.height, ws: getComputedStyle(el).whiteSpace, shrink: getComputedStyle(el).flexShrink };
+      });
+      assert.ok(chipBox.h <= 40 && chipBox.w > chipBox.h * 1.5, `仅缺 R 单 must be one horizontal line: ${JSON.stringify(chipBox)}`);
+      assert.equal(chipBox.ws, 'nowrap');
+      assert.equal(chipBox.shrink, '0');
+      const squeezed = await page.locator('.ix-history-filters').evaluate((bar) =>
+        [...bar.querySelectorAll(':scope > :is(select, button, .dd-date-group), :scope > details > summary')]
+          .filter((el) => el.getBoundingClientRect().height > 44 || el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.textContent?.trim()));
+      assert.deepEqual(squeezed, [], 'no #history filter control may be squeezed or clipped');
+      const moreBox = await page.locator('.ix-more-filters').boundingBox();
+      const searchBox = await page.locator('.ix-history-filters .ix-search').boundingBox();
+      assert.ok(moreBox && searchBox && moreBox.width < 200, `closed 更多维度 must stay compact: ${JSON.stringify(moreBox)}`);
+
+      // Inline 平仓结果 edit straight from a #history row: the row does not expand, the PATCH lands and the summary follows.
+      const unsetRow = page.locator('tr.ix-row', { has: page.locator('[data-testid="history-row-outcome"] .tx-outcome[data-outcome="STOP_LOSS"]') });
+      await unsetRow.getByTestId('history-row-outcome').getByRole('button').click();
+      const rowMenu = page.getByRole('menu', { name: /平仓结果$/ });
+      await expect(rowMenu.locator('.tx-om-title')).toHaveText('单选');
+      await expect(rowMenu.locator('[data-outcome="STOP_LOSS"]')).toHaveAttribute('aria-checked', 'true');
+      await expect(rowMenu.locator('[data-outcome="__UNSET__"]')).toHaveCount(0);
+      const patched = page.waitForResponse((r) => r.url().includes('/review') && r.request().method() === 'PATCH');
+      await rowMenu.locator('[data-outcome="TAKE_PROFIT"]').click();
+      assert.equal((await patched).status(), 200);
+      await expect(page.locator('tr.ix-row.is-open')).toHaveCount(0);
+      await expect(page.locator('[data-testid="history-row-outcome"] .tx-outcome[data-outcome="TAKE_PROFIT"]')).toHaveCount(1);
+      // 2 wins (TAKE_PROFIT, TRAIL_PROFIT) / 0 losses → 100%; 推保 stays out of the denominator.
+      await expect(page.locator('.ix-history-summary')).toContainText('100.0%');
+      const persisted = await app.api('GET', `/intraday/trades?workbook_id=${book}&close_outcome=TAKE_PROFIT`);
+      assert.equal(persisted.total, 1);
+      // Open trades keep a read-only dash.
+      const openRow = page.locator('tr.ix-row', { hasText: '持仓中' });
+      await expect(openRow.getByTestId('history-row-outcome')).toHaveCount(0);
+      const outcomeCol = await page.locator('.ix-history-table thead th').evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim() === '平仓结果'));
+      await expect(openRow.locator('td').nth(outcomeCol)).toHaveText('—');
+      // Restore STOP_LOSS through the same inline menu, so later canonical assertions keep the 1W/1L/1BE trio.
+      await page.locator('[data-testid="history-row-outcome"] .tx-outcome[data-outcome="TAKE_PROFIT"]').click();
+      await page.getByRole('menu', { name: /平仓结果$/ }).locator('[data-outcome="STOP_LOSS"]').click();
+      await expect(page.locator('.ix-history-summary')).toContainText('50.0%');
     });
 
     await baseTest.step('M2: Standalone #agent workbench, local Playbook mounting, two-stage SSE, tree/flow viz, and follow-up chat', async () => {

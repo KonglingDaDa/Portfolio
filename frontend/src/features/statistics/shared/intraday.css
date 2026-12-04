@@ -84,6 +84,8 @@
 .ix-filter-symbols .ix-select { max-inline-size: 9rem; }
 .ix-filterbar .ix-chip { padding-inline: .45rem; font-size: .72rem; }
 .ix-filterbar .ix-seg-sm button { padding-inline: .45rem; }
+/* Short controls never shrink below their label: a squeezed flex row must wrap, not stack 「仅缺 R 单」 one glyph per line. */
+.ix-filterbar :is(.ix-chip, .ix-select-compact, .dd-date-group, .dd-date-trigger, .tx-om-trigger, details > summary) { flex-shrink: 0; white-space: nowrap; }
 @media (min-width: 85rem) {
   .ix-filterbar { flex-wrap: nowrap; }
   .ix-filterbar .ix-chips, .ix-filter-group { flex-wrap: nowrap; }
