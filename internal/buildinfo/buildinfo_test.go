@@ -10,7 +10,7 @@ func TestSemVerOrderingAndPublicKey(t *testing.T) {
 	if id := InstanceID(); id == "" || id != InstanceID() {
 		t.Fatalf("expected stable non-empty InstanceID, got %q", id)
 	}
-	chain := []string{"v0.1.0-alpha.1", "v0.1.0-alpha.2", "v0.1.0-beta.1", "v0.1.0", "v0.1.1", "v0.2.0", "v1.0.0"}
+	chain := []string{"v0.1.0-alpha.1", "v0.1.0-alpha.2", "v0.1.0-beta.1", "v0.1.0", "v0.1.1", "v0.1.2", "v0.2.0", "v1.0.0"}
 	for i := 1; i < len(chain); i++ {
 		prev, err := ParseSemVer(chain[i-1])
 		if err != nil {

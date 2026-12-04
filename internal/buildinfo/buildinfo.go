@@ -24,7 +24,7 @@ const (
 
 // Overridable via -ldflags "-X portfolio/internal/buildinfo.Version=vX.Y.Z -X portfolio/internal/buildinfo.PublicKeyHex=..."
 var (
-	Version      = "v0.1.1"
+	Version      = "v0.1.2"
 	PublicKeyHex = "e51d2a790ab57fcf4a4b8b5888c37e32067e11e360425e8292717303643672c6"
 )
 
@@ -51,7 +51,7 @@ func InstanceID() string {
 func EffectiveVersion() string {
 	v := strings.TrimSpace(Version)
 	if v == "" {
-		return "v0.1.1"
+		return "v0.1.2"
 	}
 	return v
 }
