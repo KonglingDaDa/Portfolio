@@ -96,8 +96,8 @@ describe('agent model', () => {
     playbook_active: false, playbook_name: '', memory_entry_count: 0, matching_case_count: 0, fetch_notice: '', ...patch,
   });
 
-  it('offers ⚡ incremental only with an aligned anchor and new closed bars', () => {
-    expect(submitModel(preview({ incremental_available: true, new_closed_bars: 3 }))).toMatchObject({ mode: 'INCREMENTAL', label: '⚡ 增量分析 (+3 根)' });
+  it('offers incremental only with an aligned anchor and new closed bars', () => {
+    expect(submitModel(preview({ incremental_available: true, new_closed_bars: 3 }))).toMatchObject({ mode: 'INCREMENTAL', label: '增量分析 (+3 根)' });
     expect(submitModel(preview({ incremental_available: true, new_closed_bars: 3 }), true)).toMatchObject({ mode: 'FULL', incremental: false });
     expect(submitModel(preview({}))).toMatchObject({ mode: 'AUTO', label: '提交两阶段分析' });
     expect(submitModel(null).mode).toBe('AUTO');

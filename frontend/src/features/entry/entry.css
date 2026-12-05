@@ -151,7 +151,7 @@
 .ix-ai-map { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; }
 .ix-ai-btn { color: var(--violet); background: var(--violet-bg); border-color: color-mix(in oklab, var(--violet) 30%, transparent); }
 .ix-ai-btn:hover:not(:disabled) { border-color: var(--violet); background: var(--violet-bg); }
-.ix-ai-note { display: grid; gap: .3rem; padding: .65rem .85rem; border-radius: var(--radius-sm); font-size: .8rem; color: var(--text); background: var(--violet-bg); border-inline-start: 3px solid var(--violet); }
+.ix-ai-note { display: grid; gap: .3rem; padding: .65rem .85rem; border-radius: var(--radius-sm); font-size: .8rem; color: var(--text); background: var(--violet-bg); border: 1px solid color-mix(in oklab, var(--violet) 22%, transparent); }
 .ix-ai-note b { display: inline-flex; align-items: center; gap: .35rem; font-weight: 650; }
 .ix-ai-note b svg { color: var(--violet); }
 .ix-ai-note ul { display: grid; gap: .15rem; padding-inline-start: 1.1rem; list-style: disc; color: var(--warning); }

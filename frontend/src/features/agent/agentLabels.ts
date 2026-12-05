@@ -7,7 +7,7 @@ import type {
 export const STANCE_LABEL: Record<AgentStance, string> = { CONSERVATIVE: '保守', BALANCED: '均衡', AGGRESSIVE: '激进', EXTREME: '极度激进' };
 export const STANCES = Object.keys(STANCE_LABEL) as AgentStance[];
 
-export const SOURCE_LABEL: Record<AgentDataSource, string> = { PUBLIC: '公开实时', LOCAL: '本地缓存' };
+export const SOURCE_LABEL: Record<AgentDataSource, string> = { PUBLIC: '公开行情', LOCAL: '本地缓存' };
 
 export const BAR_COUNTS = [50, 100, 200] as const;
 

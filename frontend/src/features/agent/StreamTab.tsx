@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Loader2, Lock, Send } from 'lucide-react';
 import type { AgentRunDetail } from '../../contracts/types';
-import { MARKET_STATE_LABEL, DIRECTION_LABEL, RUN_STATE_LABEL, isRunning } from './agentLabels';
+import { RUN_STATE_LABEL, isRunning } from './agentLabels';
 import type { AgentRunEntry, ChatLive, LiveText } from './agentStore';
 import { ExecutiveCard } from './ExecutiveCard';
 import { KRefText } from './KRefText';
@@ -26,7 +26,7 @@ function Thinking({ title, text, zen, streaming }: { title: string; text: string
   if (!text) return null;
   return (
     <details className="ag-stream-block is-think" open={streaming || undefined}>
-      <summary><h4>{title}</h4><span className="ag-quiet">{streaming ? '生成中…' : `${text.length} 字 · 展开`}</span></summary>
+      <summary><h3>{title}</h3><span className="ag-quiet">{streaming ? '生成中…' : `${text.length} 字 · 展开`}</span></summary>
       <pre>{maskPrices(text, zen)}</pre>
     </details>
   );
@@ -51,7 +51,7 @@ function useElapsed(detail: AgentRunDetail | null): number | null {
   return running && since.current !== null ? Math.max(0, (now - since.current) / 1000) : null;
 }
 
-/** 推演与对话: run state + timer, folded reasoning per stage, the executive card, stage events, then follow-ups. */
+/** 推演与对话: one quiet state line, the conclusion first once it exists, folded reasoning beneath, then follow-ups. */
 export function StreamTab({ detail, card, live, chatLive, events, zen, demo, canChat, chatSending, onSend, onFocus, onPrefill, onForce, forcing }: Props) {
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(true);
@@ -82,22 +82,25 @@ export function StreamTab({ detail, card, live, chatLive, events, zen, demo, can
   }
   function submit(event: FormEvent) { event.preventDefault(); void send(message); }
 
-  const s1 = detail?.stage1;
+  // Once the plan exists and nothing streams, the decision leads; while a stage streams its reasoning stays on top.
+  const streaming = (s1Streaming || s2Streaming) && !demo;
+  const conclusionFirst = !streaming;
+  const execCard = card ? <ExecutiveCard detail={card} zen={zen} demo={demo} onFocus={onFocus} onPrefill={onPrefill} forcing={forcing} {...(onForce ? { onForce } : {})} /> : null;
+  // The stage log is progress noise: shown while the run moves or after it failed, never on a finished desk.
+  const showEvents = events.length > 0 && (isRunning(state) || state === 'ERROR' || state === 'CANCELLED');
   return (
     <div className="ag-stream">
       <div className="ag-stream-scroll" ref={scroller} aria-live="polite" aria-busy={detail ? undefined : true}>
         {!detail && !textLength && <p className="ag-empty">提交分析后，阶段一 / 阶段二的思考会在这里实时滚动，结论直接生成行动卡。</p>}
-        {detail && <p className="ag-stream-state">状态 <b>{RUN_STATE_LABEL[detail.state]}</b>
+        {detail && <p className="ag-stream-state"><b>{RUN_STATE_LABEL[detail.state]}</b>
           {elapsed !== null && <> · <b className="ag-mono ag-timer" data-testid="agent-elapsed">{elapsed.toFixed(1)}s</b></>}
           {detail.is_incremental && <> · 增量 +{detail.new_bars_count} 根</>}
           {detail.gate_short_circuited && <> · <b className="ag-warn">阶段二已本地短路</b></>}</p>}
+        {conclusionFirst && execCard}
         <Thinking title="阶段一 · 思考" text={live.stage1Thinking} zen={zen} streaming={s1Streaming && !demo} />
-        {s1 && <dl className="ag-mini-summary"><div><dt>盘面</dt><dd>{MARKET_STATE_LABEL[s1.market_state]}</dd></div>
-          <div><dt>方向</dt><dd>{DIRECTION_LABEL[s1.direction]}</dd></div><div><dt>闸门</dt><dd>{s1.gate_result === 'wait' ? '等待' : '通过'}</dd></div>
-          {s1.risk_warning && <div className="is-wide"><dt>风险</dt><dd><KRefText text={s1.risk_warning} zen={zen} onFocus={onFocus} /></dd></div>}</dl>}
         <Thinking title="阶段二 · 思考" text={live.stage2Thinking} zen={zen} streaming={s2Streaming && !demo} />
-        {card && <ExecutiveCard detail={card} zen={zen} demo={demo} onFocus={onFocus} onPrefill={onPrefill} forcing={forcing} {...(onForce ? { onForce } : {})} />}
-        {events.length > 0 && <ol className="ag-events">{events.map((e) => <li key={e.seq} className={`is-${e.kind.toLowerCase()}`}>{maskPrices(e.text, zen)}</li>)}</ol>}
+        {!conclusionFirst && execCard}
+        {showEvents && <ol className="ag-events">{events.map((e) => <li key={e.seq} className={`is-${e.kind.toLowerCase()}`}>{maskPrices(e.text, zen)}</li>)}</ol>}
         {detail?.followups.map((turn) => <section key={turn.id} className="ag-turn">
           <p className="ag-turn-q"><b>追问 {turn.turn}</b>{maskPrices(turn.question, zen)}
             {turn.refreshed_snapshot && <span className="ag-tag is-fresh" data-testid="agent-turn-refreshed">已结合最新盘面 (+{turn.new_closed_bars} 根)</span>}</p>

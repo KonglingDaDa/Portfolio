@@ -67,7 +67,7 @@ export function HistoryTab({ currentId, reload, defaultSymbol, zen, onLoad, onDe
           <div className="ag-run-actions">
             <button type="button" className="ag-btn" onClick={() => onLoad(run.id)}><Eye size={14} aria-hidden="true" />载入查看</button>
             <button type="button" className="ag-btn" onClick={() => onDemo(run.id)} disabled={run.state !== 'DONE'} data-testid="agent-demo-replay-btn">
-              <Clapperboard size={14} aria-hidden="true" />🎬 逐帧回放
+              <Clapperboard size={14} aria-hidden="true" />逐帧回放
             </button>
             <button type="button" className="ag-btn is-ghost" onClick={() => void remove(run)} disabled={deleting === run.id} aria-label={`删除 ${run.symbol} ${run.interval} 记录`}>
               <Trash2 size={14} aria-hidden="true" />

@@ -87,7 +87,7 @@ export function DecisionTab({ detail, zen, onFocus, onForce, forcing }: Props) {
         <header className="ag-decision-head">
           <h3 className="ag-section-title">阶段二 · 决策</h3>
           <span className={`ag-order is-${d.order_type.toLowerCase()}`} data-testid="agent-order-type">{ORDER_TYPE_LABEL[d.order_type]}</span>
-          {d.order_direction && <span className={`ag-dir is-${d.order_direction.toLowerCase()}`}>{d.order_direction === 'LONG' ? '▲ 做多' : '▼ 做空'}</span>}
+          {d.order_direction && <span className={`ag-dir is-${d.order_direction.toLowerCase()}`}>{d.order_direction === 'LONG' ? '做多' : '做空'}</span>}
           {d.overlay_carried && <span className="ag-tag">延续上轮挂单</span>}
           <span className="ag-spacer" />
           <span className="ag-rr">RR1 <b>{fmtRatio(d.risk_reward_ratio)}</b> · RR2 <b>{fmtRatio(d.planned_rr_2)}</b></span>

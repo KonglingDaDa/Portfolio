@@ -36,8 +36,9 @@
 /* Review notes: 交易心得 | 经验总结 */
 .tx-notes { display: grid; gap: .55rem; min-inline-size: 0; }
 .tx-notes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .7rem; }
-.tx-note-card { display: grid; gap: .45rem; align-content: start; min-inline-size: 0; padding: .8rem .95rem; border-radius: var(--radius-sm); background: var(--surface); border-inline-start: 3px solid var(--accent-line); }
-.tx-note-card.is-lesson { border-inline-start-color: var(--positive); }
+.tx-note-card { display: grid; gap: .45rem; align-content: start; min-inline-size: 0; padding: .8rem .95rem; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); }
+.tx-note-card header svg { color: var(--accent); }
+.tx-note-card.is-lesson header svg { color: var(--positive); }
 .tx-note-card header { display: flex; align-items: center; gap: .4rem; color: var(--muted); }
 .tx-note-card h4 { flex: 1; font-size: .8rem; font-weight: 650; letter-spacing: .02em; color: var(--text); }
 .tx-note-body { max-inline-size: 72ch; font-size: .86rem; }
@@ -66,10 +67,10 @@
 .tx-meta-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .55rem .7rem; }
 .tx-field { display: grid; gap: .3rem; min-inline-size: 0; font-size: .74rem; font-weight: 600; color: var(--muted); }
 
-/* AI trade draft card (violet rail) */
+/* AI trade draft card (soft violet tint, hairline ring) */
 .tx-draft {
   display: grid; gap: .55rem; min-inline-size: 0; padding: .75rem .9rem .8rem 1rem; border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--violet-bg) 70%, var(--surface)); border-inline-start: 2px solid var(--violet);
+  background: color-mix(in oklab, var(--violet-bg) 70%, var(--surface)); border: 1px solid color-mix(in oklab, var(--violet) 22%, var(--border));
 }
 .tx-draft-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
 .tx-ai-badge { display: inline-flex; align-items: center; gap: .25rem; padding: .08rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 700; color: var(--violet); background: var(--surface); }
@@ -81,11 +82,11 @@
 }
 .tx-draft-row.is-skipped .tx-draft-new { opacity: .55; }
 .tx-draft-label { display: grid; gap: .1rem; font-weight: 650; color: var(--muted); }
-.tx-draft-label small { font-size: .68rem; font-weight: 600; color: var(--warning); }
+.tx-draft-label small { font-size: .75rem; font-weight: 600; color: var(--warning); }
 .tx-draft-cmp { display: grid; gap: .3rem; min-inline-size: 0; }
 .tx-draft-cur { color: var(--quiet); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--quiet) 50%, transparent); }
 .tx-draft-row.is-skipped .tx-draft-cur, .tx-draft-row.is-text .tx-draft-cur { text-decoration: none; }
-.tx-draft-row.is-text .tx-draft-cur { padding-inline-start: .5rem; border-inline-start: 2px solid var(--border-strong); }
+.tx-draft-row.is-text .tx-draft-cur { padding: .3rem .5rem; border-radius: .4rem; background: var(--sunken); }
 .tx-draft-new { color: var(--text); }
 .tx-draft-cur + .tx-draft-new::before, .tx-draft-cur::before {
   display: inline-block; margin-inline-end: .4rem; padding: 0 .3rem; border-radius: .3rem; font-size: .64rem; font-weight: 700; vertical-align: .1em; text-decoration: none;

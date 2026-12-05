@@ -774,8 +774,6 @@ button.jr-day-cell:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .jr-list-card .jr-item input { flex: none; }
 .jr-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .jr-item-head > b { font-size: .88rem; font-weight: 650; overflow-wrap: anywhere; }
-.jr-list-card.is-good .jr-item { border-inline-start: 3px solid var(--positive); }
-.jr-list-card.is-bad .jr-item { border-inline-start: 3px solid var(--negative); }
 .jr-item-detail { font-size: .82rem; color: var(--muted); }
 .jr-page .jr-item-title-input { inline-size: 100%; font-weight: 600; }
 .jr-reflect { display: grid; gap: .55rem; padding: 1rem 1.1rem; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--jr-gold-bg) 60%, var(--sunken)); }

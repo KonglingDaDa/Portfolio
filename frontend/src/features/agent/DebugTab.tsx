@@ -36,7 +36,7 @@ export function DebugTab({ detail, preview, zen }: { detail: AgentRunDetail | nu
   if (!detail) {
     return <div className="ag-debug">
       <p className="ag-empty">载入或完成一次分析后，可查看动态挂载清单、各阶段耗时与原始提示词。</p>
-      {preview && preview.htf_context.length > 0 && <section className="ag-mount"><h4>当前多周期摘要（预览）</h4><HTFTable items={preview.htf_context} zen={zen} /></section>}
+      {preview && preview.htf_context.length > 0 && <section className="ag-mount"><h3>当前多周期摘要（预览）</h3><HTFTable items={preview.htf_context} zen={zen} /></section>}
     </div>;
   }
   const ctx = detail.mounted_context;
@@ -51,7 +51,7 @@ export function DebugTab({ detail, preview, zen }: { detail: AgentRunDetail | nu
   return (
     <div className="ag-debug">
       <section className="ag-mount" data-testid="agent-mounted-context">
-        <h4>本次动态挂载清单</h4>
+        <h3>本次动态挂载清单</h3>
         <dl>
           <div><dt>我的交易系统</dt><dd>{ctx.playbook_active ? <>已激活 · {maskPrices(ctx.playbook_name || '未命名', zen)}</> : '未启用（按中性结构规则运行）'}</dd></div>
           <div><dt>多周期背景</dt><dd>{detail.htf_context.length ? detail.htf_context.map((h) => `${h.interval}${h.status === 'MISSING' ? '（缺）' : ''}`).join(' · ') : '未挂载'}</dd></div>
@@ -76,8 +76,8 @@ export function DebugTab({ detail, preview, zen }: { detail: AgentRunDetail | nu
       {detail.debug_stages.map((stage, i) => <details key={`${stage.stage}-${i}`} className="ag-debug-stage">
         <summary><b>{stage.stage}</b> · 重试 {stage.retry_count} 次 · {(stage.duration_ms / 1000).toFixed(1)} s{stage.validation_note && <> · {maskPrices(stage.validation_note, zen)}</>}</summary>
         {([['System Prompt', stage.system_prompt], ['User Prompt（含几何特征表）', stage.user_prompt], ['Reasoning', stage.raw_reasoning], ['Raw Response', stage.raw_response]] as const)
-          .map(([title, text]) => text ? <section key={title}><h5>{title}
-            <button type="button" className="ag-link" onClick={() => void copy(` ${title}`, text)}>复制</button></h5><pre>{maskPrices(text, zen)}</pre></section> : null)}
+          .map(([title, text]) => text ? <section key={title}><h4>{title}
+            <button type="button" className="ag-link" onClick={() => void copy(` ${title}`, text)}>复制</button></h4><pre>{maskPrices(text, zen)}</pre></section> : null)}
       </details>)}
     </div>
   );

@@ -83,7 +83,7 @@ function TreeList({ gates, strategy, terminal, shortCircuited, zen, onNode }: Li
       {(['GATE', 'STRATEGY'] as const).map((phase) => {
         const list = phase === 'GATE' ? gates : strategy;
         if (list.length === 0 && !(phase === 'STRATEGY' && shortCircuited)) return null;
-        return <section key={phase} className="ag-tree-group"><h4>{PHASE_LABEL[phase]}</h4>
+        return <section key={phase} className="ag-tree-group"><h3>{PHASE_LABEL[phase]}</h3>
           {phase === 'STRATEGY' && shortCircuited && list.length === 0 && <p className="ag-warn">阶段一判定等待，阶段二已本地短路，未调用模型。</p>}
           {list.map((n, i) => {
             const key = nodeKey(phase, i, n);

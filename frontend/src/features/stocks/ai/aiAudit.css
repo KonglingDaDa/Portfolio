@@ -35,7 +35,7 @@
 .ai-audit-note { font-size: .76rem; color: var(--hero-warning); }
 .ai-audit-summary {
   font-size: .92rem; line-height: 1.7; white-space: pre-line; padding: .75rem .9rem; border-radius: var(--radius-sm);
-  background: var(--hero-raised); border-inline-start: 3px solid var(--hero-compare);
+  background: var(--hero-raised);
 }
 .ai-audit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem 1.2rem; }
 .ai-audit-grid.is-single { grid-template-columns: minmax(0, 1fr); }

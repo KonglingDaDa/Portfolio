@@ -4,10 +4,9 @@ import { api } from '../../contracts/api';
 import type { AgentContextPreview, AgentDataSource, AgentRunDetail, AgentRunState, AgentStance, AgentSubmitMode, KlineInterval, KlineSeriesResponse } from '../../contracts/types';
 import { useAppShell } from '../../components/layout/AppShellContext';
 import { CsvImportDialog } from '../../components/charts/KlineReplayCard';
-import { nearestLevel } from '../../components/charts/klineReplayModel';
 import { setAgentEntryDraft } from '../statistics/shared/handoff';
 import { errorText, useDebounced } from '../statistics/shared/hooks';
-import { DIRECTION_LABEL, MARKET_STATE_LABEL, RUN_STATE_LABEL, isRunning } from './agentLabels';
+import { RUN_STATE_LABEL, isRunning } from './agentLabels';
 import { cacheSeries, entryDraftFrom, flowSteps, planDirection, planLevels, runSeries, submitModel } from './agentModel';
 import {
   cancelRun, forceStage2, forgetRun, getAgentEntry, getPageRun, sendFollowup, setPageRun, startRun, useAgentEntry, usePageRunId, watchRun,
@@ -24,7 +23,7 @@ import { DEMO_MS, demoFrame } from './demoReplay';
 import { canForceStage2 } from './ExecutiveCard';
 import { HistoryTab } from './HistoryTab';
 import { HTFStrip } from './HTFStrip';
-import { agentPrice, maskPrices } from './privacy';
+import { maskPrices } from './privacy';
 import { StreamTab } from './StreamTab';
 import { TreeTab } from './TreeTab';
 import type { TreeMode } from './TreeTab';
@@ -314,21 +313,8 @@ export function AgentPage() {
 
   /* ---------------------------------------------------------------- view */
 
-  const steps = flowSteps(shown, preview);
-  const s1 = shown?.stage1 ?? null;
-  const supports = s1?.support_levels?.length ? s1.support_levels : shown?.window_features.supports ?? [];
-  const resistances = s1?.resistance_levels?.length ? s1.resistance_levels : shown?.window_features.resistances ?? [];
-  const nextState = shown?.stage2?.next_state_forecast;
-  let nextValue = '—';
-  if (nextState?.unpredictable) nextValue = '不可预测';
-  else if (nextState?.top_state) nextValue = MARKET_STATE_LABEL[nextState.top_state];
-  const summary = [
-    { key: 'dir', label: '当前方向', value: s1 ? DIRECTION_LABEL[s1.direction] : '—', tone: s1?.direction ?? 'none' },
-    { key: 'state', label: '盘面状态', value: s1 ? MARKET_STATE_LABEL[s1.market_state] : '—', tone: 'none' },
-    { key: 'next', label: '下一状态预期', value: nextValue, tone: 'none' },
-    { key: 'sup', label: '最近支撑', value: agentPrice(nearestLevel(supports, reference, 'support'), zen), tone: 'support' },
-    { key: 'res', label: '最近阻力', value: agentPrice(nearestLevel(resistances, reference, 'resistance'), zen), tone: 'resistance' },
-  ];
+  // The step bar only exists while something moves (a live run or a replay); a finished desk gives that height to the chart.
+  const steps = running || demo ? flowSteps(shown, preview) : null;
   let caption = liveMode ? '实时缓存 · 已切回实时盘面' : '实时缓存';
   if (demo) caption = `逐帧回放 ${Math.round(Math.min(1, (demoNow - demo.started) / DEMO_MS) * 100)}%`;
   else if (shown) caption = `${viewDetail ? '查看历史' : '冻结快照'} · ${shown.bars.length} 根已收盘`;
@@ -357,20 +343,21 @@ export function AgentPage() {
 
   return (
     <section className="ag-page" aria-labelledby="page-title">
-      <header className="ag-head">
-        <h1 id="page-title">盘面 Agent</h1>
-        {preview && <p className="ag-head-meta">
-          {preview.closed_bar_count} 根已收盘{preview.forming_bar_open_time ? ' · 有实时未收盘棒' : ''}
-          {preview.playbook_active ? ` · 我的交易系统：${maskPrices(preview.playbook_name || '已启用', zen)}` : ' · 中性结构规则'}
-          {` · 本地知识库 ${preview.memory_entry_count} · 同品种案例 ${preview.matching_case_count}`}
-          {' · '}<span className={`ag-fresh${preview.data_delayed ? ' is-delayed' : ''}`} data-testid="agent-freshness"
-            title={preview.data_delayed ? '公开行情源有发布延迟，收盘倒计时已按上游观测时钟校准' : undefined}>{freshness}</span>
-        </p>}
-      </header>
+      {/* The topbar breadcrumb already names the page; the heading stays for assistive tech and page-level tests. */}
+      <h1 id="page-title" className="shell-sr-only">盘面 Agent</h1>
 
       <AgentToolbar value={tb} onChange={patchTb} symbols={symbols} countdown={wait.seconds} waiting={wait.waiting} submit={submit}
         running={running} busy={busy} zen={zen} onSubmit={onSubmit} onCancel={() => void onCancel()} onImport={() => setCsvOpen(true)} />
-      <HTFStrip items={htf} zen={zen} />
+      <div className="ag-context">
+        <HTFStrip items={htf} zen={zen} />
+        {preview && <p className="ag-head-meta">
+          <span>{preview.closed_bar_count} 根已收盘</span>
+          <span>{preview.playbook_active ? `我的交易系统：${maskPrices(preview.playbook_name || '已启用', zen)}` : '中性结构规则'}</span>
+          <span>{`本地知识库 ${preview.memory_entry_count} · 同品种案例 ${preview.matching_case_count}`}</span>
+          <span className={`ag-fresh${preview.data_delayed ? ' is-delayed' : ''}`} data-testid="agent-freshness"
+            title={preview.data_delayed ? '公开行情源有发布延迟，收盘倒计时已按上游观测时钟校准' : undefined}>{freshness}</span>
+        </p>}
+      </div>
 
       {error && <div className="ag-alert is-error" role="alert"><span>{maskPrices(error, zen)}</span><button type="button" className="ag-link" onClick={() => setError(null)}>关闭</button></div>}
       {(notice || preview?.fetch_notice || shownEntry?.error) && <div className="ag-alert" role="status">
@@ -381,21 +368,19 @@ export function AgentPage() {
         <span>正在查看历史记录 {viewDetail.symbol} {viewDetail.interval}{pageTask ? `；当前任务 ${pageTask} 仍在后台进行` : ''}。</span>
         <button type="button" className="ag-link" onClick={() => setViewId(null)} data-testid="agent-back-to-task">返回当前任务</button>
       </div>}
-      {demo && <div className="ag-alert is-demo" role="status"><span>🎬 正在逐帧回放 {demo.detail.symbol} {demo.detail.interval} 的历史分析，追问已锁定。</span>
+      {demo && <div className="ag-alert is-demo" role="status"><span>正在逐帧回放 {demo.detail.symbol} {demo.detail.interval} 的历史分析，追问已锁定。</span>
         <button type="button" className="ag-link" onClick={() => setDemo(null)}>退出演示</button></div>}
 
-      <ol className="ag-flowbar" aria-label="分析进度" data-testid="agent-flowbar">
+      {steps && <ol className="ag-flowbar" aria-label="分析进度" data-testid="agent-flowbar">
         {steps.map((s) => <li key={s.key} className={`is-${s.state}`} aria-current={s.state === 'active' ? 'step' : undefined}><i aria-hidden="true" />{s.label}</li>)}
-      </ol>
-      <dl className="ag-summary" data-testid="agent-summary">
-        {summary.map((c) => <div key={c.key} className={`is-${c.tone}`}><dt>{c.label}</dt><dd>{c.value}</dd></div>)}
-      </dl>
+      </ol>}
 
       <div className="ag-main">
         <AgentChart series={series} interval={shown?.interval ?? tb.interval} symbol={shown?.symbol ?? tb.symbol} zen={zen} plan={plan} direction={direction}
           loading={loadingCache} refreshing={refreshing} caption={caption} onRefresh={() => void refreshMarket()} onPrefill={draft ? prefill : null}
           reference={reference} focus={focus} onClearFocus={clearFocus} onLive={shown && !running && !isRunning(shown.state) ? showLive : null} />
-        <section className="ag-pane" aria-label="分析台">
+        <section className="ag-pane" aria-labelledby="ag-pane-title">
+          <h2 id="ag-pane-title" className="shell-sr-only">分析台</h2>
           <div className="ag-tabs" role="tablist" aria-label="分析台视图" onKeyDown={onTabKey}>
             {TABS.map((t) => <button key={t.id} id={`ag-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1}
               data-testid={`agent-tab-${t.id}`} onClick={() => setTab(t.id)}>{t.label}</button>)}

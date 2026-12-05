@@ -54,10 +54,10 @@ export function planDirection(detail: AgentRunDetail | null): Direction | null {
 
 export interface SubmitModel { mode: AgentSubmitMode; label: string; incremental: boolean; newBars: number }
 
-/** Primary button: ⚡ incremental when the backend reports an aligned anchor, else a full two-stage run. */
+/** Primary button: incremental when the backend reports an aligned anchor, else a full two-stage run. */
 export function submitModel(preview: AgentContextPreview | null, forceFull = false): SubmitModel {
   const n = preview?.new_closed_bars ?? 0;
-  if (!forceFull && preview?.incremental_available && n > 0) return { mode: 'INCREMENTAL', label: `⚡ 增量分析 (+${n} 根)`, incremental: true, newBars: n };
+  if (!forceFull && preview?.incremental_available && n > 0) return { mode: 'INCREMENTAL', label: `增量分析 (+${n} 根)`, incremental: true, newBars: n };
   return { mode: forceFull ? 'FULL' : 'AUTO', label: '提交两阶段分析', incremental: false, newBars: n };
 }
 
