@@ -58,10 +58,22 @@ jobs:
         run: |
           go vet ./...
           CGO_ENABLED=1 go test -race ./...
-      - name: Build native & cross-compiled release binaries
+      - name: Install garble obfuscator (Go 1.24)
+        run: go install mvdan.cc/garble@v0.14.2
+      - name: Build obfuscated release binaries
         run: >-
           make build-native linux-binaries windows-binaries macos-bundles
-          VERSION="$VERSION"
+          VERSION="$VERSION" OBFUSCATE=1
+      - name: Verify release binary obfuscation
+        run: |
+          python3 ./scripts/verify-obfuscation.py \
+            bin/portfolio \
+            bin/linux-amd64/portfolio \
+            bin/linux-arm64/portfolio \
+            bin/windows-amd64/portfolio.exe \
+            bin/windows-arm64/portfolio.exe \
+            bin/macos-arm64/Portfolio.app/Contents/MacOS/portfolio-service \
+            bin/macos-amd64/Portfolio.app/Contents/MacOS/portfolio-service
       - name: Run modular Playwright full-stack E2E suite
         run: |
           npx --prefix frontend playwright install --with-deps chromium

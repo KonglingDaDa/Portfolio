@@ -9,6 +9,6 @@
 
 ## 按工作包替换
 
-- 后端保留各域 `routes.go` 的 `RegisterRoutes` 签名，在独占包替换处理函数。不需要修改 `internal/server`。SQL 列见 `internal/db/schema.sql`。`app_settings` 按键保存 JSON；规则用 `{enabled,threshold}`，界面偏好用对应 JSON 标量。
+- 后端保留各域 `routes.go` 的 `RegisterRoutes` 签名，在独占包替换处理函数。不需要修改 `internal/server`。SQL 列见 `internal/db/schema.go`。`app_settings` 按键保存 JSON；规则用 `{enabled,threshold}`，界面偏好用对应 JSON 标量。
 - 前端保留各 feature `index.tsx` 的命名导出即可接入现有导航。通过 `useAppShell()` 读取全局工作表、时段、单位和偏好。工作表写入成功后调用 `reloadWorkbooks()`。日历点击可以调用 `navigate('journal', {date, workbookId})`。
 - 美元值用 `formatMoney`；隐私模式下不要把真值写入 DOM、辅助文本或图表提示。设置未加载时，页面壳不会挂载账本内容。`--positive`、`--negative`、`--surface` 等色值由全局双主题提供。

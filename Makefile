@@ -1,8 +1,9 @@
 SHELL := /bin/bash
 GO ?= go
 APP := ./cmd/portfolio
-VERSION ?= v0.1.3
-GO_BUILD := $(GO) build -trimpath -ldflags "-X portfolio/internal/buildinfo.Version=$(VERSION)"
+VERSION ?= v0.1.4
+OBFUSCATE ?= 0
+GO_BUILD := $(GO) build -trimpath -ldflags "-s -w -X portfolio/internal/buildinfo.Version=$(VERSION)"
 LINUX_ARCHES := amd64 arm64
 MAC_ARCHES := arm64 amd64
 WINDOWS_ARCHES := amd64 arm64
@@ -43,26 +44,25 @@ build: build-web
 	$(MAKE) build-native
 
 build-native:
-	mkdir -p bin
-	CGO_ENABLED=0 $(GO_BUILD) -o bin/portfolio $(APP)
+	GO="$(GO)" VERSION="$(VERSION)" OBFUSCATE="$(OBFUSCATE)" ./cmd/portfolio/build-desktop.sh native
 
 build-linux: build-web
 	$(MAKE) linux-binaries
 
 linux-binaries:
-	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh linux $(LINUX_ARCHES)
+	GO="$(GO)" VERSION="$(VERSION)" OBFUSCATE="$(OBFUSCATE)" ./cmd/portfolio/build-desktop.sh linux $(LINUX_ARCHES)
 
 build-windows: build-web
 	$(MAKE) windows-binaries
 
 windows-binaries:
-	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh windows $(WINDOWS_ARCHES)
+	GO="$(GO)" VERSION="$(VERSION)" OBFUSCATE="$(OBFUSCATE)" ./cmd/portfolio/build-desktop.sh windows $(WINDOWS_ARCHES)
 
 build-macos: build-web
 	$(MAKE) macos-bundles
 
 macos-bundles:
-	GO="$(GO)" VERSION="$(VERSION)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
+	GO="$(GO)" VERSION="$(VERSION)" OBFUSCATE="$(OBFUSCATE)" ./cmd/portfolio/build-desktop.sh darwin $(MAC_ARCHES)
 
 release-package:
 	$(GO) run ./cmd/portfolio-release package --version "$(VERSION)"

@@ -1,4 +1,7 @@
--- Financial values are TEXT decimals, never SQLite REAL. Optional observations
+// Package db schema DDL (kept as a Go string constant so garble -literals obfuscates it in release builds).
+package db
+
+const schema = `-- Financial values are TEXT decimals, never SQLite REAL. Optional observations
 -- (e.g. no R baseline or quote yet) use NULL, not a fabricated zero.
 CREATE TABLE IF NOT EXISTS instruments (
     symbol TEXT PRIMARY KEY NOT NULL,
@@ -289,3 +292,4 @@ CREATE TABLE IF NOT EXISTS trade_close_outcomes (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 ) STRICT;
 -- end schema v4: trade close outcomes
+`

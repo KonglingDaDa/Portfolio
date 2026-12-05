@@ -4,7 +4,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -16,9 +15,6 @@ import (
 
 	_ "modernc.org/sqlite"
 )
-
-//go:embed schema.sql
-var schema string
 
 const SchemaVersion = 4
 
