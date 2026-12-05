@@ -63,7 +63,7 @@ export function DebugTab({ detail, preview, zen }: { detail: AgentRunDetail | nu
         {ctx.knowledge_snippets.length > 0 && <ul className="ag-mount-list">{ctx.knowledge_snippets.map((k) => <li key={k.id}><b>{maskPrices(k.title, zen)}</b><span>{maskPrices(k.excerpt, zen)}</span></li>)}</ul>}
         {ctx.experience_cases.length > 0 && <ul className="ag-mount-list">{ctx.experience_cases.map((c) => <li key={c.trade_id}>
           <b>{c.trading_day} {c.symbol} {c.direction === 'LONG' ? '多' : '空'}</b><CloseOutcomePill value={c.close_outcome} size="sm" />
-          <span>{c.realized_r != null ? `${c.realized_r}R · ` : ''}{maskPrices(c.summary, zen)}</span></li>)}</ul>}
+          <span>{c.realized_r === null || c.realized_r === undefined ? '' : `${c.realized_r}R · `}{maskPrices(c.summary, zen)}</span></li>)}</ul>}
       </section>
       <HTFTable items={detail.htf_context} zen={zen} />
       <div className="ag-debug-bar">
@@ -72,6 +72,7 @@ export function DebugTab({ detail, preview, zen }: { detail: AgentRunDetail | nu
         <button type="button" className="ag-btn" onClick={() => void copy(' JSON', detail)} data-testid="agent-copy-json"><Copy size={14} aria-hidden="true" />一键复制 JSON</button>
         {copied && <span role="status" className="ag-quiet">{copied}</span>}
       </div>
+      <h3 className="shell-sr-only">模型调用分阶段原始记录</h3>
       {detail.debug_stages.length === 0 && <p className="ag-empty">本次运行没有记录调试信息。</p>}
       {detail.debug_stages.map((stage, i) => <details key={`${stage.stage}-${i}`} className="ag-debug-stage">
         <summary><b>{stage.stage}</b> · 重试 {stage.retry_count} 次 · {(stage.duration_ms / 1000).toFixed(1)} s{stage.validation_note && <> · {maskPrices(stage.validation_note, zen)}</>}</summary>

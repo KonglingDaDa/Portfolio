@@ -294,7 +294,7 @@ textarea.ag-input { resize: vertical; inline-size: 100%; font-family: var(--font
 /* Stream: folded reasoning, executive card, quick questions */
 .ag-stream-block.is-think summary { display: flex; align-items: baseline; gap: .6rem; cursor: pointer; list-style: none; }
 .ag-stream-block.is-think summary::-webkit-details-marker { display: none; }
-.ag-stream-block.is-think summary h3 { margin: 0; }
+.ag-think-title { font-size: .8125rem; font-weight: 650; color: var(--muted); }
 .ag-stream-block.is-think summary::before {
   content: ""; flex: none; align-self: center; inline-size: .4rem; block-size: .4rem; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0;
   rotate: -45deg; transition: rotate 140ms ease;

@@ -26,7 +26,7 @@ function Thinking({ title, text, zen, streaming }: { title: string; text: string
   if (!text) return null;
   return (
     <details className="ag-stream-block is-think" open={streaming || undefined}>
-      <summary><h3>{title}</h3><span className="ag-quiet">{streaming ? '生成中…' : `${text.length} 字 · 展开`}</span></summary>
+      <summary><b className="ag-think-title">{title}</b><span className="ag-quiet">{streaming ? '生成中…' : `${text.length} 字 · 展开`}</span></summary>
       <pre>{maskPrices(text, zen)}</pre>
     </details>
   );
